@@ -591,9 +591,7 @@ export class Engine {
         this.#apple = token ? new RemoteApple(remote, token) : null;
       } else {
         try {
-          const driver = new AppleDriver();
-          driver.signingTeam = this.config.apple?.team;
-          this.#apple = driver;
+          this.#apple = new AppleDriver(this.config.apple?.team);
         } catch {
           this.#apple = null;
         }

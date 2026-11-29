@@ -220,14 +220,15 @@ export class AppleDriver {
   /** Physical devices paired with this Mac (devicectl). */
   readonly physical: PhysicalDevices;
   /** The Apple Development team that signs the runner for physical devices (`apple.team`); found from the keychain when unset. */
-  signingTeam?: string;
+  readonly signingTeam?: string;
 
-  constructor() {
+  constructor(signingTeam?: string) {
     if (process.platform !== 'darwin') throw new AppleError('Apple simulators run on macOS only');
     const xcrun = which('xcrun');
     if (!xcrun) throw new AppleError('xcrun not found', 'install Xcode and run `xcode-select -s /Applications/Xcode.app`');
     this.xcrun = xcrun;
     this.physical = new PhysicalDevices(xcrun);
+    this.signingTeam = signingTeam;
   }
 
   simctl(args: string[], opts: {timeoutMs?: number; encoding?: 'buffer'; input?: string} = {}): Promise<RunResult & {buffer?: Buffer}> {
