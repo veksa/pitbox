@@ -147,12 +147,12 @@ enum Ax {
 
 /// One read of the app: its nodes, the live elements behind them, and what the host needs to place them.
 final class Tree {
-  var nodes: [[String: Any]] = []
-  var elements: [AXUIElement] = []
-  var windows: [[String: Any]] = []
+  private(set) var nodes: [[String: Any]] = []
+  private(set) var elements: [AXUIElement] = []
+  private(set) var windows: [[String: Any]] = []
   /// Elements of the windows list (other windows of the app), by node index.
-  var otherWindows: [Int: AXUIElement] = [:]
-  var hasher = Hasher()
+  private(set) var otherWindows: [Int: AXUIElement] = [:]
+  private(set) var hasher = Hasher()
   let origin: CGPoint
   let at = Date()
   let window: AXUIElement
@@ -163,6 +163,42 @@ final class Tree {
     self.window = window
     origin = frame.origin
     size = frame.size
+  }
+
+  /// The app's whole screen as one read: its open menus, the window, its menu bar items and its other windows.
+  convenience init(app t: Target, window w: AXUIElement, frame f: CGRect) {
+    self.init(window: w, frame: f)
+    // Open menus are above everything: listed first, as windows on top are.
+    for menu in Ax.children(t.ax) where Ax.string(Ax.attr(menu, kAXRoleAttribute)) == "AXMenu" {
+      windows.append(["type": "menu", "title": "", "pkg": t.id])
+      walk(menu, parent: -1, window: windows.count - 1, clip: .infinite, depth: 0, root: true)
+    }
+    windows.append(["type": "app", "title": Ax.string(Ax.attr(w, kAXTitleAttribute)), "pkg": t.id])
+    walk(w, parent: -1, window: windows.count - 1, clip: f, depth: 0, root: true)
+    // The app's items in the menu bar (a status item) and the menus they have open.
+    if let extras = Ax.attr(t.ax, "AXExtrasMenuBar") {
+      let items = Ax.children(extras as! AXUIElement)
+      if !items.isEmpty {
+        windows.append(["type": "menu bar", "title": "", "pkg": t.id])
+        for item in items { walk(item, parent: -1, window: windows.count - 1, clip: .infinite, depth: 0) }
+      }
+    }
+    // The app's other windows, one line each: pressing one brings it to the front.
+    let others = Ax.children(t.ax, kAXWindowsAttribute).filter { !CFEqual($0, w) }
+    if !others.isEmpty {
+      windows.append(["type": "other windows", "title": "", "pkg": "windows"])
+      for o in others {
+        let of = Ax.frame(o)
+        guard !of.isNull else { continue }
+        let title = Ax.string(Ax.attr(o, kAXTitleAttribute))
+        var node: [String: Any] = ["p": -1, "w": windows.count - 1, "c": "Window", "b": rel(of), "f": "c", "t": title.isEmpty ? "untitled" : title]
+        if (Ax.attr(o, kAXMinimizedAttribute) as? Bool) == true { node["d"] = "minimized" }
+        otherWindows[nodes.count] = o
+        nodes.append(node)
+        elements.append(o)
+        hasher.combine(title)
+      }
+    }
   }
 
   func rel(_ f: CGRect) -> [Int] {
