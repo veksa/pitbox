@@ -568,7 +568,7 @@ export class AppleRunner {
   }
 
   async #checkUnlocked() {
-    const lock = await this.#driver.physical.lockState(this.udid).catch(() => 'unlocked');
+    const lock = await this.#driver.lockState(this.udid).catch(() => 'unlocked');
     if (lock !== 'unlocked') throw new AppleError(`device ${this.udid} is ${lock}`, 'unlock it and keep it awake while testing: Settings › Display & Brightness › Auto-Lock › Never');
   }
 

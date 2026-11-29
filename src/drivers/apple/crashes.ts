@@ -146,10 +146,10 @@ export class AppleCrashWatcher {
     this.#udid = udid;
     this.#bundleId = bundleId;
     this.#dir = dir;
-    if ('physical' in driver && physicalUdid(udid) && bundleId) {
+    if ('pullCrashes' in driver && physicalUdid(udid) && bundleId) {
       const own = path.join(os.tmpdir(), 'pitbox-device-crashes', udid);
       this.#dir = own;
-      this.#pull = () => driver.physical.pullCrashes(udid, bundleId, own);
+      this.#pull = () => driver.pullCrashes(udid, bundleId, own);
     }
   }
 

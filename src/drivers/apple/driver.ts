@@ -218,7 +218,7 @@ export type HookFiles = {put(rel: string, text: string): Promise<void>; get(rel:
 export class AppleDriver {
   readonly xcrun: string;
   /** Physical devices paired with this Mac (devicectl). */
-  readonly physical: PhysicalDevices;
+  private readonly physical: PhysicalDevices;
   /** The Apple Development team that signs the runner for physical devices (`apple.team`); found from the keychain when unset. */
   readonly signingTeam?: string;
 
@@ -229,6 +229,22 @@ export class AppleDriver {
     this.xcrun = xcrun;
     this.physical = new PhysicalDevices(xcrun);
     this.signingTeam = signingTeam;
+  }
+
+  /** The physical devices paired with this Mac that `skip` does not rule out, with the lock state of those connected. */
+  async physicalDevices(skip: (udid: string) => boolean = () => false) {
+    const devices = (await this.physical.list()).filter(d => !skip(d.udid));
+    return Promise.all(devices.map(async d => ({...d, lock: d.state === 'Booted' ? await this.physical.lockState(d.udid).catch(() => undefined) : undefined})));
+  }
+
+  /** A physical device's `unlocked`, or what stands between the Mac and its apps. */
+  lockState(udid: string): Promise<string> {
+    return this.physical.lockState(udid);
+  }
+
+  /** Copies a physical device's recent crash reports of the app into `dir`. */
+  pullCrashes(udid: string, bundleId: string, dir: string): Promise<number> {
+    return this.physical.pullCrashes(udid, bundleId, dir);
   }
 
   simctl(args: string[], opts: {timeoutMs?: number; encoding?: 'buffer'; input?: string} = {}): Promise<RunResult & {buffer?: Buffer}> {
