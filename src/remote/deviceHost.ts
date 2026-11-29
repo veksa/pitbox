@@ -34,7 +34,7 @@ export const createDeviceHost = (token: string) => {
       r = new AppleRunner(driver, udid, bundleId);
       runners.set(udid, r);
     }
-    r.bundleId = bundleId;
+    r.driveApp(bundleId);
     return r;
   };
   const watcher = (udid: string, bundleId?: string) => {

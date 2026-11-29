@@ -303,7 +303,7 @@ export class AppleRunner {
   /** Told once with the next action's answer (`DeviceUi`). */
   readonly notices: string[] = [];
   /** The app the runner reads and drives when it is in front (the system shell otherwise). */
-  bundleId?: string;
+  #bundleId?: string;
   readonly #driver: AppleDriver;
   #child?: ChildProcess;
   #kind?: SimKind;
@@ -419,7 +419,7 @@ export class AppleRunner {
   constructor(driver: AppleDriver, udid: string, bundleId?: string) {
     this.#driver = driver;
     this.udid = udid;
-    this.bundleId = bundleId;
+    this.#bundleId = bundleId;
   }
 
   get alive() {
@@ -562,6 +562,11 @@ export class AppleRunner {
   static directTimeoutMs = 30_000;
 
   /** A locked device lets nothing be launched or driven: said up front, not after xcodebuild's minutes of retries. */
+  /** Points the runner at the app it reads and drives from the next command on (a remote host serves any app). */
+  driveApp(bundleId?: string) {
+    this.#bundleId = bundleId;
+  }
+
   async #checkUnlocked() {
     const lock = await this.#driver.physical.lockState(this.udid).catch(() => 'unlocked');
     if (lock !== 'unlocked') throw new AppleError(`device ${this.udid} is ${lock}`, 'unlock it and keep it awake while testing: Settings › Display & Brightness › Auto-Lock › Never');
@@ -570,7 +575,7 @@ export class AppleRunner {
   async #afterStart() {
     const notice = runnerNotice(await this.call<{platform?: string; animationWaitOff?: boolean}>('info', {}, 30_000).catch(() => ({})));
     if (notice) this.notices.push(notice);
-    if (this.bundleId) await this.call('activate', {}, 30_000).catch(() => undefined);
+    if (this.#bundleId) await this.call('activate', {}, 30_000).catch(() => undefined);
   }
 
   /** Connects to the runner's port: the Mac's own for a simulator, the device's loopback through usbmuxd otherwise. */
@@ -679,7 +684,7 @@ export class AppleRunner {
         reject,
         timer,
       });
-      socket.write(`${JSON.stringify({id, cmd, app: this.bundleId, ...args})}\n`);
+      socket.write(`${JSON.stringify({id, cmd, app: this.#bundleId, ...args})}\n`);
     });
   }
 
