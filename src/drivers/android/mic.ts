@@ -2,7 +2,7 @@
 // the pace it plays, so an app that records hears it as if spoken. The emulator must run with audio (`boot --audio`):
 // one started with -no-audio has no microphone to feed (some versions crash on the call).
 
-import {AndroidError} from './driver.ts';
+import {AndroidError} from './error.ts';
 import {call, findEndpoint, type EmulatorEndpoint} from './emulatorGrpc.ts';
 
 export type Wav = {rate: number; channels: 1 | 2; bits: 8 | 16; pcm: Buffer};

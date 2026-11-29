@@ -4,7 +4,7 @@
 // ran and a sound lands where it played.
 
 import http2 from 'node:http2';
-import {AndroidError} from './driver.ts';
+import {AndroidError} from './error.ts';
 import {endpointOf} from './mic.ts';
 import type {EmulatorEndpoint} from './emulatorGrpc.ts';
 import type {Pcm} from '../../media/pcm.ts';

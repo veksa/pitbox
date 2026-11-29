@@ -9,6 +9,7 @@ import {randomUUID} from 'node:crypto';
 import {processStart, sameStart} from '../../lease/lease.ts';
 import {isAlive, launchHidden, run, type RunResult} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
+import {AndroidError} from './error.ts';
 import {avdHome, avdKind, findAdb, findEmulator, listAvds} from './sdk.ts';
 import {car, physicalDisplays, pngFrom, posture, rotate, wear, windowMode} from './formfactor.ts';
 import {summarizeAtrace, type TraceSummary} from './atrace.ts';
@@ -389,15 +390,6 @@ export const installFailure = (out: string): string => {
   if (exception) return exception.trim();
   return out.split('\n').map(l => l.trim()).filter(l => l && !/^at /.test(l)).pop() ?? 'no reason given';
 };
-
-export class AndroidError extends Error {
-  readonly hint?: string;
-
-  constructor(message: string, hint?: string) {
-    super(hint ? `${message}\nhint: ${hint}` : message);
-    this.hint = hint;
-  }
-}
 
 /** Single-quoted for the device's shell. */
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;

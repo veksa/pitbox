@@ -2,7 +2,7 @@
 // desktops), keyboards with modifiers. Each goes through a platform service, so real devices work as well as
 // emulators.
 
-import {AndroidError} from './driver.ts';
+import {AndroidError} from './error.ts';
 
 type Shell = (serial: string, command: string, timeoutMs?: number) => Promise<string>;
 

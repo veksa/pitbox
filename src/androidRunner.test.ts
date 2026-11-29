@@ -6,7 +6,8 @@ import net from 'node:net';
 import {fileURLToPath} from 'node:url';
 import {afterEach, describe, expect, it} from 'vitest';
 import type {AndroidDriver} from './drivers/android/driver.ts';
-import {AndroidDriver as Driver, AndroidError, installFailure, securityHint, wirelessSerial} from './drivers/android/driver.ts';
+import {AndroidDriver as Driver, installFailure, securityHint, wirelessSerial} from './drivers/android/driver.ts';
+import {AndroidError} from './drivers/android/error.ts';
 import {AndroidRunner, RUNNER_VERSION, retriedRead} from './drivers/android/runner.ts';
 
 type Device = {

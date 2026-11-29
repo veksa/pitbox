@@ -8,7 +8,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {leaseKey, machineLock} from '../../lease/lease.ts';
 import type {AndroidDriver} from './driver.ts';
-import {AndroidError, installFailure, securityHint} from './driver.ts';
+import {installFailure, securityHint} from './driver.ts';
+import {AndroidError} from './error.ts';
 
 export const RUNNER_PACKAGE = 'dev.pitbox.runner';
 /** Must match `versionCode` in runners/android/build.gradle.kts. */

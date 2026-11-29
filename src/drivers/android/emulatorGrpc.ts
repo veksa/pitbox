@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import http2 from 'node:http2';
 import os from 'node:os';
 import path from 'node:path';
-import {AndroidError} from './driver.ts';
+import {AndroidError} from './error.ts';
 
 const SERVICE = 'android.emulation.control.EmulatorController';
 
