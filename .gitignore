@@ -26,3 +26,5 @@ examples/android/local.properties
 examples/apple/build/
 android/standalone/.gradle/
 android/standalone/build/
+.claude/settings.local.json
+.claude/worktrees/

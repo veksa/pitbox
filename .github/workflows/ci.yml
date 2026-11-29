@@ -35,6 +35,7 @@ jobs:
       - run: corepack enable
       - run: yarn install --immutable
       - run: yarn compile
+      - run: npx shallowlint --format github
       # The web driver's tests run a real headless browser.
       - run: yarn playwright-core install --with-deps --only-shell chromium
       - run: yarn test
