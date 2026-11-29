@@ -207,7 +207,7 @@ describe('notification actions on Android', () => {
         return {};
       },
     };
-    const ui = {runner, screenChanged: () => undefined, snapshot: async () => ({lines: []})};
+    const ui = {command: runner.call, screenChanged: () => undefined, snapshot: async () => ({lines: []})};
     const center = new PushCenter({
       target: async () => ({platform: 'android', id: 'emulator-5554', a}) as never,
       online: async () => ({android: ['emulator-5554'], apple: []}),
