@@ -50,7 +50,7 @@ describe('motion of a region', () => {
 });
 
 describe('inspect media', () => {
-  const ui = (reply: object) => new DeviceUi('emulator-5554', {call: async () => reply} as never);
+  const ui = (reply: object) => new DeviceUi({call: async () => reply} as never);
 
   it('reads a clip with a running timecode as playing from the grids the runner sends', async () => {
     const frames = [withTimecode(still(), [230, 40, 220]), withTimecode(still(), [40, 230, 30]), withTimecode(still(), [220, 30, 230])];

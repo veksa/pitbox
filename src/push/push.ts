@@ -298,7 +298,7 @@ export class PushCenter {
     // and the server's request would time out waiting.
     const ui = opts.fromGateway ? this.#deps.liveUi?.(udid) : await this.#deps.ui(udid).catch(() => undefined);
     // The shell's banners read once before the push: a first read during the banner's arrival can come back empty.
-    if (!msg.silent) await ui?.runner.call('banners').catch(() => undefined);
+    if (!msg.silent) await ui?.command('banners').catch(() => undefined);
     if (yes(opts.grant)) notes.push('iOS has no way to grant notifications from outside: allow them in the app\'s prompt (press "Allow")');
     const device = physicalUdid(udid);
     if (msg.collapseId && !device) notes.push('simctl push has no apns-collapse-id: the simulator shows each push on its own');
@@ -493,7 +493,7 @@ export class PushCenter {
     const deadline = Date.now() + Math.max(waitMs, 1);
     let front: string | undefined;
     do {
-      const r = await ui.runner.call<{banners?: string[]; front?: string}>('banners').catch(() => undefined);
+      const r = await ui.command<{banners?: string[]; front?: string}>('banners').catch(() => undefined);
       if (!r?.banners) return undefined;
       front = r.front;
       if (r.banners.some(b => b.includes(title))) return {seen: true, front};
@@ -522,7 +522,7 @@ export class PushCenter {
     }
     // The banner, or the notification in Notification Center (a swipe down from the top edge, left of the
     // notch); there the app's notifications stack and the first tap only spreads the stack.
-    const tapBanner = async () => !!(await ui.runner.call<{tapped?: boolean}>('tapBanner', {text: title}).catch(() => undefined))?.tapped;
+    const tapBanner = async () => !!(await ui.command<{tapped?: boolean}>('tapBanner', {text: title}).catch(() => undefined))?.tapped;
     let tapped = await tapBanner();
     if (!tapped) {
       const {width, height} = await ui.size();
@@ -537,7 +537,7 @@ export class PushCenter {
     const away = (front?: string) => !!front && front !== app && front !== 'com.apple.springboard';
     for (let i = 0; i < 3; i++) {
       await sleep(900);
-      const r = await ui.runner.call<{front?: string}>('banners').catch(() => ({}) as {front?: string});
+      const r = await ui.command<{front?: string}>('banners').catch(() => ({}) as {front?: string});
       if (r.front === app || (expect !== 'app' && away(r.front))) break;
       const snap = await ui.snapshot();
       const open = snap.nodes.findIndex(n => n.id === 'swipe-action-button-identifier');
@@ -545,7 +545,7 @@ export class PushCenter {
       if (ref && snap.nodes.filter(n => n.id === 'swipe-action-button-identifier').length === 1) await ui.press(ref).catch(() => undefined);
       else if (!(await tapBanner())) break;
     }
-    const front = (await ui.runner.call<{front?: string}>('banners').catch(() => ({}) as {front?: string})).front;
+    const front = (await ui.command<{front?: string}>('banners').catch(() => ({}) as {front?: string})).front;
     const state: AppState | undefined = front === undefined ? undefined : front === app ? 'foreground' : 'background';
     const snap = await ui.snapshot();
     const ok = expect === 'away' ? away(front) : state !== 'background' || (expect === 'any' && away(front));
@@ -574,7 +574,7 @@ export class PushCenter {
     const title = target.title ?? target.text!;
     type Tree = Parameters<typeof shadeRow>[0];
     // A tree the runner could not read is unknown, never an empty screen: it must not pass for "the notification is gone".
-    const read = () => ui.runner.call<Tree>('tree').catch(() => undefined);
+    const read = () => ui.command<Tree>('tree').catch(() => undefined);
     await a.shell(serial, 'cmd statusbar expand-notifications');
     let tree: Tree | undefined;
     let found: ReturnType<typeof shadeRow>;
@@ -614,14 +614,14 @@ export class PushCenter {
       }
       return last;
     };
-    await ui.runner.call('tap', centre(found.text.b));
+    await ui.command('tap', centre(found.text.b));
     let outcome = await opened();
     let note: string | undefined;
     if (outcome !== 'yes') {
       const again = await read();
       const row = again ? shadeRow(again, target)?.row : undefined;
       if (row) {
-        await ui.runner.call('node-action', {window: row.w, bounds: row.b, action: 16}, 15_000).catch(() => undefined);
+        await ui.command('node-action', {window: row.w, bounds: row.b, action: 16}, 15_000).catch(() => undefined);
         outcome = await opened();
         if (outcome === 'yes') note = 'the row took no tap: clicked through accessibility';
       }
@@ -705,7 +705,7 @@ export class PushCenter {
     }
     const ui = await this.#deps.ui(serial);
     type Tree = Parameters<typeof shadeRow>[0];
-    const read = () => ui.runner.call<Tree>('tree').catch(() => undefined);
+    const read = () => ui.command<Tree>('tree').catch(() => undefined);
     const centre = (b: number[]) => ({x: Math.round((b[0]! + b[2]!) / 2), y: Math.round((b[1]! + b[3]!) / 2)});
     await a.shell(serial, 'cmd statusbar expand-notifications');
     ui.screenChanged();
@@ -730,7 +730,7 @@ export class PushCenter {
       const inside = (b: number[], row: number[]) => b[0]! >= row[0]! && b[1]! >= row[1]! && b[2]! <= row[2]! && b[3]! <= row[3]!;
       const holdsOthers = (t: Tree, row: {w: number; b: number[]}) => t.nodes.some(n => n.w === row.w && inside(n.b, row.b) && others.includes(norm(n.t)));
       if (others.length && holdsOthers(tree!, found.row)) {
-        await ui.runner.call('node-action', {window: found.row.w, bounds: found.row.b, action: 0x40000}, 15_000).catch(() => undefined);
+        await ui.command('node-action', {window: found.row.w, bounds: found.row.b, action: 0x40000}, 15_000).catch(() => undefined);
         await sleep(600);
         tree = (await read()) ?? tree;
         found = (tree && shadeRow(tree, target)) ?? found;
@@ -741,7 +741,7 @@ export class PushCenter {
       }
       const [l, top, r, b] = found.row.b;
       const y = Math.round((top + b) / 2);
-      await ui.runner.call('swipe', {x1: l + Math.round((r - l) * 0.2), y1: y, x2: r - 2, y2: y, duration: 250});
+      await ui.command('swipe', {x1: l + Math.round((r - l) * 0.2), y1: y, x2: r - 2, y2: y, duration: 250});
       await sleep(700);
       const gone = !(await new AndroidPushApp(a, serial, app).notifications()).some(n => n.key === target.key);
       await collapse();
@@ -753,7 +753,7 @@ export class PushCenter {
     // notification in it. Only a button inside the notification's own row counts, never one of a notification below.
     let button = shadeButton(tree!, found.text, name!, found.row);
     for (let round = 0; !button && round < 2; round++) {
-      await ui.runner.call('node-action', {window: found.row.w, bounds: found.row.b, action: 0x40000}, 15_000).catch(() => undefined);
+      await ui.command('node-action', {window: found.row.w, bounds: found.row.b, action: 0x40000}, 15_000).catch(() => undefined);
       await sleep(600);
       tree = (await read()) ?? tree;
       found = (tree && shadeRow(tree, target)) ?? found;
@@ -763,7 +763,7 @@ export class PushCenter {
       await collapse();
       return {...base, ok: false, verdict: `"${title}" lists the action "${name}", but the shade shows no button for it`, notification: title, actions};
     }
-    await ui.runner.call('tap', centre(button.b));
+    await ui.command('tap', centre(button.b));
     const notes: string[] = [];
     if (text !== undefined) {
       // A reply action opens an input in the notification: the text goes in, then its send button.
@@ -776,11 +776,11 @@ export class PushCenter {
       }
       if (!field) notes.push(`"${name}" opened no text field: the text was not sent`);
       else {
-        await ui.runner.call('text', {text, bounds: field.b});
+        await ui.command('text', {text, bounds: field.b});
         await sleep(300);
         const now = (await read()) ?? tree!;
         const send = now.nodes.find(n => now.windows[n.w]?.pkg.startsWith('com.android.systemui') && (n.f ?? '').includes('c') && /^send\b/i.test(n.d ?? n.t ?? ''));
-        if (send) await ui.runner.call('tap', centre(send.b));
+        if (send) await ui.command('tap', centre(send.b));
         else notes.push('typed the text, but found no send button next to it');
       }
     }

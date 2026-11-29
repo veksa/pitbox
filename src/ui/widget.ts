@@ -188,18 +188,6 @@ export const pickerHeader = (snap: Pick<Snapshot, 'nodes'>, app: string): number
 
 type Done = Record<string, unknown>;
 
-/** Runs the steps without recording each into a flow being recorded: the recording gets the one widget step. */
-const asOneStep = async <T>(ui: DeviceUi, line: string, run: () => Promise<T>): Promise<T> => {
-  const recording = ui.recording;
-  ui.recording = undefined;
-  try {
-    return await run();
-  } finally {
-    ui.recording = recording;
-    ui.recording?.push(line);
-  }
-};
-
 const stepLine = (w: WidgetOp) =>
   `widget ${w.op}${w.name ? ` ${JSON.stringify(w.name)}` : ''}${w.app && w.op !== 'list' ? ` app=${JSON.stringify(w.app)}` : w.app ? ` ${JSON.stringify(w.app)}` : ''}${w.size ? ` size=${JSON.stringify(w.size)}` : ''}`;
 
@@ -414,7 +402,7 @@ const dragPreview = async (ui: DeviceUi, app: string, name: string, size: string
   const entry = pickEntry(appEntries(snap, app), name, size);
   if (!entry) throw new Error(`the "${name}" widget left the picker before it could be dragged`);
   const from = tapPoint(snap, entry.index);
-  const touch = (phase: 'down' | 'move' | 'up', x = 0, y = 0) => ui.runner.call('touch', {phase, x, y});
+  const touch = (phase: 'down' | 'move' | 'up', x = 0, y = 0) => ui.command('touch', {phase, x, y});
   await touch('down', from.x, from.y);
   let finger = {x: from.x + 12, y: from.y + 12};
   try {
@@ -545,7 +533,7 @@ const androidRemove = async (ui: DeviceUi, w: WidgetOp): Promise<Done> => {
 /** Holds a home-screen item, starts dragging it and drops it on the launcher's Remove target; false when none showed. */
 const dragToRemove = async (ui: DeviceUi, snap: Snapshot, index: number): Promise<boolean> => {
   const at = tapPoint(snap, index);
-  const touch = (phase: 'down' | 'move' | 'up', x = 0, y = 0) => ui.runner.call('touch', {phase, x, y});
+  const touch = (phase: 'down' | 'move' | 'up', x = 0, y = 0) => ui.command('touch', {phase, x, y});
   // A long press that does not move opens the resize frame; moving while held starts the drag that shows Remove.
   await touch('down', at.x, at.y);
   try {
@@ -1111,7 +1099,7 @@ export type WidgetPlatform = 'android' | 'ios';
 
 /** Adds, removes or lists home-screen widgets on one device. */
 export const widget = (ui: DeviceUi, platform: WidgetPlatform, w: WidgetOp): Promise<Done> =>
-  asOneStep(ui, stepLine(w), async () => {
+  ui.asOneStep(stepLine(w), async () => {
     const t0 = Date.now();
     if (platform === 'android' && w.size && !/^\d+x\d+$/.test(w.size)) throw new Error(`size on Android is the picker's cells, like 4x2${IOS_SIZES.includes(w.size) ? ` (${w.size} is an iOS size)` : ''}`);
     if (platform === 'ios' && w.size && !IOS_SIZES.includes(w.size)) throw new Error(`size on iOS is one of ${IOS_SIZES.join(', ')}`);
@@ -1119,5 +1107,5 @@ export const widget = (ui: DeviceUi, platform: WidgetPlatform, w: WidgetOp): Pro
       platform === 'android'
         ? w.op === 'add' ? await androidAdd(ui, w) : w.op === 'remove' ? await androidRemove(ui, w) : await androidList(ui, w)
         : await (async (u: DeviceUi) => (w.op === 'add' ? iosAdd(u, w) : w.op === 'remove' ? iosRemove(u, w) : iosList(u, w)))(upright(ui));
-    return {serial: ui.serial, ...r, ms: Date.now() - t0};
+    return {...r, ms: Date.now() - t0};
   });

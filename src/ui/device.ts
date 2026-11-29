@@ -82,6 +82,11 @@ export type UiRunner = {
    * than when the platform's events stop: a change seen right after it needs no second look.
    */
   settlesByTrees?: boolean;
+  /** Starts the runner ahead of the first action, for one slow to start (`AppleRunner.start`). */
+  start?(): Promise<void>;
+  /** The Mac's ports relayed on a physical device's loopback, and the relaying (`AppleRunner.reverse`). */
+  reversed?: number[];
+  reverse?(ports: number[]): Promise<number[]>;
 };
 
 /** Crashes of the app under test, collected in the background. */
@@ -102,30 +107,77 @@ const noCrashes: CrashSource = {start: () => undefined, stop: () => undefined, s
 // a button of the shell's alert as the shell's element).
 const aim = (n?: UiNode, snap?: Snapshot) => (n ? {ident: n.id, label: n.t ?? n.d, bounds: n.b, window: snap?.windows[n.w]?.pkg} : {});
 
-export class DeviceUi<R extends UiRunner = UiRunner> {
-  readonly serial: string;
-  readonly runner: R;
+export class DeviceUi {
+  readonly #runner: UiRunner;
   last?: Snapshot;
   #size?: {width: number; height: number};
   /** Flow lines recorded since `record start`, or undefined when not recording. */
-  recording?: string[];
+  #recording?: string[];
 
   readonly #hooks: UiHooks;
   #trace?: string;
 
   readonly #crashes: CrashSource;
 
-  constructor(serial: string, runner: R, hooks: UiHooks = {}, crashes: CrashSource = noCrashes) {
+  constructor(runner: UiRunner, hooks: UiHooks = {}, crashes: CrashSource = noCrashes) {
     this.#hooks = hooks;
-    this.serial = serial;
     this.#crashes = crashes;
     this.#crashes.start();
-    this.runner = runner;
+    this.#runner = runner;
+  }
+
+  /**
+   * Sends one command to the device's runner and answers its reply: the platform's own operations (relays, banners,
+   * a raw touch) that have no action of their own here.
+   */
+  command<T extends Record<string, unknown> = Record<string, unknown>>(cmd: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
+    return this.#runner.call<T>(cmd, args, timeoutMs);
+  }
+
+  /** Starts the runner now, for one slow to start, so the first action does not wait for it. */
+  async warmUp(): Promise<void> {
+    await this.#runner.start?.();
+  }
+
+  /**
+   * Makes the Mac's `ports` reachable on a physical device's loopback through the runner, where it relays them
+   * (an iPhone's). Answers the ports it had to relay again: none when all were relayed already or the runner
+   * relays none.
+   */
+  async relayMacPorts(ports: number[]): Promise<number[]> {
+    if (!this.#runner.reverse) return [];
+    const missing = ports.filter(p => !(this.#runner.reversed ?? []).includes(p));
+    if (missing.length) await this.#runner.reverse(ports);
+    return missing;
+  }
+
+  /** Starts recording the actions into flow lines (`record start`). */
+  startRecording() {
+    this.#recording = [];
+  }
+
+  /** Stops recording and answers the lines recorded; none when nothing was recording. */
+  stopRecording(): string[] {
+    const lines = this.#recording ?? [];
+    this.#recording = undefined;
+    return lines;
+  }
+
+  /** Runs the steps without recording each into a flow being recorded: the recording gets the one `line`. */
+  async asOneStep<T>(line: string, run: () => Promise<T>): Promise<T> {
+    const recording = this.#recording;
+    this.#recording = undefined;
+    try {
+      return await run();
+    } finally {
+      this.#recording = recording;
+      this.#recording?.push(line);
+    }
   }
 
   async size() {
     if (!this.#size) {
-      const info = await this.runner.call<{width: number; height: number}>('info');
+      const info = await this.#runner.call<{width: number; height: number}>('info');
       this.#size = {width: info.width, height: info.height};
     }
     return this.#size;
@@ -136,7 +188,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
    * plain words or a point): the action's answer then shows the step, so an agent writes flows from what it did.
    */
   record(line: string, chosen?: string) {
-    this.recording?.push(line);
+    this.#recording?.push(line);
     if (chosen !== undefined && chosen !== this.#asked) this.#step = line;
   }
 
@@ -149,7 +201,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
 
   async snapshot(opts: {system?: boolean; bounds?: boolean} = {}): Promise<Snapshot> {
     const read = async () => {
-      const [tree, size] = await Promise.all([this.runner.call<{windows: UiWindow[]; nodes: UiNode[]; size?: [number, number]}>('tree'), this.size()]);
+      const [tree, size] = await Promise.all([this.#runner.call<{windows: UiWindow[]; nodes: UiNode[]; size?: [number, number]}>('tree'), this.size()]);
       // A runner whose screen changes shape between calls (a Mac app's window) says its size with the tree.
       if (tree.size) this.#size = {width: tree.size[0], height: tree.size[1]};
       return buildSnapshot(tree.windows, tree.nodes, {system: opts.system, bounds: opts.bounds, height: tree.size?.[1] ?? size.height});
@@ -161,7 +213,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       const offer = passwordOffer(snap);
       if (!offer) break;
       const [x1, y1, x2, y2] = offer.decline.b;
-      await this.runner.call('tap', {x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2)});
+      await this.#runner.call('tap', {x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2)});
       this.declined.push(`declined "${offer.title}"`);
       await new Promise(r => setTimeout(r, 600));
       snap = await read();
@@ -170,7 +222,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     for (let i = 0; i < 2; i++) {
       const notice = vendorNotice(snap);
       if (!notice) break;
-      await this.runner.call('key', {code: 4});
+      await this.#runner.call('key', {code: 4});
       this.declined.push(`closed the phone's own crash notice "${notice}" (the phone's settings can stop it for the app)`);
       await new Promise(r => setTimeout(r, 600));
       snap = await read();
@@ -204,7 +256,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     const state = (s: Snapshot) => `${s.windows.some(w => w.type === 'ime')}|${keyboardTop(s, height)}|${at(s)}`;
     let prev = snap;
     for (;;) {
-      await this.runner.call('idle', {quiet: 150, timeout: 600}, 6000);
+      await this.#runner.call('idle', {quiet: 150, timeout: 600}, 6000);
       const next = await this.snapshot();
       if (state(next) === state(prev)) return {snap: next, still: true};
       if (Date.now() > end) return {snap: next, still: false};
@@ -228,7 +280,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
   async #settle(before: Snapshot | undefined, quietMs = QUIET_MS, timeoutMs = 1200, graceMs = GRACE_MS): Promise<{diff: SnapshotDiff; idle: boolean}> {
     const t0 = Date.now();
     let t = t0;
-    const r = await this.runner.call<{idle: boolean}>('idle', {quiet: quietMs, timeout: timeoutMs}, timeoutMs + 5000);
+    const r = await this.#runner.call<{idle: boolean}>('idle', {quiet: quietMs, timeout: timeoutMs}, timeoutMs + 5000);
     // Quiet at once: the runner saw no event after the input, so the effect had not begun yet (JS work before a
     // navigation) and the first change seen can be only its first frame.
     const quietAtOnce = r.idle && Date.now() - t < quietMs;
@@ -266,7 +318,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     // places), so the answer is the screen the action led to; while only lines have gone, the screen it leaves for
     // is not drawn yet and is waited for (up to FOLLOW_MS). A runner whose quiet answer already compared trees
     // after the change needs no second look, unless the change began after that answer.
-    if (diff.changed && (quietAtOnce || late || !this.runner.settlesByTrees)) {
+    if (diff.changed && (quietAtOnce || late || !this.#runner.settlesByTrees)) {
       const onlyGone = (d: SnapshotDiff) => !d.full && d.lines.every(l => l.startsWith('- '));
       const end = Date.now() + FOLLOW_MS;
       for (;;) {
@@ -347,7 +399,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
         }
         if (!imeShown && !target) throw e;
         if (target) {
-          await this.runner.call('idle', {quiet: QUIET_MS, timeout: 1000}, 6000);
+          await this.#runner.call('idle', {quiet: QUIET_MS, timeout: 1000}, 6000);
           const still = Date.now() + FOLLOW_MS;
           for (;;) {
             await new Promise(r => setTimeout(r, LOOK_MS));
@@ -389,9 +441,9 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       const [x1, y1, x2, y2] = toast.toast.b;
       if (target.x >= x1 && target.x < x2 && target.y >= y1 && target.y < y2) {
         const [d1, e1, d2, e2] = toast.dismiss.b;
-        await this.runner.call('tap', {x: Math.round((d1 + d2) / 2), y: Math.round((e1 + e2) / 2)});
+        await this.#runner.call('tap', {x: Math.round((d1 + d2) / 2), y: Math.round((e1 + e2) / 2)});
         this.declined.push("closed React Native's warnings toast that covered the target");
-        await this.runner.call('idle', {quiet: 200, timeout: 1000}, 6000);
+        await this.#runner.call('idle', {quiet: 200, timeout: 1000}, 6000);
         // The toast slides away: the target is found again once it has left the tree.
         const end = Date.now() + 1500;
         snap = await this.snapshot();
@@ -412,22 +464,22 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
   async #hideKeyboard(selector?: string, still?: Snapshot): Promise<Snapshot> {
     // A keyboard that is still coming up does not take back yet: the app does, and closes. Back goes once the
     // screen is quiet and the keyboard is still there — or at once on a screen just seen with the keyboard still.
-    if (!still) await this.runner.call('idle', {quiet: 300, timeout: 1500}, 6000);
+    if (!still) await this.#runner.call('idle', {quiet: 300, timeout: 1500}, 6000);
     const now = still ?? (await this.snapshot());
     if (!now.windows.some(w => w.type === 'ime')) return now;
     // Back on Android. iOS has no back: return ends the editing there, as a person does (a single-line field gives
     // up focus on submit), and the keyboard goes with it.
-    await this.runner.call('key', {code: 4}).catch(async (e: Error) => {
+    await this.#runner.call('key', {code: 4}).catch(async (e: Error) => {
       if (!/no equivalent/.test(e.message)) throw e;
       // In a multi-line field return is a new line in the text (or, where the app sends on return, the text sent)
       // and the keyboard stays: never pressed there.
-      const focused = (await this.runner.call<{input?: UiNode}>('focus').catch(() => ({}) as {input?: UiNode})).input;
+      const focused = (await this.#runner.call<{input?: UiNode}>('focus').catch(() => ({}) as {input?: UiNode})).input;
       if (focused?.c === 'TextView') {
         throw new Error(`${selector ? `"${selector}"` : 'the target'} is under the keyboard of a multi-line field, where return would type a new line: close the keyboard first with a control of the app (or a swipe down a list that closes it)`);
       }
-      await this.runner.call('key', {code: 66});
+      await this.#runner.call('key', {code: 66});
     });
-    await this.runner.call('idle', {quiet: 200, timeout: 1500}, 6000);
+    await this.#runner.call('idle', {quiet: 200, timeout: 1500}, 6000);
     const end = Date.now() + 2500;
     for (;;) {
       const snap = await this.snapshot();
@@ -447,7 +499,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
   /** The end of an action's answer: its note with what the runner changed on its own, and the crashes since it began. */
   async #end(since: number, note?: string) {
     const c = await this.crashesSince(since);
-    const notes = [note, ...(this.runner.notices?.splice(0) ?? [])].filter(Boolean);
+    const notes = [note, ...(this.#runner.notices?.splice(0) ?? [])].filter(Boolean);
     return {...(notes.length ? {note: notes.join('; ')} : {}), ...(c.length ? {crashes: c} : {}), ...(this.#step ? {step: this.#step} : {})};
   }
 
@@ -474,7 +526,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     // Covered all over, nothing of it left to tap: a cover on its way out (an overlay the last step hid, a sheet
     // closing) is waited for once, as the tap would go to it.
     if (hidden() && !/^@e\d+$/.test(selector.trim())) {
-      await this.runner.call('idle', {quiet: 200, timeout: 1000}, 6000);
+      await this.#runner.call('idle', {quiet: 200, timeout: 1000}, 6000);
       ({snap, target} = await this.#target(selector));
       at = target.index !== undefined ? tapPoint(snap, target.index) : target;
     }
@@ -485,8 +537,8 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       const drag = outFromUnder(snap, target.index, at.cover);
       if (drag) {
         const covered = at.coveredBy;
-        await this.runner.call('swipe', {...drag, duration: 600}, 12_000);
-        await this.runner.call('idle', {quiet: 200, timeout: 1500}, 6000);
+        await this.#runner.call('swipe', {...drag, duration: 600}, 12_000);
+        await this.#runner.call('idle', {quiet: 200, timeout: 1500}, 6000);
         ({snap, target} = await this.#target(selector.trim().startsWith('@') ? selectorFor(snap, target.index) : selector));
         at = target.index !== undefined ? tapPoint(snap, target.index) : target;
         unhid = `scrolled the target out from under ${covered}`;
@@ -495,7 +547,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     }
     this.#front(snap);
     let t = this.#phase('target', t0);
-    await this.runner.call(kind, {x: at.x, y: at.y, ...aim(target.node, snap)});
+    await this.#runner.call(kind, {x: at.x, y: at.y, ...aim(target.node, snap)});
     t = this.#phase('input', t);
     const chosen = target.index !== undefined ? selectorFor(snap, target.index) : `${target.x},${target.y}`;
     this.record(`${kind === 'tap' ? 'press' : kind} ${chosen}`, chosen);
@@ -519,7 +571,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
         again = undefined;
       }
       if (again && kind === 'tap' && !/^@e\d+$/.test(selector.trim())) {
-        await this.runner.call(kind, {x: again.x, y: again.y, ...aim(again.node, closed)});
+        await this.#runner.call(kind, {x: again.x, y: again.y, ...aim(again.node, closed)});
         settled = await this.#settle(snap);
         note = 'the first tap only closed the keyboard or took the focus off the field: pressed again';
       } else note = 'the tap closed the keyboard and nothing else changed: the control may not have got it (a list that spends the first tap on the keyboard; press again)';
@@ -540,17 +592,17 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       const still = await stays();
       if (still) {
         const again = resolveTarget(still, selector);
-        await this.runner.call(kind, {x: again.x, y: again.y, ...aim(again.node, still)});
+        await this.#runner.call(kind, {x: again.x, y: again.y, ...aim(again.node, still)});
         settled = await this.#settle(snap);
         if (await stays()) throw new Error(`"${selector}" is a button of the system alert, and the alert stayed after two presses: it takes no tap there`);
         note = [note, "the system alert's button did not take the first tap: pressed again"].filter(Boolean).join('; ');
       }
     }
     // What the press did, as the check that follows it in a recorded flow and in the step the answer shows.
-    if ((this.recording || this.#step) && this.last) {
+    if ((this.#recording || this.#step) && this.last) {
       const outcome = outcomeStep(snap, this.last);
       if (outcome) {
-        this.recording?.push(outcome);
+        this.#recording?.push(outcome);
         if (this.#step) this.#step += `\n${outcome}`;
       }
     }
@@ -576,11 +628,11 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     await this.#hooks.beforePointer?.();
     const {snap, target} = await this.#target(selector);
     this.#front(snap);
-    await this.runner.call('tap', {x: target.x, y: target.y});
-    if (!this.runner.waitsForFocus) await this.runner.call('idle', {quiet: 150, timeout: 1000}, 6000);
+    await this.#runner.call('tap', {x: target.x, y: target.y});
+    if (!this.#runner.waitsForFocus) await this.#runner.call('idle', {quiet: 150, timeout: 1000}, 6000);
     const editable = target.node && (target.node.f ?? '').includes('e');
     const args = {text, ...(editable ? {bounds: target.node!.b} : {})};
-    let r = await this.runner.call<{set: boolean; retyped?: boolean}>('text', args);
+    let r = await this.#runner.call<{set: boolean; retyped?: boolean}>('text', args);
     // The tap brought up a fullscreen keyboard, which hides the field's window: with the keyboard gone the field
     // keeps its focus and takes the text.
     let note: string | undefined;
@@ -595,9 +647,9 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
         again = undefined;
       }
       if (again?.node && (again.node.f ?? '').includes('e')) {
-        await this.runner.call('tap', {x: again.x, y: again.y});
-        if (!this.runner.waitsForFocus) await this.runner.call('idle', {quiet: 150, timeout: 1000}, 6000);
-        r = await this.runner.call<{set: boolean; retyped?: boolean}>('text', {text, bounds: again.node.b});
+        await this.#runner.call('tap', {x: again.x, y: again.y});
+        if (!this.#runner.waitsForFocus) await this.#runner.call('idle', {quiet: 150, timeout: 1000}, 6000);
+        r = await this.#runner.call<{set: boolean; retyped?: boolean}>('text', {text, bounds: again.node.b});
         if (r.set) note = 'the field did not take the first tap: tapped again';
       }
     } else if (after?.windows.some(w => w.type === 'ime')) {
@@ -609,7 +661,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       } catch {
         node = undefined;
       }
-      r = await this.runner.call<{set: boolean; retyped?: boolean}>('text', {text, ...(node && (node.f ?? '').includes('e') ? {bounds: node.b} : {})});
+      r = await this.#runner.call<{set: boolean; retyped?: boolean}>('text', {text, ...(node && (node.f ?? '').includes('e') ? {bounds: node.b} : {})});
     }
     if (!r.set) throw new Error(`could not set text on "${selector}" — it is not an editable field and no field took focus`);
     const chosen = target.index !== undefined ? selectorFor(snap, target.index) : `${target.x},${target.y}`;
@@ -640,7 +692,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     const t0 = this.#begin();
     const before = this.last;
     this.#front(before);
-    const r = await this.runner.call<{set: boolean}>('text', {text, append: true});
+    const r = await this.#runner.call<{set: boolean}>('text', {text, append: true});
     if (!r.set) throw new Error('no focused text field to type into');
     this.record(`type ${quote(text)}`);
     this.#typed = true;
@@ -654,7 +706,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     const notes: string[] = [];
     for (const k of keys) {
       const {code, meta} = keyOf(k, KEYS);
-      await this.runner.call('key', meta ? {code, meta} : {code}).catch(async (e: Error) => {
+      await this.#runner.call('key', meta ? {code, meta} : {code}).catch(async (e: Error) => {
         // No back key (iOS): back is what a person does there, the navigation bar's back button or a swipe in from
         // the left edge.
         if (code !== 4 || meta || !/no equivalent/.test(e.message)) throw e;
@@ -674,16 +726,16 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     if (i !== undefined) {
       const n = snap.nodes[i]!;
       const at = tapPoint(snap, i);
-      await this.runner.call('tap', {x: at.x, y: at.y, ...aim(n, snap)});
+      await this.#runner.call('tap', {x: at.x, y: at.y, ...aim(n, snap)});
       return `back: pressed the navigation bar's back button${n.t ? ` "${n.t}"` : ''}`;
     }
     const {width, height} = await this.size();
     const outside = menuOutside(snap, width, height);
     if (outside) {
-      await this.runner.call('tap', outside);
+      await this.#runner.call('tap', outside);
       return 'back: a context menu was open, tapped outside it';
     }
-    await this.runner.call('swipe', {x1: 1, y1: Math.round(height / 2), x2: Math.round(width * 0.75), y2: Math.round(height / 2), duration: 300}, 10_300);
+    await this.#runner.call('swipe', {x1: 1, y1: Math.round(height / 2), x2: Math.round(width * 0.75), y2: Math.round(height / 2), duration: 300}, 10_300);
     return 'back: no back button, swiped in from the left edge';
   }
 
@@ -716,10 +768,10 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     if (action === 'wheel') {
       const steps = Math.max(1, Math.min(opts.steps ?? 3, 50));
       // One notch per event, as a wheel sends them; negative scrolls the content down.
-      for (let i = 0; i < steps; i++) await this.runner.call('mouse', {action: 'wheel', x, y, amount: opts.direction === 'up' ? 1 : -1});
+      for (let i = 0; i < steps; i++) await this.#runner.call('mouse', {action: 'wheel', x, y, amount: opts.direction === 'up' ? 1 : -1});
       this.record(`mouse wheel ${opts.direction ?? 'down'} ${steps}${label ? ` ${label}` : ''}`, label || undefined);
     } else {
-      await this.runner.call('mouse', {action, x, y});
+      await this.#runner.call('mouse', {action, x, y});
       this.record(`mouse ${action} ${label}`, label);
     }
     return {action: `mouse ${action}`, target: label || undefined, ...(await this.#settle(before)), ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0))};
@@ -734,7 +786,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     const before = this.last ?? (await this.snapshot());
     this.#front(before);
     // Scrolling views read a positive AXIS_SCROLL as "towards the top".
-    await this.runner.call('rotary', {amount: direction === 'down' ? -1 : 1, steps: Math.max(1, Math.min(steps, 50))}, 15_000);
+    await this.#runner.call('rotary', {amount: direction === 'down' ? -1 : 1, steps: Math.max(1, Math.min(steps, 50))}, 15_000);
     this.record(`rotary ${direction} ${steps}`);
     const settled = await this.#settle(before);
     const note = settled.diff.changed ? undefined : 'nothing moved: crown events go to the focused view, and no scroller has focus (a Wear OS app calls requestFocus() on it)';
@@ -749,10 +801,10 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
   /** Clicks a system control by its id, or the first of several (a toggle has one id per state): the id clicked. */
   async clickSystem(id: string | string[]): Promise<string | undefined> {
     const ids = Array.isArray(id) ? id : [id];
-    const tree = await this.runner.call<{windows: UiWindow[]; nodes: UiNode[]}>('tree', {all: true}, 30_000);
+    const tree = await this.#runner.call<{windows: UiWindow[]; nodes: UiNode[]}>('tree', {all: true}, 30_000);
     const n = ids.map(i => tree.nodes.find(x => x.id === i && tree.windows[x.w]?.pkg !== undefined)).find(Boolean);
     if (!n) return undefined;
-    const r = await this.runner.call<{done: boolean}>('node-action', {window: n.w, bounds: n.b, action: 16}, 15_000);
+    const r = await this.#runner.call<{done: boolean}>('node-action', {window: n.w, bounds: n.b, action: 16}, 15_000);
     this.last = undefined;
     await new Promise(res => setTimeout(res, 800));
     return r.done ? n.id : undefined;
@@ -766,7 +818,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     const t0 = this.#begin();
     const before = this.last ?? (await this.snapshot());
     this.#front(before);
-    await this.runner.call('touchnav', {gesture});
+    await this.#runner.call('touchnav', {gesture});
     this.record(`touchpad ${gesture}`);
     return {action: 'touchpad', target: gesture, ...(await this.#settle(before)), ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0))};
   }
@@ -797,7 +849,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     const hold = Math.max(0, Math.round(opts.hold ?? 0));
     let shot: string | undefined;
     if (hold > 0) shot = await this.#heldSwipe(x1, y1, x2, y2, durationMs, hold, opts.shot);
-    else await this.runner.call('swipe', {x1, y1, x2, y2, duration: durationMs}, durationMs + 10_000);
+    else await this.#runner.call('swipe', {x1, y1, x2, y2, duration: durationMs}, durationMs + 10_000);
     this.record(`swipe ${spec}${durationMs !== 300 || hold ? ` ${durationMs}` : ''}${hold ? ` hold=${hold}` : ''}`);
     const note = hold && !shot && opts.shot ? 'no image of the held finger: the screen could not be taken while the runner held it' : undefined;
     return {action: 'swipe', target: spec, ...(await this.#settle(before)), ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(shot ? {shot} : {}), ...(await this.#end(t0, note))};
@@ -810,16 +862,16 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
    * the image is taken outside it.
    */
   async #heldSwipe(x1: number, y1: number, x2: number, y2: number, durationMs: number, hold: number, file?: string): Promise<string | undefined> {
-    if (this.runner.holdsSwipes) {
-      const r = await this.runner.call<{shot?: string}>('swipe', {x1, y1, x2, y2, duration: durationMs, hold, shot: file}, durationMs + hold + 20_000);
+    if (this.#runner.holdsSwipes) {
+      const r = await this.#runner.call<{shot?: string}>('swipe', {x1, y1, x2, y2, duration: durationMs, hold, shot: file}, durationMs + hold + 20_000);
       return r.shot;
     }
-    await this.runner.call('touch', {phase: 'down', x: x1, y: y1});
+    await this.#runner.call('touch', {phase: 'down', x: x1, y: y1});
     try {
       // Through points on the way, so a control that follows the finger (a slider) sees a drag, not a jump.
       const steps = Math.max(1, Math.round(durationMs / 50));
       for (let i = 1; i <= steps; i++) {
-        await this.runner.call('touch', {phase: 'move', x: Math.round(x1 + ((x2 - x1) * i) / steps), y: Math.round(y1 + ((y2 - y1) * i) / steps)});
+        await this.#runner.call('touch', {phase: 'move', x: Math.round(x1 + ((x2 - x1) * i) / steps), y: Math.round(y1 + ((y2 - y1) * i) / steps)});
         await new Promise(r => setTimeout(r, durationMs / steps));
       }
       await new Promise(r => setTimeout(r, hold / 2));
@@ -827,7 +879,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       await new Promise(r => setTimeout(r, hold / 2));
       return shot;
     } finally {
-      await this.runner.call('touch', {phase: 'up', x: x2, y: y2}).catch(() => undefined);
+      await this.#runner.call('touch', {phase: 'up', x: x2, y: y2}).catch(() => undefined);
     }
   }
 
@@ -849,7 +901,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       y = r.target.y;
       target = r.target.ref ?? `${x},${y}`;
     }
-    await this.runner.call('touch', {phase, x, y});
+    await this.#runner.call('touch', {phase, x, y});
     this.record(`touch ${phase}${selector ? ` ${selector}` : ''}`);
     const settled = await this.#settle(before, 150, 800, 300);
     return {action: `touch ${phase}`, target, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0))};
@@ -864,8 +916,8 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     const swipeDir = {down: 'up', up: 'down', left: 'right', right: 'left'}[direction] ?? direction;
     for (let i = 0; i < max && !matches(snap, selector); i++) {
       const prev = snap.lines.join('\n');
-      await this.runner.call('swipe', await this.#dirCoords(swipeDir, snap), 12_000);
-      await this.runner.call('idle', {quiet: 200, timeout: 1500}, 6000);
+      await this.#runner.call('swipe', await this.#dirCoords(swipeDir, snap), 12_000);
+      await this.#runner.call('idle', {quiet: 200, timeout: 1500}, 6000);
       snap = await this.snapshot();
       if (snap.lines.join('\n') === prev) break;
     }
@@ -919,7 +971,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     if (!button) return `"${title}" has no Wait / Close app button`;
     const x = Math.round((button.b[0] + button.b[2]) / 2);
     const y = Math.round((button.b[1] + button.b[3]) / 2);
-    await this.runner.call('tap', {x, y});
+    await this.#runner.call('tap', {x, y});
     return `dismissed "${title}" with ${button.t}`;
   }
 
@@ -969,7 +1021,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       bounds = t.node.b;
       target = t.ref;
     }
-    const r = await this.runner.call<{luma: number[]; diff: number[]; cols?: number; rows?: number; grids?: number[][]}>('frames', {bounds, count: opts.count ?? 4, interval: opts.intervalMs ?? 400}, 30_000);
+    const r = await this.#runner.call<{luma: number[]; diff: number[]; cols?: number; rows?: number; grids?: number[][]}>('frames', {bounds, count: opts.count ?? 4, interval: opts.intervalMs ?? 400}, 30_000);
     // By tiles when the runner sends its grids (`motion.ts`); a runner from before them sends only the mean.
     const m = r.grids && r.cols && r.rows ? framesMotion(r.grids, r.cols, r.rows) : {mean: Math.max(0, ...r.diff), peak: 0};
     const motion = Math.max(m.mean, m.peak);
@@ -995,11 +1047,11 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
     const opposite: Record<string, string> = {up: 'down', down: 'up', left: 'right', right: 'left'};
     const codes: Record<string, number> = {up: 19, down: 20, left: 21, right: 22};
     let presses = 0;
-    const current = async () => (await this.runner.call<{input?: UiNode}>('focus')).input;
+    const current = async () => (await this.#runner.call<{input?: UiNode}>('focus')).input;
     const press = async (dir: string) => {
       presses++;
-      await this.runner.call('key', {code: codes[dir]});
-      await this.runner.call('idle', {quiet: 120, timeout: 700}, 5000);
+      await this.#runner.call('key', {code: codes[dir]});
+      await this.#runner.call('idle', {quiet: 120, timeout: 700}, 5000);
       return current();
     };
     const seen = new Map<string, UiNode>();
@@ -1049,7 +1101,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
       if (!t.node) throw new Error(`mask "${m}" must be a node`);
       return t.node.b;
     });
-    const fp = await this.runner.call<Fingerprint>('fingerprint', {cols: 54, masks}, 20_000);
+    const fp = await this.#runner.call<Fingerprint>('fingerprint', {cols: 54, masks}, 20_000);
     const base = path.join(dir, `${name}.json`);
     fs.mkdirSync(dir, {recursive: true});
     if (opts.update || !fs.existsSync(base)) {
@@ -1068,7 +1120,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
   }
 
   async focus(): Promise<{input?: UiNode; accessibility?: UiNode}> {
-    return this.runner.call('focus');
+    return this.#runner.call('focus');
   }
 
   /**
@@ -1079,7 +1131,7 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
   async screenshot(file: string, scale?: number, quality = 70): Promise<{file: string; width: number; height: number; kb: number; screen?: {width: number; height: number}; toScreen?: number}> {
     const size = await this.size().catch(() => undefined);
     const s = scale ?? (size && Math.min(size.width, size.height) < SMALL_SCREEN ? 1 : 0.4);
-    const r = await this.runner.call<{jpeg: string; width: number; height: number}>('screenshot', {scale: s, quality}, 20_000);
+    const r = await this.#runner.call<{jpeg: string; width: number; height: number}>('screenshot', {scale: s, quality}, 20_000);
     const buf = Buffer.from(r.jpeg, 'base64');
     fs.mkdirSync(path.dirname(file), {recursive: true});
     fs.writeFileSync(file, buf);
@@ -1089,12 +1141,12 @@ export class DeviceUi<R extends UiRunner = UiRunner> {
 
   async stop() {
     this.#crashes.stop();
-    await this.runner.stop();
+    await this.#runner.stop();
   }
 
   /** At a daemon's stop that keeps its devices: a runner that can outlive the daemon is left for the next one. */
   async detach() {
     this.#crashes.stop();
-    await (this.runner.detach ? this.runner.detach() : this.runner.stop());
+    await (this.#runner.detach ? this.#runner.detach() : this.#runner.stop());
   }
 }

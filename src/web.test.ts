@@ -90,7 +90,7 @@ describe('a web app as a device', () => {
 
   beforeAll(async () => {
     runner = new WebRunner('demo', {url: `http://127.0.0.1:${port}/`, viewport: '800x600'}, dir);
-    ui = new DeviceUi('web:demo', runner, {}, {start: () => undefined, stop: () => undefined, since: t => runner.events.filter(e => e.at >= t)});
+    ui = new DeviceUi(runner, {}, {start: () => undefined, stop: () => undefined, since: t => runner.events.filter(e => e.at >= t)});
     await runner.goto();
   }, 60_000);
 
@@ -284,7 +284,7 @@ describe('web emulation', () => {
 
   beforeAll(async () => {
     runner = new WebRunner('touchy', {url: `http://127.0.0.1:${port}/touch`, viewport: '800x600'}, dir, state());
-    ui = new DeviceUi('web:touchy', runner, {}, {start: () => undefined, stop: () => undefined, since: t => runner.events.filter(e => e.at >= t)});
+    ui = new DeviceUi(runner, {}, {start: () => undefined, stop: () => undefined, since: t => runner.events.filter(e => e.at >= t)});
     await runner.goto();
   }, 60_000);
 

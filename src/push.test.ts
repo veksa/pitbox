@@ -233,7 +233,7 @@ describe('push tap on android', () => {
         return {};
       },
     };
-    const ui = {runner, screenChanged: () => undefined, snapshot: async () => ({lines: ['@e1 "Ann"']})};
+    const ui = {command: runner.call, screenChanged: () => undefined, snapshot: async () => ({lines: ['@e1 "Ann"']})};
     const center = new PushCenter({
       target: async () => ({platform: 'android', id: 'emulator-5554', a}) as never,
       online: async () => ({android: ['emulator-5554'], apple: []}),

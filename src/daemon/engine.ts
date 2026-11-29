@@ -437,18 +437,18 @@ export class Engine {
         const at = this.#launchedAt.get(id);
         if (at === undefined) return;
         this.#launchedAt.delete(id);
-        if (t?.platform === 'android' && Date.now() - at < LAUNCH_SETTLE_MS) await ui!.runner.call('settle', {}, 8000).catch(() => undefined);
+        if (t?.platform === 'android' && Date.now() - at < LAUNCH_SETTLE_MS) await ui!.command('settle', {}, 8000).catch(() => undefined);
       },
     };
     ui = mac
-      ? new DeviceUi(id, this.#macRunner(mac), hooks, this.#macCrashes(mac))
+      ? new DeviceUi(this.#macRunner(mac), hooks, this.#macCrashes(mac))
       : web
-      ? new DeviceUi(id, this.#webRunner(web), hooks, this.#webCrashes(web))
+      ? new DeviceUi(this.#webRunner(web), hooks, this.#webCrashes(web))
       : t!.platform === 'apple'
         ? t!.s instanceof RemoteApple
-          ? new DeviceUi(t!.id, new RemoteAppleRunner(t!.s, t!.id, this.#appleApp(t!.id)), hooks, new RemoteAppleCrashes(t!.s, t!.id, this.#appleApp(t!.id)))
-          : new DeviceUi(t!.id, new AppleRunner(t!.s as AppleDriver, t!.id, this.#appleApp(t!.id)), hooks, new AppleCrashWatcher(t!.s as AppleDriver, t!.id, this.#appleApp(t!.id)))
-        : new DeviceUi(t!.id, new AndroidRunner(t!.a, t!.id), hooks, new CrashWatcher(t!.a, t!.id, this.#androidApp(t!.id)));
+          ? new DeviceUi(new RemoteAppleRunner(t!.s, t!.id, this.#appleApp(t!.id)), hooks, new RemoteAppleCrashes(t!.s, t!.id, this.#appleApp(t!.id)))
+          : new DeviceUi(new AppleRunner(t!.s as AppleDriver, t!.id, this.#appleApp(t!.id)), hooks, new AppleCrashWatcher(t!.s as AppleDriver, t!.id, this.#appleApp(t!.id)))
+        : new DeviceUi(new AndroidRunner(t!.a, t!.id), hooks, new CrashWatcher(t!.a, t!.id, this.#androidApp(t!.id)));
     this.#uis.set(id, ui);
     return ui;
   }
@@ -993,7 +993,7 @@ export class Engine {
       // the agent has installed and opened its app, instead of holding up the first action. A failure here is
       // said by that action, which starts it again. Only on this Mac's own simulators: a stand-in driver (a test's)
       // would start a real xcodebuild against a simulator that does not exist.
-      if (!r.already && s instanceof AppleDriver) void this.ui(pick.udid).then(u => (u.runner as {start?: () => Promise<void>}).start?.()).catch(() => undefined);
+      if (!r.already && s instanceof AppleDriver) void this.ui(pick.udid).then(u => u.warmUp()).catch(() => undefined);
       return {
         ...r,
         platform: 'apple',
@@ -1633,11 +1633,8 @@ export class Engine {
     const devices = (await s.booted().catch(() => [])).filter(d => isPhysical(d) && this.#leases.holds('apple', d.udid));
     const applied: {serial: string; ports: number[]; via?: string}[] = [];
     for (const d of devices) {
-      const ui = await this.ui(d.udid);
-      const runner = ui.runner as unknown as AppleRunner;
-      const missing = ports.filter(p => !runner.reversed.includes(p));
+      const missing = await (await this.ui(d.udid)).relayMacPorts(ports);
       if (!missing.length) continue;
-      await runner.reverse(ports);
       applied.push({serial: d.udid, ports: missing, via: 'runner'});
     }
     return applied;
@@ -1661,12 +1658,12 @@ export class Engine {
       if (this.#relayed.has(d.serial) || (mode === 'relay' && d.emulator)) {
         // The relay lives in the runner; a restarted runner has none, so re-apply when they are gone.
         const ui = await this.ui(d.serial);
-        const r = await ui.runner.call<{relayed: number[]}>('relays');
+        const r = await ui.command<{relayed: number[]}>('relays');
         const missing = ports.filter(p => !r.relayed.includes(p));
         if (missing.length) {
           // Only this stand's ports: a forward someone else made on the device is not ours to remove.
           for (const p of missing) await android.adb(['reverse', '--remove', `tcp:${p}`], d.serial).catch(() => undefined);
-          await ui.runner.call('relay', {ports: missing, target: '10.0.2.2'});
+          await ui.command('relay', {ports: missing, target: '10.0.2.2'});
           applied.push({serial: d.serial, ports: missing, via: 'relay'});
         }
         this.#relayed.add(d.serial);
@@ -1674,7 +1671,7 @@ export class Engine {
         // The relay needs the emulator's network (the host alias); an image without one (some glasses) has only
         // loopback. Then adb reverse is the only way, and the device goes back to it for good.
         if (mode === 'auto' && (verify || fresh) && !(await this.#carriesSettled(d.serial, ports))) {
-          await ui.runner.call('unrelay');
+          await ui.command('unrelay');
           this.#relayed.delete(d.serial);
           this.#noRelay.add(d.serial);
           if (d.avd) this.#forgetRelay(d.avd);
@@ -1693,7 +1690,7 @@ export class Engine {
           // reverse` cannot bind them ("Address already in use"). Adopt the relay instead of reporting forwards
           // that do not exist.
           const ui = await this.ui(d.serial);
-          const r = await ui.runner.call<{relayed: number[]}>('relays');
+          const r = await ui.command<{relayed: number[]}>('relays');
           if (failed.every(p => r.relayed.includes(p))) {
             this.#relayed.add(d.serial);
             applied.push(...(await this.ensureForwards(true)).filter(a => a.serial === d.serial));
@@ -2680,8 +2677,8 @@ export class Engine {
         // the first tree); activating the app right after its launch finds the new process at once.
         const ui = this.#uis.get(t.id);
         if (ui && !target.includes('://')) {
-          if (bundleId && target === bundleId) await ui.runner.call('activate', {}, 10_000).catch(() => undefined);
-          await ui.runner.call('foreground', {}, 10_000).catch(() => undefined);
+          if (bundleId && target === bundleId) await ui.command('activate', {}, 10_000).catch(() => undefined);
+          await ui.command('foreground', {}, 10_000).catch(() => undefined);
         }
         // A link waits behind the shell's "Open in …?" question until someone answers it.
         let confirmed = false;
@@ -2692,7 +2689,7 @@ export class Engine {
           // the runner stops waiting once it sees the app there. A link of another app is waited for in full.
           const scheme = target.slice(0, target.indexOf('://')).toLowerCase();
           const own = !!bundleId && (scheme === this.config.app?.scheme?.toLowerCase() || scheme === `pitbox.${bundleId}`.toLowerCase());
-          confirmed = !!(await u.runner.call<{confirmed?: boolean}>('confirmOpen', {app: own ? bundleId : ''}, 10_000).catch(() => ({confirmed: false}))).confirmed;
+          confirmed = !!(await u.command<{confirmed?: boolean}>('confirmOpen', {app: own ? bundleId : ''}, 10_000).catch(() => ({confirmed: false}))).confirmed;
         }
         const lanHost = this.config.devserver?.host;
         const unreachable = t.s instanceof RemoteApple && this.#dev && (!lanHost || lanHost === '127.0.0.1' || lanHost === 'localhost');
@@ -2978,7 +2975,7 @@ export class Engine {
         }
         // The runner turns the device: simctl has no orientation.
         const ui = await this.ui(str(p, 'device'));
-        const r = await ui.runner.call<{rotation: string}>('rotate', {value: req(p, 'value')}, 15_000);
+        const r = await ui.command<{rotation: string}>('rotate', {value: req(p, 'value')}, 15_000);
         ui.screenChanged();
         return {udid: t.id, rotation: r.rotation};
       }
@@ -2987,7 +2984,8 @@ export class Engine {
     xr: async (p: Params) => {
       const [op, ...rest] = req(p, 'value').split(/\s+/);
       if (op === 'panel') {
-        if ((await this.#target(str(p, 'device'))).platform === 'apple') throw new Error(APPLE_HAS_NO.xr);
+        const t = await this.#target(str(p, 'device'));
+        if (t.platform === 'apple') throw new Error(APPLE_HAS_NO.xr);
         const what = rest[0] ?? '';
         const control = XR_PANEL[what];
         if (!control) throw new Error(`xr panel ${Object.keys(XR_PANEL).join('|')}`);
@@ -3002,7 +3000,7 @@ export class Engine {
         } else if (!control.menu && !(clicked = await ui.clickSystem(control.id))) throw new Error(noCaption);
         // A toggle says which way it went.
         const turned = clicked?.startsWith('disable_') ? 'off' : clicked?.startsWith('enable_') ? 'on' : undefined;
-        return {serial: ui.serial, op: `panel ${what}`, ...(turned ? {value: turned} : {})};
+        return {serial: t.id, op: `panel ${what}`, ...(turned ? {value: turned} : {})};
       }
       return this.#reshape(str(p, 'device'), 'xr', async (_a, serial) => xrView(serial, op!, rest.join(',')));
     },
@@ -3033,7 +3031,7 @@ export class Engine {
         const kind = (await t.s.simulators()).find(s => s.udid === t.id)?.kind;
         if (kind !== 'phone' && kind !== 'tablet' && kind !== 'foldable') throw new Error(`widget is for phones and tablets: ${kind ?? 'this device'} has no home screen widgets pitbox drives`);
       }
-      return widget(await this.ui(str(p, 'device')), t.platform === 'apple' ? 'ios' : 'android', w);
+      return {serial: t.id, ...(await widget(await this.ui(str(p, 'device')), t.platform === 'apple' ? 'ios' : 'android', w))};
     },
     window: async (p: Params) => {
       const mac = await this.#macTarget(str(p, 'device'));
@@ -3167,15 +3165,12 @@ export class Engine {
     },
 
     recordStart: async (p: Params) => {
-      const ui = await this.ui(str(p, 'device'));
-      ui.recording = [];
+      (await this.ui(str(p, 'device'))).startRecording();
       return {recording: true};
     },
 
     recordStop: async (p: Params) => {
-      const ui = await this.ui(str(p, 'device'));
-      const lines = ui.recording ?? [];
-      ui.recording = undefined;
+      const lines = (await this.ui(str(p, 'device'))).stopRecording();
       const name = str(p, 'name');
       if (!name) return {lines};
       const file = path.resolve(this.#flowsDir(), name.endsWith('.flow') ? name : `${name}.flow`);

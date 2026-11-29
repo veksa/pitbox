@@ -225,7 +225,7 @@ const fakeLauncher = (opts: {addButton?: boolean} = {}) => {
     },
     stop: async () => undefined,
   };
-  return {ui: new DeviceUi('emulator-5554', runner as never), calls, placed: () => placed};
+  return {ui: new DeviceUi(runner as never), calls, placed: () => placed};
 };
 
 describe('a widget on a Launcher3 home screen', () => {
@@ -268,9 +268,9 @@ describe('a widget on a Launcher3 home screen', () => {
 
   it('records one flow step for the whole operation', async () => {
     const l = fakeLauncher();
-    l.ui.recording = [];
+    l.ui.startRecording();
     await widget(l.ui, 'android', parseWidget('add Note app=MyApp'));
-    expect(l.ui.recording).toEqual(['widget add "Note" app="MyApp"']);
+    expect(l.ui.stopRecording()).toEqual(['widget add "Note" app="MyApp"']);
   }, 60_000);
 
   it('names a launcher it does not know instead of tapping at it', async () => {
@@ -278,7 +278,7 @@ describe('a widget on a Launcher3 home screen', () => {
       call: async (cmd: string) => (cmd === 'tree' ? {windows: [{type: 'app', title: '', pkg: 'com.example.launcher'}], nodes: [{p: -1, w: 0, c: 'FrameLayout', b: [0, 0, 1080, 2400], id: 'home_root'}]} : cmd === 'info' ? {width: 1080, height: 2400} : {idle: true}),
       stop: async () => undefined,
     };
-    await expect(widget(new DeviceUi('dev', runner as never), 'android', parseWidget('add Note'))).rejects.toThrow(/launcher com\.example\.launcher is not supported/);
+    await expect(widget(new DeviceUi(runner as never), 'android', parseWidget('add Note'))).rejects.toThrow(/launcher com\.example\.launcher is not supported/);
   }, 20_000);
 
   it('is refused on a foldable iPhone, whose SpringBoard lists both screens', async () => {
@@ -287,13 +287,13 @@ describe('a widget on a Launcher3 home screen', () => {
       call: async (cmd: string) => (cmd === 'tree' ? {windows: SB, nodes: [root([0, 0, 669, 951]), root([0, 0, 466, 678])]} : cmd === 'info' ? {width: 466, height: 678} : {idle: true}),
       stop: async () => undefined,
     };
-    await expect(widget(new DeviceUi('sim', runner as never), 'ios', parseWidget('list'))).rejects.toThrow(/not supported on a foldable iPhone/);
+    await expect(widget(new DeviceUi(runner as never), 'ios', parseWidget('list'))).rejects.toThrow(/not supported on a foldable iPhone/);
   }, 20_000);
 
   it('refuses a size the platform does not have', async () => {
     const runner = {call: async () => ({}), stop: async () => undefined};
-    await expect(widget(new DeviceUi('sim', runner as never), 'ios', parseWidget('add Note size=4x2'))).rejects.toThrow(/size on iOS is one of small/);
-    await expect(widget(new DeviceUi('dev', runner as never), 'android', parseWidget('add Note size=medium'))).rejects.toThrow(/medium is an iOS size/);
+    await expect(widget(new DeviceUi(runner as never), 'ios', parseWidget('add Note size=4x2'))).rejects.toThrow(/size on iOS is one of small/);
+    await expect(widget(new DeviceUi(runner as never), 'android', parseWidget('add Note size=medium'))).rejects.toThrow(/medium is an iOS size/);
   });
 });
 

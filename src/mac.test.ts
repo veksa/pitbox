@@ -167,7 +167,7 @@ for await (const line of readline.createInterface({input: process.stdin})) {
     );
     fs.chmodSync(fake, 0o755);
     const runner = new MacRunner('main', {app: 'com.example.app'}, dir, async () => fake);
-    const ui = new DeviceUi('mac:main', runner);
+    const ui = new DeviceUi(runner);
     try {
       // A window that was never there still fails.
       runner.window = 'Nope';

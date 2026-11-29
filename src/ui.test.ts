@@ -476,7 +476,7 @@ describe('a window still moving when an action starts', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never, {beforePointer: async () => void (y = 0)});
+    const ui = new DeviceUi(runner as never, {beforePointer: async () => void (y = 0)});
     await ui.press('id=greet');
     expect(taps).toEqual(['340,50']);
   });
@@ -505,7 +505,7 @@ describe('scroll until a target shows', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
+    const ui = new DeviceUi(runner as never);
     await ui.scrollUntil('down', 'text=Row 20');
     const snap = ui.last!;
     expect(snap.nodes.find(n => n.t === 'Row 20')?.b[1]).toBe(800);
@@ -527,7 +527,7 @@ describe('a tap at a point', () => {
 
   it('names what it hit, or says that it hit no element or was off the screen', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
-    const ui = new DeviceUi('watch', runnerWith() as never);
+    const ui = new DeviceUi(runnerWith() as never);
     expect((await ui.press('150,150')).note).toMatch(/hit @e\d+ .*Play/);
     expect((await ui.press('30,30')).note).toMatch(/^no control at 30,30: the tap hit no element \(the screen is 384×384 in press coordinates/);
     expect((await ui.press('500,20')).note).toMatch(/^500,20 is off the screen/);
@@ -537,7 +537,7 @@ describe('a tap at a point', () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const {formatResult} = await import('./format.ts');
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-shot-')), 'w.jpg');
-    const ui = new DeviceUi('watch', runnerWith() as never);
+    const ui = new DeviceUi(runnerWith() as never);
     const full = await ui.screenshot(file);
     expect(full).toMatchObject({width: 384, screen: {width: 384, height: 384}, toScreen: 1});
     expect(formatResult('uiShot', full)).toMatch(/press takes x,y as on the image \(384×384\)/);
@@ -566,7 +566,7 @@ describe('a target with something drawn over its centre', () => {
       },
       stop: async () => undefined,
     };
-    const r = await new DeviceUi('dev', runner as never).press('id=profile');
+    const r = await new DeviceUi(runner as never).press('id=profile');
     const [x, y] = taps[0]!.split(',').map(Number) as [number, number];
     expect(x < 940 || y < 140).toBe(true);
     expect(x >= 900 && x < 1060 && y >= 100 && y < 260).toBe(true);
@@ -623,7 +623,7 @@ describe('a target under a control listed after it, in a tree with no painting o
   it('is scrolled out from under it in its scroller, then pressed, and the answer says so', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const r = runner(true);
-    const res = await new DeviceUi('dev', r as never).press('text=Save');
+    const res = await new DeviceUi(r as never).press('text=Save');
     expect(r.calls[0]).toMatch(/^swipe 200,710→/);
     expect(r.calls.at(-1)).toMatch(/^tap 200,\d+$/);
     const y = Number(r.calls.at(-1)!.split(',')[1]);
@@ -634,7 +634,7 @@ describe('a target under a control listed after it, in a tree with no painting o
   it('is refused, not pressed through, when no scroller holds it', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const r = runner(false);
-    await expect(new DeviceUi('dev', r as never).press('text=Save')).rejects.toThrow(/"text=Save" is under .*Calls.*: a tap there would press it instead\nhint: scroll/);
+    await expect(new DeviceUi(r as never).press('text=Save')).rejects.toThrow(/"text=Save" is under .*Calls.*: a tap there would press it instead\nhint: scroll/);
     expect(r.calls).toEqual([]);
   });
 });
@@ -658,7 +658,7 @@ describe('a link into the app in front', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
+    const ui = new DeviceUi(runner as never);
     // The system returns at once; the app acts on the link a moment later.
     const opened = await ui.afterLink(async () => {
       hiddenAt = Date.now() + 400;
@@ -687,7 +687,7 @@ describe('a link into the app in front', () => {
       },
       stop: async () => undefined,
     };
-    const r = await new DeviceUi('dev', runner as never).press('id=send');
+    const r = await new DeviceUi(runner as never).press('id=send');
     expect(taps).toEqual(['send']);
     expect(r.note).toBeUndefined();
   });
@@ -717,7 +717,7 @@ describe("React Native's warnings toast over a target", () => {
       },
       stop: async () => undefined,
     };
-    const r = await new DeviceUi('dev', runner as never).press('id=tab-profile');
+    const r = await new DeviceUi(runner as never).press('id=tab-profile');
     expect(taps).toEqual(['996,2233', '945,2265']);
     expect(r.note).toMatch(/closed React Native's warnings toast/);
   }, 15_000);
@@ -738,7 +738,7 @@ describe("React Native's warnings toast over a target", () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('dev', runner as never).press('id=search');
+    await new DeviceUi(runner as never).press('id=search');
     expect(taps).toEqual(['270,150']);
   }, 15_000);
 });
@@ -764,7 +764,7 @@ describe('a press whose effect comes late', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
+    const ui = new DeviceUi(runner as never);
     const t0 = Date.now();
     const first = await ui.press('id=save');
     expect(first.diff.changed).toBe(false);
@@ -794,7 +794,7 @@ describe('a press whose effect comes late', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
+    const ui = new DeviceUi(runner as never);
     await ui.press('id=save');
     await ui.press('id=deny');
     expect(taps).toEqual(['200,150', '200,350']);
@@ -817,7 +817,7 @@ describe('a press whose effect comes late', () => {
       shownAt = Date.now() + 400;
       return true;
     };
-    const r = await new DeviceUi('dev', runner as never, {networkIdle}).press('id=save');
+    const r = await new DeviceUi(runner as never, {networkIdle}).press('id=save');
     expect(r.diff.lines.join('\n')).toMatch(/#done/);
   }, 15_000);
 });
@@ -846,7 +846,7 @@ describe('a press that opens a screen sliding in', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
+    const ui = new DeviceUi(runner as never);
     await ui.press('id=open');
     expect(Date.now() - tapped).toBeGreaterThanOrEqual(400);
     await ui.press('id=ok');
@@ -876,7 +876,7 @@ describe('a press that starts a navigation after the UI looked quiet', () => {
       },
       stop: async () => undefined,
     };
-    const r = await new DeviceUi('dev', runner as never).press('id=hero');
+    const r = await new DeviceUi(runner as never).press('id=hero');
     expect(r.diff.lines.join('\n')).toMatch(/#detail-screen/);
   }, 15_000);
 });
@@ -906,7 +906,7 @@ describe("iOS's offer to save a password", () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('sim', runner as never);
+    const ui = new DeviceUi(runner as never);
     await ui.wait('id=user-avatar', {timeoutMs: 2000});
     expect(taps).toEqual(['320,2360']);
     shown = true;
@@ -943,7 +943,7 @@ describe("a phone maker's crash notice over the app", () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
+    const ui = new DeviceUi(runner as never);
     await ui.wait('id=name', {timeoutMs: 3000});
     expect(keys).toEqual([4]);
     const r = await ui.press('id=name');
@@ -976,7 +976,7 @@ describe('a wait whose first read starts the runner', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('sim', runner as never).wait('id=later', {timeoutMs: 1000});
+    await new DeviceUi(runner as never).wait('id=later', {timeoutMs: 1000});
     expect(reads).toBeGreaterThan(1);
   }, 15_000);
 });
@@ -997,7 +997,7 @@ describe('a fill', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('sim', runner as never).fill('id=name', 'Ada');
+    await new DeviceUi(runner as never).fill('id=name', 'Ada');
     return calls.slice(0, calls.indexOf('text') + 1);
   };
 
@@ -1032,7 +1032,7 @@ describe('a keyboard over the target', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('dev', runner as never).press('id=greet');
+    await new DeviceUi(runner as never).press('id=greet');
     expect(calls).toEqual(['key {"code":4}', 'tap {"x":200,"y":425}']);
   });
 
@@ -1056,7 +1056,7 @@ describe('a keyboard over the target', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('sim', runner as never).press('id=submit');
+    await new DeviceUi(runner as never).press('id=submit');
     expect(calls).toEqual(['key {"code":4}', 'key {"code":66}', 'tap {"x":200,"y":425}']);
   });
 
@@ -1080,7 +1080,7 @@ describe('a keyboard over the target', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('sim', runner as never).press('id=submit');
+    await new DeviceUi(runner as never).press('id=submit');
     // One wait for the keyboard to stand still, none between that and return.
     expect(calls.slice(0, calls.indexOf('tap'))).toEqual(['idle', 'key 4', 'key 66', 'idle']);
   });
@@ -1101,7 +1101,7 @@ describe('a keyboard over the target', () => {
       },
       stop: async () => undefined,
     };
-    await expect(new DeviceUi('sim', runner as never).press('id=send')).rejects.toThrow(/multi-line field/);
+    await expect(new DeviceUi(runner as never).press('id=send')).rejects.toThrow(/multi-line field/);
     expect(calls).toEqual(['key 4']);
   });
 
@@ -1127,7 +1127,7 @@ describe('a keyboard over the target', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('dev', runner as never).fill('id=name', 'Ada');
+    await new DeviceUi(runner as never).fill('id=name', 'Ada');
     expect(calls).toEqual(['tap', 'text', 'key', 'text']);
     expect(value).toBe('Ada');
   });
@@ -1156,7 +1156,7 @@ describe('a keyboard over the target', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
+    const ui = new DeviceUi(runner as never);
     await ui.fill('id=name', 'Ada');
     calls.length = 0;
     pressFrom = trees;
@@ -1179,7 +1179,7 @@ describe('a keyboard over the target', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('dev', runner as never).press('id=greet');
+    await new DeviceUi(runner as never).press('id=greet');
     expect(calls).toEqual(['key {"code":4}', 'tap {"x":200,"y":425}']);
   });
 });
@@ -1218,7 +1218,7 @@ describe('a keyboard still on its way up', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('sim', runner as never).press('id=send');
+    await new DeviceUi(runner as never).press('id=send');
     expect(calls).toEqual(['tap {"x":370,"y":225}']);
   });
 
@@ -1252,7 +1252,7 @@ describe('a keyboard still on its way up', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('sim', runner as never);
+    const ui = new DeviceUi(runner as never);
     await ui.press('id=prompt');
     await ui.fill('id=prompt', 'Make a carousel');
     expect(ui.last?.windows.some(w => w.type === 'ime')).toBe(true);
@@ -1291,7 +1291,7 @@ describe('a keyboard that comes up by itself', () => {
       },
       stop: async () => undefined,
     };
-    await new DeviceUi('dev', runner as never).press('id=greet');
+    await new DeviceUi(runner as never).press('id=greet');
     expect(calls).toEqual(['key', 'tap']);
   });
 });
@@ -1321,7 +1321,7 @@ describe('a tap that only closed the keyboard', () => {
       },
       stop: async () => undefined,
     };
-    const r = await new DeviceUi('dev', runner as never).press('id=greet');
+    const r = await new DeviceUi(runner as never).press('id=greet');
     expect(calls).toEqual(['tap', 'tap']);
     expect(greeted).toBe(true);
     expect(r.note).toMatch(/pressed again/);
@@ -1359,7 +1359,7 @@ describe('a tap whose control closes the keyboard itself', () => {
       },
       stop: async () => undefined,
     };
-    const r = await new DeviceUi('dev', runner as never).press('id=save');
+    const r = await new DeviceUi(runner as never).press('id=save');
     expect(calls).toEqual(['tap']);
     expect(saved).toBe(true);
     expect(r.note ?? '').not.toMatch(/pressed again/);
@@ -1381,7 +1381,7 @@ describe('focus map', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
+    const ui = new DeviceUi(runner as never);
     const map = await ui.focusMap(60);
     expect(map.reached).toBe(3);
     expect(map.unreached).toEqual([]);
@@ -1406,7 +1406,7 @@ describe('focus map on a list that scrolls under the focus', () => {
       },
       stop: async () => undefined,
     };
-    const map = await new DeviceUi('dev', runner as never).focusMap(60);
+    const map = await new DeviceUi(runner as never).focusMap(60);
     expect(map).toMatchObject({reached: 3, focusable: 3, unreached: [], traps: []});
   });
 });
@@ -1447,7 +1447,7 @@ describe('back where the device has no back key (iOS)', () => {
       },
       stop: async () => undefined,
     };
-    return {ui: new DeviceUi('sim', runner as never), calls};
+    return {ui: new DeviceUi(runner as never), calls};
   };
 
   it("presses the navigation bar's back button", async () => {
@@ -1478,7 +1478,7 @@ describe('the step an action answers with', () => {
       call: async (cmd: string) => (cmd === 'tree' ? {windows: app, nodes: tree} : cmd === 'info' ? {width: 1080, height: 2400} : cmd === 'text' ? {set: true} : {idle: true}),
       stop: async () => undefined,
     };
-    return new DeviceUi('dev', runner as never);
+    return new DeviceUi(runner as never);
   };
 
   it('names the selector a flow would use when the action got a ref or plain words, and stays quiet otherwise', async () => {
@@ -1540,10 +1540,10 @@ describe('the outcome a recorded press is checked by', () => {
       },
       stop: async () => undefined,
     };
-    const ui = new DeviceUi('dev', runner as never);
-    ui.recording = [];
+    const ui = new DeviceUi(runner as never);
+    ui.startRecording();
     await ui.press('Apply');
-    expect(ui.recording).toEqual(['press id=apply', 'expect text="Code applied"']);
+    expect(ui.stopRecording()).toEqual(['press id=apply', 'expect text="Code applied"']);
   }, 30_000);
 });
 
@@ -1575,7 +1575,7 @@ describe("a button of the shell's alert", () => {
   it('that stays after the press did not take it, and is pressed once more, said in the note', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const {runner, taps} = shell(1);
-    const r = await new DeviceUi('dev', runner as never).press('id=kTCCServiceCamera-deny-button');
+    const r = await new DeviceUi(runner as never).press('id=kTCCServiceCamera-deny-button');
     expect(taps).toEqual(['com.apple.springboard', 'com.apple.springboard']);
     expect(r.note).toMatch(/did not take the first tap: pressed again/);
   });
@@ -1583,7 +1583,7 @@ describe("a button of the shell's alert", () => {
   it('is not pressed again while its alert is only on its way out', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const {runner, taps} = shell(0, 700);
-    const r = await new DeviceUi('dev', runner as never).press('id=kTCCServiceCamera-deny-button');
+    const r = await new DeviceUi(runner as never).press('id=kTCCServiceCamera-deny-button');
     expect(taps).toHaveLength(1);
     expect(r.note ?? '').not.toMatch(/pressed again/);
   });
@@ -1591,7 +1591,7 @@ describe("a button of the shell's alert", () => {
   it('fails the press when the alert stays after the second press too, instead of passing it', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const {runner, taps} = shell(5);
-    await expect(new DeviceUi('dev', runner as never).press('id=kTCCServiceCamera-deny-button')).rejects.toThrow(/alert stayed after two presses/);
+    await expect(new DeviceUi(runner as never).press('id=kTCCServiceCamera-deny-button')).rejects.toThrow(/alert stayed after two presses/);
     expect(taps).toHaveLength(2);
   });
 });
@@ -1623,7 +1623,7 @@ describe("a button of Android's permission request", () => {
   it('that stays after the press did not take it, and is pressed once more', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const {runner, taps} = prompt(1);
-    const r = await new DeviceUi('dev', runner as never).press('text="Allow"');
+    const r = await new DeviceUi(runner as never).press('text="Allow"');
     expect(taps).toHaveLength(2);
     expect(r.note).toMatch(/did not take the first tap: pressed again/);
   });
@@ -1631,7 +1631,7 @@ describe("a button of Android's permission request", () => {
   it('leaves its choice of accuracy alone: a radio button keeps the request up', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const {runner, taps} = prompt(0);
-    const r = await new DeviceUi('dev', runner as never).press('id=permission_location_accuracy_radio_fine');
+    const r = await new DeviceUi(runner as never).press('id=permission_location_accuracy_radio_fine');
     expect(taps).toHaveLength(1);
     expect(r.note ?? '').not.toMatch(/pressed again/);
   });
@@ -1652,7 +1652,7 @@ describe('a fill the field dropped keys of', () => {
       },
       stop: async () => undefined,
     };
-    const r = await new DeviceUi('dev', runner as never).fill('id=name', 'Budget');
+    const r = await new DeviceUi(runner as never).fill('id=name', 'Budget');
     expect(r.note).toMatch(/dropped keys typed in one go: cleared and typed again key by key/);
   });
 });
@@ -1675,7 +1675,7 @@ describe('a fill whose tap the field did not take', () => {
       },
       stop: async () => undefined,
     };
-    const r = await new DeviceUi('dev', runner as never).fill('id=name', 'Ada');
+    const r = await new DeviceUi(runner as never).fill('id=name', 'Ada');
     expect(taps).toBe(2);
     expect(r.note).toMatch(/did not take the first tap: tapped again/);
   });
