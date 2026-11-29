@@ -1,7 +1,8 @@
 // App crashes and ANRs as they happen: one long-lived `adb logcat` per device, so every action can say what
 // broke while it ran without an extra adb call.
 
-import {spawn, type ChildProcess} from 'node:child_process';
+import type {ChildProcess} from 'node:child_process';
+import type {AndroidDriver} from './driver.ts';
 
 export type AppEvent = {at: number; kind: 'crash' | 'anr' | 'native-crash' | 'js-error'; summary: string; lines: string[]};
 
@@ -55,11 +56,11 @@ export class CrashParser {
 export class CrashWatcher {
   readonly parser: CrashParser;
   #child?: ChildProcess;
-  readonly #adb: string;
+  readonly #driver: Pick<AndroidDriver, 'spawnAdb'>;
   readonly #serial: string;
 
-  constructor(adb: string, serial: string, pkg?: string) {
-    this.#adb = adb;
+  constructor(driver: Pick<AndroidDriver, 'spawnAdb'>, serial: string, pkg?: string) {
+    this.#driver = driver;
     this.#serial = serial;
     this.parser = new CrashParser(pkg);
   }
@@ -67,7 +68,7 @@ export class CrashWatcher {
   start() {
     if (this.#child && this.#child.exitCode === null) return;
     // -T 1: from now on, not the device's history.
-    const child = spawn(this.#adb, ['-s', this.#serial, 'logcat', '-v', 'epoch', '-T', '1', '-b', 'main,crash'], {windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']});
+    const child = this.#driver.spawnAdb(['logcat', '-v', 'epoch', '-T', '1', '-b', 'main,crash'], this.#serial, {windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']});
     let rest = '';
     child.stdout?.on('data', (d: Buffer) => {
       const text = rest + d.toString('utf8');

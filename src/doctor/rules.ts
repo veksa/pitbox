@@ -46,13 +46,6 @@ const adbAvailable: Rule = {
 };
 
 /** Restarts adb from scratch: a wedged server ignores `kill-server`, so every adb process goes. */
-export const restartAdb = async (adbPath: string): Promise<string> => {
-  if (process.platform === 'win32') await run('taskkill', ['/F', '/IM', 'adb.exe'], {timeoutMs: 15_000});
-  else await run('pkill', ['-9', '-x', 'adb'], {timeoutMs: 15_000});
-  await new Promise(r => setTimeout(r, 800));
-  const r = await run(adbPath, ['start-server'], {timeoutMs: 20_000});
-  return r.code === 0 ? 'adb restarted' : `adb start-server exited ${r.code}: ${r.stderr.trim()}`;
-};
 
 const adbServer: Rule = {
   id: 'adb-server',
@@ -60,8 +53,8 @@ const adbServer: Rule = {
   check: async ctx => {
     if (!ctx.android) return [];
     // Two tries: other rules run adb at the same moment, and one slow answer under load is not a wedged server.
-    let r = await run(ctx.android.adbPath, ['devices'], {timeoutMs: 8000});
-    if (r.timedOut) r = await run(ctx.android.adbPath, ['devices'], {timeoutMs: 8000});
+    let r = await ctx.android.adb(['devices'], undefined, {timeoutMs: 8000});
+    if (r.timedOut) r = await ctx.android.adb(['devices'], undefined, {timeoutMs: 8000});
     if (!r.timedOut) return [];
     return [
       {
@@ -69,7 +62,7 @@ const adbServer: Rule = {
         severity: 'error',
         message: 'the adb server did not answer twice in 8 s — every device looks offline and every call hangs',
         hint: 'a wedged server ignores kill-server; all adb processes must go',
-        fix: () => restartAdb(ctx.android!.adbPath),
+        fix: () => ctx.android!.restartServer(),
       },
     ];
   },
@@ -82,15 +75,16 @@ const adbBinaries: Rule = {
   check: async ctx => {
     if (!ctx.android) return [];
     const onPath = which('adb');
-    if (!onPath || path.resolve(onPath).toLowerCase() === path.resolve(ctx.android.adbPath).toLowerCase()) return [];
-    const [a, b] = await Promise.all([run(ctx.android.adbPath, ['version'], {timeoutMs: 5000}), run(onPath, ['version'], {timeoutMs: 5000})]);
-    const v = (s: string) => /Version (\S+)/.exec(s)?.[1] ?? '?';
-    if (v(a.stdout) === v(b.stdout)) return [];
+    if (!onPath) return [];
+    const [mine, b] = await Promise.all([ctx.android.adbBuild(), run(onPath, ['version'], {timeoutMs: 5000})]);
+    if (path.resolve(onPath).toLowerCase() === path.resolve(mine.path).toLowerCase()) return [];
+    const other = /Version (\S+)/.exec(b.stdout)?.[1] ?? '?';
+    if (mine.version === other) return [];
     return [
       {
         rule: 'adb-binaries',
         severity: 'warn',
-        message: `two adb builds: ${ctx.android.adbPath} (${v(a.stdout)}) and ${onPath} on PATH (${v(b.stdout)})`,
+        message: `two adb builds: ${mine.path} (${mine.version}) and ${onPath} on PATH (${other})`,
         hint: 'tools using different builds share one server and can restart it under each other; keep one (put the SDK platform-tools first on PATH)',
       },
     ];

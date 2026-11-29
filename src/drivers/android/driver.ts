@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn, type ChildProcess, type SpawnOptions} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {processStart, sameStart} from '../../lease/lease.ts';
 import {isAlive, launchHidden, run, type RunResult} from '../../util/proc.ts';
@@ -420,7 +420,7 @@ export const isUnresolvedLink = (error: unknown): boolean => /unable to resolve 
 const PLAY_PROTECT = /com\.android\.vending\/\S*(protectdialogs|PlayProtect)/i;
 
 export class AndroidDriver {
-  readonly adbPath: string;
+  private readonly adbPath: string;
   readonly #runningDirs: string[];
   readonly #alive: (pid: number) => boolean;
   readonly #kill: (pid: number) => void;
@@ -443,6 +443,29 @@ export class AndroidDriver {
 
   adb(args: string[], serial?: string, opts: {timeoutMs?: number; encoding?: 'buffer'} = {}): Promise<RunResult & {buffer?: Buffer}> {
     return run(this.adbPath, serial ? ['-s', serial, ...args] : args, {timeoutMs: opts.timeoutMs ?? 30_000, ...(opts.encoding ? {encoding: opts.encoding} : {})});
+  }
+
+  /** A long-running adb command on a device (logcat, screenrecord): the child, which the caller ends. */
+  spawnAdb(args: string[], serial: string, opts: SpawnOptions = {}): ChildProcess {
+    return spawn(this.adbPath, ['-s', serial, ...args], opts);
+  }
+
+  /** Which adb this driver runs and its version (`?` when it does not say). */
+  async adbBuild(): Promise<{path: string; version: string}> {
+    const r = await run(this.adbPath, ['version'], {timeoutMs: 5000});
+    return {path: this.adbPath, version: /Version (\S+)/.exec(r.stdout)?.[1] ?? '?'};
+  }
+
+  /**
+   * Ends every adb process on the machine and starts the server again: a wedged server ignores kill-server. Says how
+   * it went.
+   */
+  async restartServer(): Promise<string> {
+    if (process.platform === 'win32') await run('taskkill', ['/F', '/IM', 'adb.exe'], {timeoutMs: 15_000});
+    else await run('pkill', ['-9', '-x', 'adb'], {timeoutMs: 15_000});
+    await new Promise(r => setTimeout(r, 800));
+    const r = await run(this.adbPath, ['start-server'], {timeoutMs: 20_000});
+    return r.code === 0 ? 'adb restarted' : `adb start-server exited ${r.code}: ${r.stderr.trim()}`;
   }
 
   async shell(serial: string, command: string, timeoutMs = 30_000): Promise<string> {

@@ -448,7 +448,7 @@ export class Engine {
         ? t!.s instanceof RemoteApple
           ? new DeviceUi(t!.id, new RemoteAppleRunner(t!.s, t!.id, this.#appleApp(t!.id)), hooks, new RemoteAppleCrashes(t!.s, t!.id, this.#appleApp(t!.id)))
           : new DeviceUi(t!.id, new AppleRunner(t!.s as AppleDriver, t!.id, this.#appleApp(t!.id)), hooks, new AppleCrashWatcher(t!.s as AppleDriver, t!.id, this.#appleApp(t!.id)))
-        : new DeviceUi(t!.id, new AndroidRunner(t!.a, t!.id), hooks, new CrashWatcher(t!.a.adbPath, t!.id, this.#androidApp(t!.id)));
+        : new DeviceUi(t!.id, new AndroidRunner(t!.a, t!.id), hooks, new CrashWatcher(t!.a, t!.id, this.#androidApp(t!.id)));
     this.#uis.set(id, ui);
     return ui;
   }

@@ -201,7 +201,6 @@ describe('wear relay', () => {
 
 /** The Android driver the daemon's methods use, with the relay's adb underneath. */
 class FakeAndroid {
-  adbPath = 'adb';
   adb = new FakeAdb();
   devs: AndroidDevice[] = [
     {serial: 'emulator-5554', state: 'device', avd: 'Phone_A', kind: 'phone', emulator: true, instance: 'pid:1'},

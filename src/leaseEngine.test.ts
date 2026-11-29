@@ -83,7 +83,6 @@ class FakeApple {
 }
 
 class FakeAndroid {
-  adbPath = 'adb';
   devs: AndroidDevice[] = [];
   bootOpts: Record<string, unknown>[] = [];
   stopped: string[] = [];

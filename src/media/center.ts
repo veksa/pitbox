@@ -509,7 +509,7 @@ export class MediaCenter {
     }
     // A phone (or via=device): the device's own screenrecord, an MP4 without sound, at most 3 minutes.
     const remote = `/sdcard/pitbox-rec-${randomUUID().slice(0, 8)}.mp4`;
-    const child = spawn(a.adbPath, ['-s', serial, 'shell', 'screenrecord', ...(size && size.includes('x') ? ['--size', size] : []), '--time-limit', '180', remote], {stdio: 'ignore'});
+    const child = a.spawnAdb(['shell', 'screenrecord', ...(size && size.includes('x') ? ['--size', size] : []), '--time-limit', '180', remote], serial, {stdio: 'ignore'});
     await wait(800);
     notes.push('no audio: a device records its screen only', 'at most 3 minutes (screenrecord\'s limit)');
     const file = path.join(this.#dir(), `${name}.mp4`);
