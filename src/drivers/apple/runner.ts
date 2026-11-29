@@ -4,47 +4,25 @@
 // physical device the runner is signed with the Mac's Apple Development team and its port is reached through usbmuxd.
 
 import {spawn, type ChildProcess} from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {gcVersions, markInUse, withBuildLock} from '../../util/cache.ts';
 import {pitboxHome} from '../../lease/lease.ts';
 import {freePort, tcpOpen} from '../../util/net.ts';
 import {run} from '../../util/proc.ts';
-import {AppleError, type AppleDriver, type SimKind, type Simulator} from './driver.ts';
-import {deviceError, deviceHint, isPhysical, muxConnect, pickTeam, profileExpiry, readSigningIdentities, teamSuffix} from './physical.ts';
+import type {AppleDriver, SimKind, Simulator} from './driver.ts';
+import {AppleError} from './error.ts';
+import {deviceError, deviceHint, isPhysical, pickTeam, profileExpiry, readSigningIdentities, teamSuffix} from './physical.ts';
+import {runnerSources, sourceHash, xcodeVersion} from './tools.ts';
+import {muxConnect} from './usbmux.ts';
 import {hid, hidChord} from './hid.ts';
 
 /** Must match `runnerVersion` in runners/apple/Runner/Commands.swift. */
 export const RUNNER_VERSION = 1;
 
-export const runnerSources = (): string => {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(here, '..', '..', '..', 'runners', 'apple');
-};
-
 const DESTINATIONS: Record<SimKind, string> = {phone: 'iOS Simulator', foldable: 'iOS Simulator', tablet: 'iOS Simulator', tv: 'tvOS Simulator', xr: 'visionOS Simulator', watch: 'watchOS Simulator'};
-
-/** A hash of the runner's sources: a changed runner is rebuilt without anyone bumping a number. */
-export const sourceHash = (dir: string): string => {
-  const h = crypto.createHash('sha256');
-  const walk = (d: string) => {
-    for (const e of fs.readdirSync(d, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (e.name.startsWith('.') || e.name === 'xcuserdata') continue;
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else {
-        h.update(path.relative(dir, p));
-        h.update(fs.readFileSync(p));
-      }
-    }
-  };
-  walk(dir);
-  return h.digest('hex').slice(0, 12);
-};
 
 type Built = {xctestrun: string; built: boolean; ms: number; team?: string};
 
@@ -105,7 +83,7 @@ const build = async (kind: SimKind, device?: {team: string; udid: string}): Prom
   const destination = device ? `iOS-${device.team}-${device.udid}` : DESTINATIONS[kind];
   const src = runnerSources();
   if (!fs.existsSync(path.join(src, 'PitboxRunner.xcodeproj'))) throw new AppleError(`runner sources missing: ${src}`);
-  const xcode = (await run('xcodebuild', ['-version'], {timeoutMs: 20_000})).stdout.match(/Build version (\S+)/)?.[1] ?? 'unknown';
+  const xcode = await xcodeVersion();
   const cache = path.join(os.homedir(), 'Library', 'Caches', 'pitbox', 'apple-runner');
   const version = `${sourceHash(src)}-${xcode}`;
   const dir = path.join(cache, version, destination.replace(/\s+/g, '-'));

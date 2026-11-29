@@ -3,44 +3,18 @@
 // ~/Library/Caches/pitbox. XCUITest's `typeKey` does not reach the GameController framework, where a visionOS app
 // reads keys for its 3D content (an immersive space has no focused view).
 
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import {gcVersions, markInUse, withBuildLock} from '../../util/cache.ts';
 import {run} from '../../util/proc.ts';
-import {AppleError} from './driver.ts';
-import {runnerSources, sourceHash} from './runner.ts';
-
-let built: Promise<string> | undefined;
+import {AppleError} from './error.ts';
+import {swiftc, swiftHelper} from './tools.ts';
 
 /** The helper's path, built if this source and Xcode have none yet. */
-export const hidTool = (): Promise<string> => {
-  built ??= build().catch(e => {
-    built = undefined;
-    throw e;
-  });
-  return built;
-};
-
-const build = async (): Promise<string> => {
-  const src = path.join(runnerSources(), 'Hid');
-  if (!fs.existsSync(path.join(src, 'hid.swift'))) throw new AppleError(`hid helper sources missing: ${src}`);
-  const xcode = (await run('xcodebuild', ['-version'], {timeoutMs: 20_000})).stdout.match(/Build version (\S+)/)?.[1] ?? 'unknown';
-  const cache = path.join(os.homedir(), 'Library', 'Caches', 'pitbox', 'apple-hid');
-  const version = `${sourceHash(src)}-${xcode}`;
-  const bin = path.join(cache, version, 'hid');
-  markInUse(path.dirname(bin));
-  gcVersions(cache, version);
-  return withBuildLock(cache, version, async () => (fs.existsSync(bin) ? bin : compile(src, bin)));
-};
-
-const compile = async (src: string, bin: string): Promise<string> => {
-  const partial = `${bin}.partial`;
-  const swift = await run('xcrun', ['-sdk', 'macosx', 'swiftc', '-O', path.join(src, 'hid.swift'), '-o', partial], {timeoutMs: 300_000});
-  if (swift.code !== 0) throw new AppleError(`hid helper build failed: ${swift.stderr.trim().split('\n').filter(l => /error:/.test(l)).slice(0, 2).join(' ') || swift.stderr.trim().split('\n').pop()}`);
-  fs.renameSync(partial, bin);
-  return bin;
-};
+export const hidTool = swiftHelper({
+  dir: 'Hid',
+  main: 'hid.swift',
+  name: 'hid',
+  compile: (src, out) => swiftc(['-sdk', 'macosx', 'swiftc', '-O', path.join(src, 'hid.swift'), '-o', out], 'hid helper'),
+});
 
 /** USB HID keyboard usages (page 7) for Android key codes, which is how pitbox names keys on every platform. */
 const USAGES: Record<number, number> = {

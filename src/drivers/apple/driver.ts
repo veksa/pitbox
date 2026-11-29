@@ -10,6 +10,7 @@ import {parseStartDate} from '../../lease/lease.ts';
 import {run, which, type RunResult} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
 
+import {AppleError} from './error.ts';
 import {deviceError, isPhysical, PhysicalDevices, physicalUdid} from './physical.ts';
 import {defaultsArgs, writeSimPrefs, type SimPref} from './simPrefs.ts';
 import {keepsOverrides, notDisabled, simSlimList, slimSimulator, storeDir, unslimSimulator, watchLinkOff, type SimSlimOptions} from './slim.ts';
@@ -47,15 +48,6 @@ export const parseDisplays = (json: unknown): Display[] => {
     };
   });
 };
-
-export class AppleError extends Error {
-  readonly hint?: string;
-
-  constructor(message: string, hint?: string) {
-    super(hint ? `${message}\nhint: ${hint}` : message);
-    this.hint = hint;
-  }
-}
 
 /** `com.apple.CoreSimulator.SimRuntime.iOS-27-1` → `iOS 27.1`. */
 export const runtimeName = (id: string): string => {

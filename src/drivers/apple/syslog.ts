@@ -7,8 +7,8 @@
 import {execFileSync} from 'node:child_process';
 import type net from 'node:net';
 import tls from 'node:tls';
-import {AppleError} from './driver.ts';
-import {muxConnect, muxRequest} from './physical.ts';
+import {AppleError} from './error.ts';
+import {muxConnect, muxRequest} from './usbmux.ts';
 
 /** One record of the relay: `Nov 24 10:38:12 <device> MyApp(CFNetwork)[123] <Error>: message`. */
 export type LogEntry = {at: number; proc: string; pid: number; level: string; text: string};

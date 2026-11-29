@@ -13,7 +13,7 @@ import path from 'node:path';
 import {gcVersions, markInUse, withBuildLock} from '../../util/cache.ts';
 import {run} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
-import {runnerSources, sourceHash} from '../apple/runner.ts';
+import {runnerSources, sourceHash, xcodeVersion} from '../apple/tools.ts';
 
 /** Must match `runnerVersion` in runners/apple/Mac/main.swift. */
 export const MAC_RUNNER_VERSION = 1;
@@ -112,7 +112,7 @@ const buildRunner = async (): Promise<string> => {
   const src = path.join(runnerSources(), 'Mac');
   const files = fs.existsSync(src) ? fs.readdirSync(src).filter(f => f.endsWith('.swift')).sort() : [];
   if (!files.length) throw new MacError(`Mac runner sources missing: ${src}`);
-  const xcode = (await run('xcodebuild', ['-version'], {timeoutMs: 20_000})).stdout.match(/Build version (\S+)/)?.[1] ?? 'unknown';
+  const xcode = await xcodeVersion();
   const cache = path.join(os.homedir(), 'Library', 'Caches', 'pitbox', 'mac-runner');
   const version = `${sourceHash(src)}-${xcode}`;
   const bin = path.join(cache, version, 'pitbox-mac');
