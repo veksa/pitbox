@@ -6,19 +6,6 @@
 
 import AppKit
 
-/// Must match MAC_RUNNER_VERSION in src/drivers/mac/runner.ts.
-let runnerVersion = 1
-
-struct RunnerError: Error {
-  let message: String
-  init(_ message: String) { self.message = message }
-}
-
-/// Waits with the run loop going: AppKit learns of apps that start, quit and come to the front only through it.
-func pause(_ seconds: TimeInterval) {
-  RunLoop.current.run(until: Date().addingTimeInterval(max(0, seconds)))
-}
-
 setvbuf(stdout, nil, _IOLBF, 0)
 let commands = Commands()
 

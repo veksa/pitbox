@@ -5,6 +5,9 @@
 import AppKit
 import ApplicationServices
 
+/// Must match MAC_RUNNER_VERSION in src/drivers/mac/runner.ts.
+let runnerVersion = 1
+
 final class Commands {
   private var last: Tree?
   /// Apps asked to build their tree for an assistive client (WebKit and Chromium build it on request).
