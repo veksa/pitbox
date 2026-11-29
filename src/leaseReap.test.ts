@@ -60,8 +60,7 @@ describe('reaping leases that ended', () => {
 
   it('never shuts down a device pitbox did not boot, nor one of a project that keeps its devices up: only the lease goes', async () => {
     deadDaemon('apple', 'FOUND', LONG_AGO);
-    const keeper = new DeviceLeases('/work/keep', process.pid, 'keep', undefined);
-    keeper.keepBooted = () => true;
+    const keeper = new DeviceLeases('/work/keep', {label: 'keep', session: undefined, keepBooted: () => true});
     keeper.claim('apple', 'KEPT', {booted: true});
     const kept = readLease('apple', 'KEPT')!;
     expect(kept.keep).toBe(true);
@@ -207,7 +206,7 @@ describe('a session that comes back', () => {
 
   it('is the same session for its daemon: a restarted daemon of the project picks its devices up', () => {
     deadDaemon('apple', 'U1', LONG_AGO, {booted: true}, '/work/shop', 'pass');
-    const d = new DeviceLeases('/work/shop', process.pid, 'shop · pass', 'pass');
+    const d = new DeviceLeases('/work/shop', {label: 'shop · pass', session: 'pass'});
     expect(d.adopt().map(h => [h.id, h.booted])).toEqual([['U1', true]]);
   });
 

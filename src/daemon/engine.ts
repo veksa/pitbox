@@ -275,8 +275,7 @@ export class Engine {
   private constructor(loaded: LoadedConfig) {
     this.#loaded = loaded;
     this.#mtime = fs.statSync(loaded.file).mtimeMs;
-    this.#leases = new DeviceLeases(loaded.root);
-    this.#leases.keepBooted = () => this.config.devices?.shutdownOnRelease === false;
+    this.#leases = new DeviceLeases(loaded.root, {keepBooted: () => this.config.devices?.shutdownOnRelease === false});
     // A daemon restarted after an upgrade keeps the devices the previous one held.
     this.#leases.adopt();
     const ctx = {root: loaded.root, stateDir: loaded.stateDir, shell: loaded.config.shell};

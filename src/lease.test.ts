@@ -369,13 +369,13 @@ describe('shell leases', () => {
   it("counts as its project's daemon's own", async () => {
     const one = project();
     await leaseCommand(['acquire', 'apple:U1'], {as: 'pass'}, one);
-    const d = new DeviceLeases(one, process.pid, 'daemon');
+    const d = new DeviceLeases(one, {label: 'daemon'});
     expect(d.holds('apple', 'U1')).toBe(true);
   });
 
   it("shares a device its own project's daemon holds, and leaves it with the daemon on release", async () => {
     const one = project();
-    const d = new DeviceLeases(one, process.pid, 'one');
+    const d = new DeviceLeases(one, {label: 'one'});
     d.claim('apple', 'U1', {name: 'iPhone 17', purpose: 'pass'});
     const before = readLease('apple', 'U1')!;
     const r = await leaseCommand(['acquire', 'apple:U1'], {as: 'script', purpose: 'other'}, one);
@@ -394,7 +394,7 @@ describe('shell leases', () => {
   it("still refuses a device another project's daemon or another shell holder of its project holds", async () => {
     const one = project();
     const two = project();
-    new DeviceLeases(two, process.pid, 'two').claim('apple', 'U1');
+    new DeviceLeases(two, {label: 'two'}).claim('apple', 'U1');
     const r = await leaseCommand(['acquire', 'apple:U1'], {as: 'script'}, one);
     expect(r.failed).toBe(true);
     expect(r.text).toMatch(/^U1 is held by "two"/);
@@ -418,7 +418,7 @@ describe('shell leases', () => {
 
   it("shares with its project's daemon from many shell processes at once, and never takes the device", async () => {
     const one = project();
-    new DeviceLeases(one, process.pid, 'one').claim('apple', 'RACE');
+    new DeviceLeases(one, {label: 'one'}).claim('apple', 'RACE');
     const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), 'lease', 'cli.ts');
     const script = `import {leaseCommand} from ${JSON.stringify(pathToFileURL(cli).href)};
       const r = await leaseCommand(['acquire', 'apple:RACE'], {as: 's' + process.pid}, ${JSON.stringify(one)});
@@ -445,8 +445,8 @@ describe("a daemon's leases", () => {
   });
 
   it("chooses the device it holds, never another session's, never a running one nobody leased", () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
-    const b = new DeviceLeases('/work/bob', process.pid, 'bob');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
+    const b = new DeviceLeases('/work/bob', {label: 'bob'});
     const sims = [{platform: 'apple' as const, id: 'U1', name: 'iPhone 17'}];
     expect(() => a.choose(sims)).toThrow(/no device of this session is online:\niPhone 17 \(U1\) — running, unleased\nhint: .*device=U1/);
     a.claim('apple', 'U1', {name: 'iPhone 17'});
@@ -459,8 +459,8 @@ describe("a daemon's leases", () => {
   });
 
   it('observes the only device online whoever holds it, and does not take it', () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
-    const b = new DeviceLeases('/work/bob', process.pid, 'bob');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
+    const b = new DeviceLeases('/work/bob', {label: 'bob'});
     a.claim('android', 'emulator-5554', {name: 'Pixel_8'});
     expect(b.choose([{platform: 'android', id: 'emulator-5554'}], {observe: true}).id).toBe('emulator-5554');
     expect(b.holds('android', 'emulator-5554')).toBe(false);
@@ -471,13 +471,13 @@ describe("a daemon's leases", () => {
   });
 
   it("refuses a claim on another session's device", () => {
-    new DeviceLeases('/work/alice', process.pid, 'alice').claim('apple', 'U1', {name: 'iPhone 17'});
-    expect(() => new DeviceLeases('/work/bob', process.pid, 'bob').claim('apple', 'U1', {name: 'iPhone 17'})).toThrow(/^iPhone 17 is held by "alice"/);
+    new DeviceLeases('/work/alice', {label: 'alice'}).claim('apple', 'U1', {name: 'iPhone 17'});
+    expect(() => new DeviceLeases('/work/bob', {label: 'bob'}).claim('apple', 'U1', {name: 'iPhone 17'})).toThrow(/^iPhone 17 is held by "alice"/);
   });
 
   it('lets a new emulator on a reused serial go to another session', () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
-    const b = new DeviceLeases('/work/bob', process.pid, 'bob');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
+    const b = new DeviceLeases('/work/bob', {label: 'bob'});
     a.claim('android', 'emulator-5556', {instance: 'pid:100'});
     // alice's emulator is gone; bob's new one came up on the same serial
     expect(b.holderOf('android', 'emulator-5556', 'pid:200')).toBeUndefined();
@@ -489,7 +489,7 @@ describe("a daemon's leases", () => {
   });
 
   it('gives back a device only once it has been gone for several beats and a while, never one on its way up', () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
     a.claim('apple', 'GONE');
     a.claim('apple', 'BOOTING', {booted: true});
     a.claim('apple', 'HERE');
@@ -507,7 +507,7 @@ describe("a daemon's leases", () => {
   });
 
   it('keeps a device that blinks out: back in the list, the count starts again', () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
     a.claim('android', 'emulator-5554', {instance: 'pid:1'});
     a.claim('apple', 'SIM');
     const t0 = Date.now();
@@ -521,7 +521,7 @@ describe("a daemon's leases", () => {
   });
 
   it('judges a platform whose list was read while another platform\'s list failed', () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
     a.claim('apple', 'SIM');
     a.claim('android', 'emulator-5554', {instance: 'pid:1'});
     const t0 = Date.now();
@@ -533,7 +533,7 @@ describe("a daemon's leases", () => {
   });
 
   it('gives back an emulator stuck offline for ten minutes', () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
     a.claim('android', 'emulator-5554', {instance: 'pid:1'});
     const t0 = Date.now();
     const off = [{platform: 'android' as const, id: 'emulator-5554', offline: true}];
@@ -543,7 +543,7 @@ describe("a daemon's leases", () => {
   });
 
   it('fills in the instance of a lease taken without one, and never changes one it has', () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
     a.claim('android', 'emulator-5554', {name: 'Phone'});
     // Another AVD on the port now: not taken for this lease's emulator.
     a.beat([{platform: 'android', id: 'emulator-5554', name: 'Other', instance: 'pid:4'}]);
@@ -555,7 +555,7 @@ describe("a daemon's leases", () => {
   });
 
   it('waits much longer when a whole device list comes back empty (adb restarted)', () => {
-    const a = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const a = new DeviceLeases('/work/alice', {label: 'alice'});
     a.claim('android', 'emulator-5554', {instance: 'pid:1'});
     const t0 = Date.now();
     for (let i = 0; i <= 4; i++) expect(a.beat([], new Set(), t0 + i * 60_000)).toEqual([]);
@@ -564,7 +564,7 @@ describe("a daemon's leases", () => {
 
   it('treats a shell lease taken in the same project as its own, and leaves it on release', async () => {
     acquire('apple', 'U1', {owner: 'as:pass@/work/shop', label: 'shop pass', root: '/work/shop'}, {ttlMs: 600_000});
-    const d = new DeviceLeases('/work/shop', process.pid, 'shop');
+    const d = new DeviceLeases('/work/shop', {label: 'shop'});
     expect(d.choose([{platform: 'apple', id: 'U1'}]).id).toBe('U1');
     d.claim('apple', 'U1');
     await d.releaseAll(async () => undefined);
@@ -572,7 +572,7 @@ describe("a daemon's leases", () => {
   });
 
   it('shuts down on release only what it booted, and releases everything', async () => {
-    const d = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const d = new DeviceLeases('/work/alice', {label: 'alice'});
     d.claim('apple', 'FOUND');
     d.claim('apple', 'BOOTED', {booted: true, created: true});
     d.claim('apple', 'REBOOTED', {booted: true});
@@ -587,13 +587,13 @@ describe("a daemon's leases", () => {
 
   it('adopts the leases a previous daemon of the project left, booted flag and all', () => {
     acquire('apple', 'U1', {owner: 'daemon:/work/alice', label: 'alice', pid: DEAD_PID, root: '/work/alice'}, {booted: true});
-    const d = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const d = new DeviceLeases('/work/alice', {label: 'alice'});
     expect(d.adopt()).toEqual([{platform: 'apple', id: 'U1', name: undefined, instance: undefined, booted: true, created: false, boot: undefined}]);
     expect(readLease('apple', 'U1')?.pid).toBe(process.pid);
   });
 
   it('drops a lease that was forced away on the next heartbeat', () => {
-    const d = new DeviceLeases('/work/alice', process.pid, 'alice');
+    const d = new DeviceLeases('/work/alice', {label: 'alice'});
     d.claim('apple', 'U1');
     release('apple', 'U1', () => false, {force: true});
     acquire('apple', 'U1', bob);
