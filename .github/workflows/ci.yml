@@ -35,6 +35,11 @@ jobs:
       - run: corepack enable
       - run: yarn install --immutable
       - run: yarn compile
+      # shallowlint's Kotlin frontend runs on Java 17+; its Swift frontend is skipped off macOS.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
       - run: npx shallowlint --format github
       # The web driver's tests run a real headless browser.
       - run: yarn playwright-core install --with-deps --only-shell chromium
