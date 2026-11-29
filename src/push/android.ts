@@ -76,70 +76,85 @@ export const parseBroadcast = (out: string): {code: number; data?: string} => {
 
 export type AppState = 'foreground' | 'background' | 'not running';
 
-/** Where the app is, whether it was force-stopped (real FCM does not deliver to a stopped app), and the package in front. */
-export const appState = async (a: AndroidDriver, serial: string, pkg: string): Promise<{state: AppState; stopped: boolean; front?: string}> => {
-  assertPackage(pkg);
-  const out = await a.shell(serial, `pidof ${pkg}; echo ---; dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -2; echo ---; dumpsys package ${pkg} | grep -m1 -o 'stopped=[a-z]*'`).catch(() => '');
-  const [pid = '', resumed = '', stopped = ''] = out.split('---\n');
-  const state: AppState = resumed.includes(`${pkg}/`) ? 'foreground' : /^\d+/.test(pid.trim()) ? 'background' : 'not running';
-  const front = /\bu\d+ ([\w.]+)\//.exec(resumed)?.[1];
-  return {state, stopped: /stopped=true/.test(stopped), front};
-};
-
-/** The home screen's package, so a tap that only closed the shade is not taken for one that opened another app. */
-export const homePackage = async (a: AndroidDriver, serial: string): Promise<string | undefined> => {
-  const out = await a.shell(serial, 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME').catch(() => '');
-  return /^([\w.]+)\//m.exec(out)?.[1];
-};
-
-/** The posted notifications of `pkg`, or of every package without it. */
-export const notifications = async (a: AndroidDriver, serial: string, pkg?: string): Promise<PostedNotification[]> =>
-  parseNotifications(await a.shell(serial, 'dumpsys notification --noredact', 15_000), pkg);
-
-/** Whether the app may post notifications: the runtime permission (Android 13+) and the user's switch. */
-export const notificationsAllowed = async (a: AndroidDriver, serial: string, pkg: string): Promise<{allowed: boolean; reason?: string}> => {
-  assertPackage(pkg);
-  const out = await a.shell(serial, `dumpsys package ${pkg} | grep -m1 'android.permission.POST_NOTIFICATIONS: granted='; cmd appops get ${pkg} POST_NOTIFICATION 2>/dev/null; getprop ro.build.version.sdk`).catch(() => '');
-  const sdk = Number(out.trim().split('\n').pop());
-  if (sdk >= 33 && /POST_NOTIFICATIONS: granted=false/.test(out)) return {allowed: false, reason: 'POST_NOTIFICATIONS not granted'};
-  if (/POST_NOTIFICATION: (ignore|deny)/.test(out)) return {allowed: false, reason: 'notifications switched off for the app'};
-  return {allowed: true};
-};
-
-export const grantNotifications = async (a: AndroidDriver, serial: string, pkg: string): Promise<string> => {
-  assertPackage(pkg);
-  const sdk = Number((await a.shell(serial, 'getprop ro.build.version.sdk')).trim());
-  if (sdk < 33) {
-    await a.shell(serial, `cmd appops set ${pkg} POST_NOTIFICATION allow`).catch(() => '');
-    return 'notifications allowed (no runtime permission before Android 13)';
-  }
-  const out = await a.shell(serial, `pm grant ${pkg} android.permission.POST_NOTIFICATIONS 2>&1`);
-  if (/Exception|not a changeable|has not requested/i.test(out)) throw new Error(`could not grant POST_NOTIFICATIONS to ${pkg}: ${out.trim().split('\n')[0]}`);
-  return 'granted POST_NOTIFICATIONS';
-};
-
 const base64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
 
-/**
- * Calls the app's receiver. The app goes on the temporary power allowlist first, as Play services puts it for a
- * high-priority message: Android 8+ refuses a background app's service start otherwise. The broadcast includes
- * stopped packages, so an app force-stopped by `app stop` still gets it (real FCM would not wake it; see docs).
- */
-export const callReceiver = async (a: AndroidDriver, serial: string, pkg: string, op: 'deliver' | 'probe' | 'clear', payload?: Record<string, string>): Promise<{code: number; data?: string}> => {
-  assertPackage(pkg);
-  const extras = [`--es op ${op}`, payload ? `--es payload ${base64(JSON.stringify(payload))}` : ''].filter(Boolean).join(' ');
-  // 0x10000020: FLAG_RECEIVER_FOREGROUND | FLAG_INCLUDE_STOPPED_PACKAGES.
-  const cmd = `cmd deviceidle tempwhitelist -d 20000 ${pkg} >/dev/null 2>&1; am broadcast -f 0x10000020 -n ${pkg}/${PUSH_RECEIVER} ${extras}`;
-  return parseBroadcast(await a.shell(serial, cmd, 20_000));
-};
+/** An app on an Android device as push sees it: where it is, its notifications and its push receiver. */
+export class AndroidPushApp {
+  readonly #a: AndroidDriver;
+  readonly #serial: string;
+  readonly #pkg: string;
 
-/** Why a receiver call came back empty: no app, or an app built without the push receiver. */
-export const missingReceiver = async (a: AndroidDriver, serial: string, pkg: string): Promise<string> => {
-  assertPackage(pkg);
-  const installed = (await a.shell(serial, `pm path ${pkg}`).catch(() => '')).includes('package:');
-  if (!installed) return `${pkg} is not installed on ${serial}`;
-  return `${pkg} has no pitbox push receiver\nhint: rebuild the debug build with a @veksa/pitbox that has push (the connect library is autolinked into React Native apps; native apps add it with debugImplementation)`;
-};
+  /** Throws for anything but a package name: the name ends up in adb shell commands. */
+  constructor(a: AndroidDriver, serial: string, pkg: string) {
+    this.#a = a;
+    this.#serial = serial;
+    this.#pkg = assertPackage(pkg);
+  }
+
+  /** Where the app is, whether it was force-stopped (real FCM does not deliver to a stopped app), and the package in front. */
+  async state(): Promise<{state: AppState; stopped: boolean; front?: string}> {
+    const pkg = this.#pkg;
+    const out = await this.#a.shell(this.#serial, `pidof ${pkg}; echo ---; dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -2; echo ---; dumpsys package ${pkg} | grep -m1 -o 'stopped=[a-z]*'`).catch(() => '');
+    const [pid = '', resumed = '', stopped = ''] = out.split('---\n');
+    const state: AppState = resumed.includes(`${pkg}/`) ? 'foreground' : /^\d+/.test(pid.trim()) ? 'background' : 'not running';
+    const front = /\bu\d+ ([\w.]+)\//.exec(resumed)?.[1];
+    return {state, stopped: /stopped=true/.test(stopped), front};
+  }
+
+  /** The home screen's package, so a tap that only closed the shade is not taken for one that opened another app. */
+  async homePackage(): Promise<string | undefined> {
+    const out = await this.#a.shell(this.#serial, 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME').catch(() => '');
+    return /^([\w.]+)\//m.exec(out)?.[1];
+  }
+
+  /** The app's posted notifications, or those of every package (`all`). */
+  async notifications(of: 'app' | 'all' = 'app'): Promise<PostedNotification[]> {
+    return parseNotifications(await this.#a.shell(this.#serial, 'dumpsys notification --noredact', 15_000), of === 'app' ? this.#pkg : undefined);
+  }
+
+  /** Whether the app may post notifications: the runtime permission (Android 13+) and the user's switch. */
+  async notificationsAllowed(): Promise<{allowed: boolean; reason?: string}> {
+    const pkg = this.#pkg;
+    const out = await this.#a.shell(this.#serial, `dumpsys package ${pkg} | grep -m1 'android.permission.POST_NOTIFICATIONS: granted='; cmd appops get ${pkg} POST_NOTIFICATION 2>/dev/null; getprop ro.build.version.sdk`).catch(() => '');
+    const sdk = Number(out.trim().split('\n').pop());
+    if (sdk >= 33 && /POST_NOTIFICATIONS: granted=false/.test(out)) return {allowed: false, reason: 'POST_NOTIFICATIONS not granted'};
+    if (/POST_NOTIFICATION: (ignore|deny)/.test(out)) return {allowed: false, reason: 'notifications switched off for the app'};
+    return {allowed: true};
+  }
+
+  async grantNotifications(): Promise<string> {
+    const pkg = this.#pkg;
+    const sdk = Number((await this.#a.shell(this.#serial, 'getprop ro.build.version.sdk')).trim());
+    if (sdk < 33) {
+      await this.#a.shell(this.#serial, `cmd appops set ${pkg} POST_NOTIFICATION allow`).catch(() => '');
+      return 'notifications allowed (no runtime permission before Android 13)';
+    }
+    const out = await this.#a.shell(this.#serial, `pm grant ${pkg} android.permission.POST_NOTIFICATIONS 2>&1`);
+    if (/Exception|not a changeable|has not requested/i.test(out)) throw new Error(`could not grant POST_NOTIFICATIONS to ${pkg}: ${out.trim().split('\n')[0]}`);
+    return 'granted POST_NOTIFICATIONS';
+  }
+
+  /**
+   * Calls the app's receiver. The app goes on the temporary power allowlist first, as Play services puts it for a
+   * high-priority message: Android 8+ refuses a background app's service start otherwise. The broadcast includes
+   * stopped packages, so an app force-stopped by `app stop` still gets it (real FCM would not wake it; see docs).
+   */
+  async callReceiver(op: 'deliver' | 'probe' | 'clear', payload?: Record<string, string>): Promise<{code: number; data?: string}> {
+    const pkg = this.#pkg;
+    const extras = [`--es op ${op}`, payload ? `--es payload ${base64(JSON.stringify(payload))}` : ''].filter(Boolean).join(' ');
+    // 0x10000020: FLAG_RECEIVER_FOREGROUND | FLAG_INCLUDE_STOPPED_PACKAGES.
+    const cmd = `cmd deviceidle tempwhitelist -d 20000 ${pkg} >/dev/null 2>&1; am broadcast -f 0x10000020 -n ${pkg}/${PUSH_RECEIVER} ${extras}`;
+    return parseBroadcast(await this.#a.shell(this.#serial, cmd, 20_000));
+  }
+
+  /** Why a receiver call came back empty: no app, or an app built without the push receiver. */
+  async missingReceiver(): Promise<string> {
+    const pkg = this.#pkg;
+    const installed = (await this.#a.shell(this.#serial, `pm path ${pkg}`).catch(() => '')).includes('package:');
+    if (!installed) return `${pkg} is not installed on ${this.#serial}`;
+    return `${pkg} has no pitbox push receiver\nhint: rebuild the debug build with a @veksa/pitbox that has push (the connect library is autolinked into React Native apps; native apps add it with debugImplementation)`;
+  }
+}
 
 /** The tree shape the device runner answers `tree` with: windows, and nodes with their window, parent and flags. */
 type ShadeTree = {windows: {pkg: string}[]; nodes: {p: number; w: number; b: [number, number, number, number]; t?: string; d?: string; f?: string}[]};

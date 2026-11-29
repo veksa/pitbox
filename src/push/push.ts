@@ -10,7 +10,7 @@ import type {AndroidDriver} from '../drivers/android/driver.ts';
 import {physicalUdid} from '../drivers/apple/physical.ts';
 import type {AppleDevices} from '../remote/appleRemote.ts';
 import type {ActResult, DeviceUi} from '../ui/device.ts';
-import {appState, assertPackage, callReceiver, grantNotifications, homePackage, missingReceiver, notifications, notificationsAllowed, pickAction, shadeButton, shadeRow, shadeTitles, type AppState, type PostedNotification} from './android.ts';
+import {AndroidPushApp, assertPackage, pickAction, shadeButton, shadeRow, shadeTitles, type AppState, type PostedNotification} from './android.ts';
 import {deliverLiveActivity, deliverToHook, isLiveActivity, liveActivityProblem, parseLiveActivity, readLiveActivityState, shortToken, tokenIn, type LiveActivityHost, type LiveActivityPush, type LiveActivityState} from './liveactivity.ts';
 import {notificationDir, notificationNotice, type NotificationResponseOutcome} from './respond.ts';
 import {describe, fromFirebaseAdmin, toApns, toFcmExtras, toMessage, type PushInput, type PushMessage} from './payload.ts';
@@ -258,15 +258,16 @@ export class PushCenter {
 
   async #android(a: AndroidDriver, serial: string, pkg: string, msg: PushMessage, opts: PushOptions): Promise<PushResult> {
     const notes: string[] = [];
-    if (yes(opts.grant)) notes.push(await grantNotifications(a, serial, pkg));
-    const [{state, stopped}, before] = await Promise.all([appState(a, serial, pkg), notifications(a, serial, pkg)]);
+    const push = new AndroidPushApp(a, serial, pkg);
+    if (yes(opts.grant)) notes.push(await push.grantNotifications());
+    const [{state, stopped}, before] = await Promise.all([push.state(), push.notifications()]);
     // pitbox delivers to a force-stopped app too (a cold start from a push is worth testing); real FCM does not.
     if (stopped) notes.push('the app was force-stopped: real FCM would not deliver to it until it is opened again');
     const id = this.#messageId();
-    const r = await callReceiver(a, serial, pkg, 'deliver', toFcmExtras(msg, {messageId: id, pkg}));
+    const r = await push.callReceiver('deliver', toFcmExtras(msg, {messageId: id, pkg}));
     const base = {id, platform: 'android' as const, device: serial, app: pkg, sent: describe(msg), title: msg.title ?? msg.body, state};
     if (r.code !== 1) {
-      if (!r.data) throw new PushUnregistered(await missingReceiver(a, serial, pkg));
+      if (!r.data) throw new PushUnregistered(await push.missingReceiver());
       return {...base, ok: false, reason: /no-fcm-service/.test(r.data) ? ('unregistered' as const) : undefined, verdict: r.data.replace(/^error /, 'not delivered: '), notes};
     }
     const via = [/service=(\S+)/.exec(r.data ?? '')?.[1], /receivers=(\S+)/.exec(r.data ?? '')?.[1]].filter(Boolean).map(s => s!.split(',').map(x => x.split('.').pop()).join(', ')).join(' + ');
@@ -276,12 +277,12 @@ export class PushCenter {
     let shown: PostedNotification | undefined;
     for (const deadline = Date.now() + waitMs; Date.now() < deadline && !shown; ) {
       await sleep(300);
-      shown = fresh(before, await notifications(a, serial, pkg));
+      shown = fresh(before, await push.notifications());
     }
     if (shown) {
       return {...base, via, ok: true, shown: {title: shown.title, text: shown.text, channel: shown.channel, importance: shown.importance}, verdict: `notification posted${shown.title ? ` "${shown.title}"` : ''}${shown.text ? ` — "${shown.text}"` : ''} · channel ${shown.channel}${shown.importance < 3 ? ` (importance ${shown.importance}: no sound or banner)` : ''}`, notes};
     }
-    const allowed = /notifications=false/.test(r.data ?? '') ? {allowed: false, reason: 'notifications are off for the app'} : await notificationsAllowed(a, serial, pkg);
+    const allowed = /notifications=false/.test(r.data ?? '') ? {allowed: false, reason: 'notifications are off for the app'} : await push.notificationsAllowed();
     if (!allowed.allowed && !msg.silent) {
       return {...base, via, ok: false, verdict: `delivered, but no notification: ${allowed.reason}`, notes: [...notes, 'push grant=true (or push action=grant) allows notifications']};
     }
@@ -592,14 +593,15 @@ export class PushCenter {
     }
     const centre = (b: number[]) => ({x: Math.round((b[0]! + b[2]!) / 2), y: Math.round((b[1]! + b[3]!) / 2)});
     // Another app in front: not the app, not System UI's shade, not the home screen a tap that did nothing leaves.
-    const home = expect === 'app' ? undefined : await homePackage(a, serial);
+    const push = new AndroidPushApp(a, serial, app);
+    const home = expect === 'app' ? undefined : await push.homePackage();
     const away = (front?: string) => !!front && front !== app && front !== 'com.android.systemui' && front !== home;
     /** Opened: the app in front and the row off the screen (or, as expected, another app in front); unknown when the last screen read failed. */
     const opened = async (): Promise<'yes' | 'no' | 'unknown'> => {
       let last: 'no' | 'unknown' = 'no';
       for (const deadline = Date.now() + 4000; Date.now() < deadline; ) {
         await sleep(400);
-        const {state, front} = await appState(a, serial, app);
+        const {state, front} = await push.state();
         if (expect !== 'app' && away(front)) return 'yes';
         if (state !== 'foreground' || expect === 'away') {
           last = 'no';
@@ -625,7 +627,7 @@ export class PushCenter {
       }
     }
     ui.screenChanged();
-    const {state, front} = await appState(a, serial, app);
+    const {state, front} = await push.state();
     const ok = outcome === 'yes';
     if (!ok) {
       await a.shell(serial, 'cmd statusbar collapse').catch(() => '');
@@ -672,7 +674,7 @@ export class PushCenter {
   /** The app's notification a call means: by text, else the latest pitbox delivered that is still posted, else the app's latest. */
   async #androidTarget(a: AndroidDriver, serial: string, app: string, given: string | undefined): Promise<{target: PostedNotification; posted: PostedNotification[]}> {
     const norm = (x?: string) => (x ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const posted = (await notifications(a, serial)).filter(n => !n.summary);
+    const posted = (await new AndroidPushApp(a, serial, app).notifications('all')).filter(n => !n.summary);
     const mine = posted.filter(n => n.pkg === app).sort((x, y) => y.updated - x.updated);
     if (!mine.length) throw new Error(`${app} has no notification in the shade`);
     let target: PostedNotification | undefined;
@@ -741,7 +743,7 @@ export class PushCenter {
       const y = Math.round((top + b) / 2);
       await ui.runner.call('swipe', {x1: l + Math.round((r - l) * 0.2), y1: y, x2: r - 2, y2: y, duration: 250});
       await sleep(700);
-      const gone = !(await notifications(a, serial, app)).some(n => n.key === target.key);
+      const gone = !(await new AndroidPushApp(a, serial, app).notifications()).some(n => n.key === target.key);
       await collapse();
       ui.screenChanged();
       return {...base, ok: gone, verdict: gone ? `dismissed "${title}"` : `swiped "${title}" away, but it is still posted (an ongoing notification cannot be dismissed)`, notification: title, actions};
@@ -785,7 +787,7 @@ export class PushCenter {
     await sleep(800);
     await collapse();
     ui.screenChanged();
-    const {state} = await appState(a, serial, app);
+    const {state} = await new AndroidPushApp(a, serial, app).state();
     const snap = await ui.snapshot().catch(() => undefined);
     return {...base, ok: !notes.length, verdict: `pressed "${name}" on "${title}"${text !== undefined && !notes.length ? ` and sent ${JSON.stringify(text)}` : ''}`, notification: title, answered: name, actions, state, screen: snap?.lines.slice(0, 12), notes};
   }
@@ -798,9 +800,10 @@ export class PushCenter {
     const t = await this.#deps.target(opts.device);
     const app = this.#app(t, opts.app);
     if (t.platform === 'apple') return {device: t.id, app, cleared: await this.#clearApple(t.id, app)};
-    const before = (await notifications(t.a, t.id, app)).filter(n => !n.summary).length;
-    const r = await callReceiver(t.a, t.id, app, 'clear');
-    if (r.code !== 1) throw new Error(r.data ?? (await missingReceiver(t.a, t.id, app)));
+    const push = new AndroidPushApp(t.a, t.id, app);
+    const before = (await push.notifications()).filter(n => !n.summary).length;
+    const r = await push.callReceiver('clear');
+    if (r.code !== 1) throw new Error(r.data ?? (await push.missingReceiver()));
     return {device: t.id, app, cleared: before};
   }
 
@@ -822,7 +825,7 @@ export class PushCenter {
     const t = await this.#deps.target(opts.device);
     const app = this.#app(t, opts.app);
     if (t.platform === 'apple') throw new Error('unsupported on iOS simulators: notification permission is only given in the app\'s own prompt (press "Allow")');
-    return {device: t.id, app, note: await grantNotifications(t.a, t.id, app)};
+    return {device: t.id, app, note: await new AndroidPushApp(t.a, t.id, app).grantNotifications()};
   }
 
   /** Can this app take pushes here: the receiver, the FCM service, Firebase, the permission. */
@@ -849,9 +852,10 @@ export class PushCenter {
       }
       return {device: t.id, app, platform: 'apple', lines};
     }
-    const r = await callReceiver(t.a, t.id, app, 'probe');
-    if (!r.data) throw new Error(await missingReceiver(t.a, t.id, app));
-    const allowed = await notificationsAllowed(t.a, t.id, app);
+    const push = new AndroidPushApp(t.a, t.id, app);
+    const r = await push.callReceiver('probe');
+    if (!r.data) throw new Error(await push.missingReceiver());
+    const allowed = await push.notificationsAllowed();
     const service = /service=(\S+)/.exec(r.data)?.[1];
     return {
       device: t.id,
