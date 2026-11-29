@@ -200,11 +200,23 @@ export class JsDebugger {
   /** Origins the debugger connection presents, in order (see `CdpSession.open`). */
   readonly #origins?: string[];
 
-  constructor(proxy: DevProxy, upstreamPort: number, reload: () => Promise<unknown>, origins?: string[]) {
+  /** The app directory: source paths in the maps are taken relative to it. */
+  readonly #root?: string;
+
+  /** Bumped on every file change: the source maps of an older build are not used. */
+  #edits = 0;
+
+  constructor(proxy: DevProxy, upstreamPort: number, reload: () => Promise<unknown>, origins?: string[], root?: string) {
     this.#proxy = proxy;
+    this.#root = root;
     this.#port = upstreamPort;
     this.#reload = reload;
     this.#origins = origins;
+  }
+
+  /** The file watcher saw a change: the source maps fetched so far are of an older build. */
+  filesChanged() {
+    this.#edits++;
   }
 
   async #open(device?: string, waitMs = 10_000): Promise<CdpSession> {
@@ -274,7 +286,7 @@ export class JsDebugger {
 
   /** A source path relative to the app root: Metro on Windows puts absolute paths into its source maps. */
   #rel(p: string): string {
-    const root = this.#proxy.opts?.root;
+    const root = this.#root;
     if (!root || !path.isAbsolute(p)) return p;
     const r = path.relative(root, p);
     return r.startsWith('..') ? p : r.replace(/\\/g, '/');
@@ -363,7 +375,7 @@ export class JsDebugger {
 
   /** The bundle's source map indexed for reverse lookups, once per build. */
   async #index(scriptUrl: string): Promise<MapIndex> {
-    const key = `${this.#proxy.generation}|${mapPathOf(scriptUrl)}`;
+    const key = `${this.#edits}|${mapPathOf(scriptUrl)}`;
     const hit = this.#indexes.get(key);
     if (hit) return hit;
     const ix = indexMap(await this.#map(scriptUrl));
@@ -374,7 +386,7 @@ export class JsDebugger {
 
   async #map(scriptUrl: string): Promise<RawSourceMap> {
     const p = mapPathOf(scriptUrl);
-    const key = `${this.#proxy.generation}|${p}`;
+    const key = `${this.#edits}|${p}`;
     const hit = this.#maps.get(key);
     if (hit) return hit;
     const res = await fetch(`http://127.0.0.1:${this.#port}${p}`, {signal: AbortSignal.timeout(120_000)});
@@ -476,8 +488,7 @@ export class JsDebugger {
    * new bundle. Answers whether it reloaded.
    */
   async #ensureSource(device?: string): Promise<boolean> {
-    if (!this.#proxy.opts.bytecode) return false;
-    this.#proxy.debugSource = true;
+    if (!this.#proxy.serveSourceForDebugger()) return false;
     // The app knows best (the in-app script carries how it was served); the proxy's memory is the fallback, and
     // it is empty after a daemon restart.
     let onBytecode = [...this.#proxy.servedKind.values()].includes('bytecode');
@@ -515,7 +526,7 @@ export class JsDebugger {
     try {
       await this.#place(s, lp);
     } catch (e) {
-      if (!this.#logpoints.size) this.#proxy.debugSource = false;
+      if (!this.#logpoints.size) this.#proxy.serveBytecodeAgain();
       throw e;
     }
     this.#logpoints.set(lp.id, lp);
@@ -554,8 +565,7 @@ export class JsDebugger {
       this.#debuggerOn = false;
       this.#device = undefined;
       this.#lost = false;
-      bytecodeBack = this.#proxy.debugSource && !!this.#proxy.opts.bytecode;
-      this.#proxy.debugSource = false;
+      bytecodeBack = this.#proxy.serveBytecodeAgain();
     }
     return {cleared: gone.map(lp => lp.id), bytecodeBack};
   }
@@ -625,7 +635,7 @@ export class JsDebugger {
     clearTimeout(this.#replacing);
     this.#timer = undefined;
     this.#logpoints.clear();
-    this.#proxy.debugSource = false;
+    this.#proxy.serveBytecodeAgain();
     this.#session?.close();
     this.#session = undefined;
   }

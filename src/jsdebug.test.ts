@@ -290,14 +290,29 @@ const fakeInspector = async (allow?: (origin: string) => boolean, opts: {watch?:
   };
 };
 
+/** The proxy as the debugger sees it; `source` says whether it serves source for the debugger instead of bytecode. */
+const fakeProxy = (bytecode: boolean) => {
+  const p = {
+    servedKind: new Map(),
+    source: false,
+    serveSourceForDebugger: () => (bytecode ? (p.source = true) : false),
+    serveBytecodeAgain: () => {
+      const back = p.source && bytecode;
+      p.source = false;
+      return back;
+    },
+  };
+  return p;
+};
+
 describe('the app runtime', () => {
   let fake: Fake;
   let js: JsDebugger;
-  const proxy = {opts: {bytecode: {}}, servedKind: new Map(), debugSource: false, generation: 0} as unknown as DevProxy;
+  const proxy = fakeProxy(true);
 
   beforeAll(async () => {
     fake = await fakeInspector();
-    js = new JsDebugger(proxy, fake.port, async () => undefined);
+    js = new JsDebugger(proxy as unknown as DevProxy, fake.port, async () => undefined);
   });
   afterAll(async () => {
     js.stop();
@@ -314,11 +329,11 @@ describe('the app runtime', () => {
 
   it('presents the origins it is given in order, moving on when one is refused', async () => {
     const strict = await fakeInspector(o => o === 'http://localhost:8081');
-    const ok = new JsDebugger(proxy, strict.port, async () => undefined, ['http://192.0.2.1:8081', 'http://localhost:8081']);
+    const ok = new JsDebugger(proxy as unknown as DevProxy, strict.port, async () => undefined, ['http://192.0.2.1:8081', 'http://localhost:8081']);
     try {
       expect(await ok.evaluate('2 + 2')).toMatchObject({value: '4'});
       expect(strict.origins).toEqual(['http://localhost:8081']);
-      const refused = new JsDebugger(proxy, strict.port, async () => undefined, ['http://192.0.2.1:8081']);
+      const refused = new JsDebugger(proxy as unknown as DevProxy, strict.port, async () => undefined, ['http://192.0.2.1:8081']);
       await expect(refused.evaluate('1')).rejects.toThrow(/refused origin http:\/\/192\.0\.2\.1:8081 \(401\)/);
       refused.stop();
     } finally {
@@ -346,7 +361,7 @@ describe('the app runtime', () => {
   it('logs the values at a source line each time it runs, each expression on its own', async () => {
     const {logpoint} = await js.log('screens/Home.tsx:3', ['user.name', 'missing', 'items.length']);
     expect(logpoint).toMatchObject({id: 'lp1', source: 'src/screens/Home.tsx', codeLine: 3, at: {line: 10, column: 4}});
-    expect(proxy.debugSource).toBe(true);
+    expect(proxy.source).toBe(true);
     fake.runLine({user: {name: 'Ann'}, items: [1, 2]});
     fake.runLine({user: {name: 'Bob'}, items: []});
     const {logpoints} = await js.hits();
@@ -391,15 +406,15 @@ describe('the app runtime', () => {
   it('removes the breakpoints and goes back to bytecode with no logpoints left', async () => {
     expect(await js.clear()).toEqual({cleared: ['lp1'], bytecodeBack: true});
     expect(fake.breakpoints.size).toBe(0);
-    expect(proxy.debugSource).toBe(false);
+    expect(proxy.source).toBe(false);
     await expect(js.log('Nope.tsx:1', [])).rejects.toThrow(/is not in the bundle/);
-    expect(proxy.debugSource).toBe(false);
+    expect(proxy.source).toBe(false);
   });
 
   it('reloads an app that says it runs bytecode, even when the proxy remembers nothing (a daemon restart)', async () => {
     vm.runInContext('globalThis.__pitbox = {fromSource: false}', fake.app);
     let reloads = 0;
-    const fresh = new JsDebugger(proxy, fake.port, async () => {
+    const fresh = new JsDebugger(proxy as unknown as DevProxy, fake.port, async () => {
       reloads++;
       vm.runInContext('globalThis.__pitbox.fromSource = true', fake.app);
       setTimeout(() => fake.reparse(), 50);
@@ -439,8 +454,8 @@ describe('the app runtime', () => {
 describe('logpoints with two debuggable apps', () => {
   it("stay on their device while another device's app is read or evaluated", async () => {
     const fake = await fakeInspector(undefined, {watch: true});
-    const proxy = {opts: {}, servedKind: new Map(), debugSource: false, generation: 0} as unknown as DevProxy;
-    const js = new JsDebugger(proxy, fake.port, async () => undefined);
+    const proxy = fakeProxy(false);
+    const js = new JsDebugger(proxy as unknown as DevProxy, fake.port, async () => undefined);
     try {
       await js.log('screens/Home.tsx:3', ['user.name'], 'sdk_phone');
       expect(fake.breakpoints.size).toBe(1);

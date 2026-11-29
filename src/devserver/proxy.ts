@@ -39,6 +39,10 @@ export type ProxyOptions = {
   root?: string;
   /** How often app and hot sessions are pinged; one without a pong by the next ping is dropped. Default 10 s. */
   pingMs?: number;
+  /** The main bundle's path when it is not read from Expo's manifest; `{platform}` stands for the platform. */
+  bundlePath?: string;
+  /** Main bundle URLs by platform remembered from before (a daemon restart). */
+  mainUrls?: Record<string, string>;
 };
 
 export type NetRule = {
@@ -118,9 +122,9 @@ export const hotSettleWait = (clients: HotClient[], now: number, platform?: stri
 type AppSession = AppInfo & {ws: WebSocket};
 
 export class DevProxy {
-  readonly opts: ProxyOptions;
+  readonly #opts: ProxyOptions;
   readonly stats: ProxyStats = {requests: [], compiles: 0, cacheHits: 0};
-  /** Bumped by the file watcher: what freshness and prewarming go by. Bundles are always checked with the bundler. */
+  /** Bumped by the file watcher (`filesChanged`): what freshness and prewarming go by. Bundles are always checked with the bundler. */
   generation = 0;
   /** When the file watcher last saw a change. */
   lastChangeAt = 0;
@@ -135,7 +139,7 @@ export class DevProxy {
   rules: NetRule[] = [];
   trace: string | null = null;
   /** Serve source even with bytecode on: the runtime's debugger needs the debug info it builds from source itself. */
-  debugSource = false;
+  #debugSource = false;
   /** What each platform's app was last given for its main bundle. */
   readonly servedKind = new Map<string, 'bytecode' | 'source'>();
   #server?: http.Server;
@@ -160,7 +164,73 @@ export class DevProxy {
   readonly #gzipped = new Map<string, Buffer>();
 
   constructor(opts: ProxyOptions) {
-    this.opts = opts;
+    this.#opts = opts;
+    for (const [platform, url] of Object.entries(opts.mainUrls ?? {})) this.mainUrls.set(platform, url);
+  }
+
+  /** The file watcher saw a change in the app's folder. */
+  filesChanged() {
+    this.generation++;
+    this.lastChangeAt = Date.now();
+  }
+
+  /**
+   * Serves source instead of bytecode from now on, for the runtime's debugger (logpoints). False when bytecode is
+   * off: the app gets source anyway.
+   */
+  serveSourceForDebugger(): boolean {
+    if (!this.#opts.bytecode) return false;
+    this.#debugSource = true;
+    return true;
+  }
+
+  /** Goes back to bytecode once the debugger needs source no more. Answers whether it had served source instead. */
+  serveBytecodeAgain(): boolean {
+    const back = this.#debugSource && !!this.#opts.bytecode;
+    this.#debugSource = false;
+    return back;
+  }
+
+  /** Whether the proxy builds the main bundle itself (bytecode or the in-app script) rather than passing it through. */
+  #buildsBundles(): boolean {
+    return !!(this.#opts.bytecode || this.#opts.inApp);
+  }
+
+  /** The main bundle URL for a platform: remembered from the device, configured, or read from Expo's manifest. */
+  async mainUrl(platform: string): Promise<string | undefined> {
+    const seen = this.mainUrls.get(platform);
+    if (seen) return seen;
+    if (this.#opts.bundlePath) return this.#opts.bundlePath.replace(/\{platform\}/g, platform);
+    try {
+      const res = await fetch(`http://127.0.0.1:${this.#opts.upstreamPort}/`, {
+        headers: {'expo-platform': platform, accept: 'application/expo+json,application/json', host: `localhost:${this.#opts.port}`},
+        signal: AbortSignal.timeout(15_000),
+      });
+      const text = await res.text();
+      const url = /"launchAsset"\s*:\s*\{[^}]*"url"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+      if (url) {
+        const u = new URL(url);
+        const found = `${u.pathname}${u.search}`;
+        this.mainUrls.set(platform, found);
+        return found;
+      }
+    } catch {
+      // not an Expo server
+    }
+    return undefined;
+  }
+
+  /**
+   * Builds a platform's main bundle (and bytecode) now, at the address its device uses, so the device's request is
+   * a cache hit. Undefined when the proxy passes bundles through: the bundler builds them.
+   */
+  async prebuild(platform: string, url: string): Promise<{ok: boolean; note: string} | undefined> {
+    if (!this.#buildsBundles()) return undefined;
+    const r = await this.bundleFor(url, this.mainHosts.get(platform) ?? `localhost:${this.#opts.port}`, true);
+    // The compressed copy too, so the device's first request does not wait for it.
+    if (!r.error) this.gzipped(r.body);
+    const what = !this.#opts.bytecode ? 'source built' : r.cached ? 'bytecode cached' : 'bytecode compiled';
+    return {ok: !r.error, note: r.error ? `bundler answered ${r.status}` : what};
   }
 
   get listening() {
@@ -169,12 +239,12 @@ export class DevProxy {
 
   async start(): Promise<void> {
     if (this.listening) return;
-    await assertPortFree(this.opts.port);
+    await assertPortFree(this.#opts.port);
     const server = http.createServer((req, res) => void this.#handle(req, res));
     server.on('upgrade', (req, socket, head) => this.#upgrade(req, socket as net.Socket, head));
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(this.opts.port, this.opts.host ?? '127.0.0.1', () => resolve());
+      server.listen(this.#opts.port, this.#opts.host ?? '127.0.0.1', () => resolve());
     });
     this.#server = server;
   }
@@ -204,7 +274,7 @@ export class DevProxy {
   }
 
   #compile(key: string, source: Buffer): Promise<Buffer> {
-    const bc = this.opts.bytecode!;
+    const bc = this.#opts.bytecode!;
     const pending = this.#compiling.get(key);
     if (pending) return pending;
     const job = (async () => {
@@ -227,12 +297,12 @@ export class DevProxy {
    * slower than with the bundler alone.
    */
   async bundleFor(url: string, host: string, wait: boolean): Promise<{kind: 'bytecode' | 'source'; body: Buffer; cached: boolean; status: number; error?: boolean; bundle?: string}> {
-    const bc = this.debugSource ? undefined : this.opts.bytecode;
+    const bc = this.#debugSource ? undefined : this.#opts.bytecode;
     const generation = this.generation;
     // The bundler is asked every time and the cache is keyed by what it answers. pitbox's own watcher sees only
     // the app's folder, while the bundler also bundles watched folders, linked workspace packages and
     // node_modules: a cached answer trusted because pitbox saw no change served code edited outside the folder.
-    const res = await fetch(`http://127.0.0.1:${this.opts.upstreamPort}${bc ? eagerUrl(url) : url}`, {headers: {accept: 'application/javascript', host}});
+    const res = await fetch(`http://127.0.0.1:${this.#opts.upstreamPort}${bc ? eagerUrl(url) : url}`, {headers: {accept: 'application/javascript', host}});
     const source = Buffer.from(await res.arrayBuffer());
     if (res.status !== 200 || /json/.test(res.headers.get('content-type') ?? '')) {
       return {kind: 'source', body: source, cached: false, status: res.status, error: true};
@@ -245,7 +315,7 @@ export class DevProxy {
     this.builds.set(bundle, {generation: Math.max(generation, known?.generation ?? 0), at: known?.at ?? Date.now()});
     this.latest.set(platform, bundle);
     let body: Buffer = source;
-    if (this.opts.inApp) {
+    if (this.#opts.inApp) {
       const script = inAppScript({bundle, gen: generation, platform, http: `http://${host}`, ws: `ws://${host}/pitbox/app`, fromSource: !bc});
       body = injectInApp(source, script);
       const at = injectionOf(source.toString('utf8'), script);
@@ -335,6 +405,8 @@ export class DevProxy {
    * after `helloMs`.
    */
   async startAfter(since: number, requestMs = 8000, helloMs = 60_000): Promise<{bundle?: BundleRequest; runningAt?: number}> {
+    // Only the in-app script says hello, and only a listening proxy sees the request.
+    if (!this.#opts.inApp || !this.listening) return {};
     const until = (ms: number, done: () => boolean) =>
       new Promise<void>(resolve => {
         const end = Date.now() + ms;
@@ -352,12 +424,12 @@ export class DevProxy {
   #onError(app: AppSession, msg: {message?: string; name?: string; stack?: string; fatal?: boolean}) {
     const name = msg.name && msg.name !== 'Error' ? `${msg.name}: ` : '';
     const raw = unshift(parseStack(String(msg.stack ?? '')), app.hello ? this.#injections.get(app.hello.bundle) : undefined);
-    const e: JsError = {at: Date.now(), app: app.id, platform: app.hello?.platform, message: `${name}${String(msg.message ?? '')}`.slice(0, 500), fatal: !!msg.fatal, frames: formatFrames(raw, this.opts.root ?? process.cwd()), symbolicated: false};
+    const e: JsError = {at: Date.now(), app: app.id, platform: app.hello?.platform, message: `${name}${String(msg.message ?? '')}`.slice(0, 500), fatal: !!msg.fatal, frames: formatFrames(raw, this.#opts.root ?? process.cwd()), symbolicated: false};
     this.errors.push(e);
     if (this.errors.length > 30) this.errors.shift();
-    const job = symbolicate(this.opts.upstreamPort, raw).then(r => {
+    const job = symbolicate(this.#opts.upstreamPort, raw).then(r => {
       if (!r.ok) return;
-      e.frames = formatFrames(r.frames, this.opts.root ?? process.cwd());
+      e.frames = formatFrames(r.frames, this.#opts.root ?? process.cwd());
       e.code = r.code;
       e.symbolicated = true;
     });
@@ -369,8 +441,8 @@ export class DevProxy {
   async callSite(app: AppInfo, stack: string, limit = 1): Promise<string[]> {
     const raw = unshift(parseStack(stack), app.hello ? this.#injections.get(app.hello.bundle) : undefined);
     if (!raw.length) return [];
-    const r = await symbolicate(this.opts.upstreamPort, raw);
-    return formatFrames(r.frames, this.opts.root ?? process.cwd(), limit).filter(l => !l.startsWith('…'));
+    const r = await symbolicate(this.#opts.upstreamPort, raw);
+    return formatFrames(r.frames, this.#opts.root ?? process.cwd(), limit).filter(l => !l.startsWith('…'));
   }
 
   /** JS errors received since `since` (ms epoch), once their symbolication is done or `waitMs` has passed. */
@@ -390,7 +462,7 @@ export class DevProxy {
       if (!alive) return void ws.terminate();
       alive = false;
       ws.ping();
-    }, this.opts.pingMs ?? 10_000);
+    }, this.#opts.pingMs ?? 10_000);
     timer.unref();
     ws.on('close', () => clearInterval(timer));
   }
@@ -448,9 +520,9 @@ export class DevProxy {
       if (req.headers.host) this.mainHosts.set(platformOf(url), req.headers.host);
     }
 
-    if (native && (this.opts.bytecode || this.opts.inApp)) {
+    if (native && this.#buildsBundles()) {
       try {
-        const r = await this.bundleFor(url, req.headers.host ?? `localhost:${this.opts.port}`, false);
+        const r = await this.bundleFor(url, req.headers.host ?? `localhost:${this.#opts.port}`, false);
         if (r.error) {
           res.writeHead(r.status, {'content-type': 'application/json'}).end(r.body);
           this.#record({at: t0, url, kind: 'source', ms: Date.now() - t0, bytes: r.body.length, status: r.status, note: 'bundler error'});
@@ -462,7 +534,7 @@ export class DevProxy {
         res.writeHead(200, {'content-type': 'application/javascript', 'content-length': sent.length, 'cache-control': 'no-store', ...(gzip ? {'content-encoding': 'gzip'} : {})});
         res.end(sent);
         this.servedKind.set(platformOf(url), r.kind);
-        const note = r.kind === 'bytecode' ? 'cached' : this.debugSource ? 'source for the debugger' : this.opts.bytecode ? 'bytecode not ready, compiling in background' : undefined;
+        const note = r.kind === 'bytecode' ? 'cached' : this.#debugSource ? 'source for the debugger' : this.#opts.bytecode ? 'bytecode not ready, compiling in background' : undefined;
         this.#record({at: t0, url, kind: r.kind, ms: Date.now() - t0, bytes: sent.length, status: 200, note: [note, gzip ? `gzip of ${Math.round(r.body.length / 1024)} KB` : undefined].filter(Boolean).join(', ') || undefined});
         return;
       } catch (e) {
@@ -472,7 +544,7 @@ export class DevProxy {
     }
 
     if (native) this.servedKind.set(platformOf(url), 'source');
-    const upstream = http.request({host: '127.0.0.1', port: this.opts.upstreamPort, path: url, method: req.method, headers: req.headers}, up => {
+    const upstream = http.request({host: '127.0.0.1', port: this.#opts.upstreamPort, path: url, method: req.method, headers: req.headers}, up => {
       res.writeHead(up.statusCode ?? 502, up.headers);
       let bytes = 0;
       up.on('data', (d: Buffer) => (bytes += d.length));
@@ -481,7 +553,7 @@ export class DevProxy {
     });
     upstream.on('error', e => {
       if (!res.headersSent) res.writeHead(502, {'content-type': 'text/plain'});
-      res.end(`pitbox: dev server unreachable on :${this.opts.upstreamPort} (${e.message})`);
+      res.end(`pitbox: dev server unreachable on :${this.#opts.upstreamPort} (${e.message})`);
     });
     req.pipe(upstream);
   }
@@ -500,12 +572,12 @@ export class DevProxy {
     for (const old of closed.slice(10)) this.hot.delete(old.id);
     const headers = {...req.headers};
     for (const k of ['connection', 'upgrade', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions']) delete headers[k];
-    const up = new WsClient(`ws://127.0.0.1:${this.opts.upstreamPort}${req.url ?? '/hot'}`, {headers: headers as Record<string, string>});
+    const up = new WsClient(`ws://127.0.0.1:${this.#opts.upstreamPort}${req.url ?? '/hot'}`, {headers: headers as Record<string, string>});
     const queue: string[] = [];
     let initial = false;
     let modules = 0;
     let failed = false;
-    const root = (this.opts.root ?? '').replace(/[\/]+$/, '');
+    const root = (this.#opts.root ?? '').replace(/[\/]+$/, '');
     const done = () => {
       if (h.closedAt) return;
       h.closedAt = Date.now();
@@ -595,7 +667,7 @@ export class DevProxy {
     }
     this.#sockets.add(socket);
     socket.on('close', () => this.#sockets.delete(socket));
-    const up = net.connect(this.opts.upstreamPort, '127.0.0.1', () => {
+    const up = net.connect(this.#opts.upstreamPort, '127.0.0.1', () => {
       const headers = Object.entries(req.headers).flatMap(([k, v]) => (Array.isArray(v) ? v.map(x => `${k}: ${x}`) : [`${k}: ${v}`]));
       up.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`);
       if (head.length) up.write(head);

@@ -2728,7 +2728,7 @@ export class Engine {
       // A cold start of a dev build goes on after the activity: the bundle loads and starts running.
       const proxy = this.#dev?.proxy;
       const note = pointed ? {pointed: 'dev server saved before the link'} : {};
-      if (!bool(p, 'relaunch') || !proxy?.listening || !proxy.opts.inApp) return {serial, target, ...opened, ...note};
+      if (!bool(p, 'relaunch') || !proxy) return {serial, target, ...opened, ...note};
       const js = await proxy.startAfter(t0);
       return {
         serial,

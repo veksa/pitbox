@@ -141,7 +141,7 @@ describe('proxy', () => {
 
   it('rechecks the source after a file change but does not recompile identical output', async () => {
     const before = seen.length;
-    proxy.generation++;
+    proxy.filesChanged();
     await get('/main.bundle?platform=android&lazy=true', 'multipart/mixed');
     expect(seen.length).toBe(before + 1);
     expect(compiles).toBe(1);

@@ -64,6 +64,15 @@ const preloadPath = () => {
 /** The bundler's port when none is set: the next one after the proxy's, past React DevTools' port. */
 export const defaultInternalPort = (port: number) => (port + 1 === REACT_DEVTOOLS_PORT ? port + 2 : port + 1);
 
+/** The main bundle URLs a device asked for before, saved by `DevServer.prewarm`; none when nothing is saved yet. */
+const remembered = (stateFile: string): Record<string, string> => {
+  try {
+    return (JSON.parse(fs.readFileSync(stateFile, 'utf8')) as {mainUrls?: Record<string, string>}).mainUrls ?? {};
+  } catch {
+    return {};
+  }
+};
+
 export class DevServer {
   readonly cfg: DevserverConfig;
   readonly root: string;
@@ -93,15 +102,11 @@ export class DevServer {
       bytecode: this.hermesc ? {compile: hermesCompiler(this.hermesc, path.join(stateDir, 'bytecode', 'work')), cache: new BytecodeCache(path.join(stateDir, 'bytecode'))} : undefined,
       inApp: cfg.inApp ?? (cfg.adapter ?? 'metro') !== 'command',
       root: this.root,
+      bundlePath: cfg.bundlePath,
+      mainUrls: remembered(this.#stateFile),
     });
     // The proxy's address first: Expo trusts only the address it is served at, which pitbox sets to the proxy.
-    this.js = new JsDebugger(this.proxy, this.internalPort, () => this.reload(), [`http://${this.publicHost()}:${this.port}`, `http://localhost:${this.internalPort}`]);
-    try {
-      const saved = JSON.parse(fs.readFileSync(this.#stateFile, 'utf8')) as {mainUrls?: Record<string, string>};
-      for (const [p, u] of Object.entries(saved.mainUrls ?? {})) this.proxy.mainUrls.set(p, u);
-    } catch {
-      // nothing remembered yet
-    }
+    this.js = new JsDebugger(this.proxy, this.internalPort, () => this.reload(), [`http://${this.publicHost()}:${this.port}`, `http://localhost:${this.internalPort}`], this.root);
   }
 
   /** The address devices use: the LAN address when the proxy serves the network, localhost otherwise. */
@@ -172,8 +177,8 @@ export class DevServer {
     try {
       this.#watcher = fs.watch(this.root, {recursive: true}, (_event, file) => {
         if (!file || IGNORED.test(String(file))) return;
-        this.proxy.generation++;
-        this.proxy.lastChangeAt = Date.now();
+        this.proxy.filesChanged();
+        this.js.filesChanged();
         if (this.#debounce) clearTimeout(this.#debounce);
         this.#debounce = setTimeout(() => void this.prewarm(), 800);
       });
@@ -188,30 +193,6 @@ export class DevServer {
     fs.writeFileSync(this.#stateFile, JSON.stringify({mainUrls: Object.fromEntries(this.proxy.mainUrls)}, null, 2));
   }
 
-  /** The main bundle URL for a platform: remembered from the device, configured, or read from Expo's manifest. */
-  async mainUrl(platform: string): Promise<string | undefined> {
-    const seen = this.proxy.mainUrls.get(platform);
-    if (seen) return seen;
-    if (this.cfg.bundlePath) return this.cfg.bundlePath.replace(/\{platform\}/g, platform);
-    try {
-      const res = await fetch(`http://127.0.0.1:${this.internalPort}/`, {
-        headers: {'expo-platform': platform, accept: 'application/expo+json,application/json', host: `localhost:${this.port}`},
-        signal: AbortSignal.timeout(15_000),
-      });
-      const text = await res.text();
-      const url = /"launchAsset"\s*:\s*\{[^}]*"url"\s*:\s*"([^"]+)"/.exec(text)?.[1];
-      if (url) {
-        const u = new URL(url);
-        const found = `${u.pathname}${u.search}`;
-        this.proxy.mainUrls.set(platform, found);
-        return found;
-      }
-    } catch {
-      // not an Expo server
-    }
-    return undefined;
-  }
-
   /** Builds every configured platform's main bundle (and bytecode) now, so the device's request is a cache hit. */
   async prewarm(): Promise<NonNullable<DevserverStatus['prewarm']>> {
     const results: NonNullable<DevserverStatus['prewarm']> = [];
@@ -219,18 +200,15 @@ export class DevServer {
     // as an Android one is.
     for (const platform of this.cfg.platforms ?? [...new Set(['android', ...this.proxy.mainUrls.keys()])]) {
       const t0 = Date.now();
-      const url = await this.mainUrl(platform);
+      const url = await this.proxy.mainUrl(platform);
       if (!url) {
         results.push({platform, ms: 0, ok: false, note: 'main bundle URL unknown until a device asks (or set devserver.bundlePath)'});
         continue;
       }
       try {
-        if (this.proxy.opts.bytecode || this.proxy.opts.inApp) {
-          const r = await this.proxy.bundleFor(url, this.proxy.mainHosts.get(platform) ?? `localhost:${this.port}`, true);
-          // The compressed copy too, so the device's first request does not wait for it.
-          if (!r.error) this.proxy.gzipped(r.body);
-          const what = !this.proxy.opts.bytecode ? 'source built' : r.cached ? 'bytecode cached' : 'bytecode compiled';
-          results.push({platform, ms: Date.now() - t0, ok: !r.error, note: r.error ? `bundler answered ${r.status}` : what});
+        const built = await this.proxy.prebuild(platform, url);
+        if (built) {
+          results.push({platform, ms: Date.now() - t0, ...built});
         } else {
           const res = await fetch(`http://127.0.0.1:${this.internalPort}${url}`, {headers: {host: `localhost:${this.port}`}});
           await res.arrayBuffer();
@@ -263,7 +241,7 @@ export class DevServer {
     const bundles: EmbedResult['bundles'] = [];
     for (const [platform, rel] of Object.entries(outputs)) {
       const t0 = Date.now();
-      const url = await this.mainUrl(platform);
+      const url = await this.proxy.mainUrl(platform);
       if (!url) {
         bundles.push({platform, ms: 0, error: 'main bundle URL unknown until a device asks (or set devserver.bundlePath)'});
         continue;
