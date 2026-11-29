@@ -2,7 +2,7 @@
 // form the MCP server returns.
 
 import path from 'node:path';
-import {connect, resolveProject, runningDaemon} from './daemon/client.ts';
+import {connect} from './daemon/client.ts';
 import {formatResult} from './format.ts';
 
 const HELP = `pitbox — run, drive and debug apps from one tool
@@ -444,30 +444,9 @@ export const main = async () => {
     return;
   }
   if (cmd === 'daemon') {
-    const running = await runningDaemon({config});
-    // Every daemon process of the config, not only the one the daemon file names: one whose file another overwrote
-    // runs on unreachable (daemon/siblings.ts).
-    const {daemonsOf} = await import('./daemon/siblings.ts');
-    const strays = daemonsOf(resolveProject({config}).file).filter(pid => pid !== running?.info.pid);
-    if (sub === 'status' || !sub) {
-      process.stdout.write(running ? `running: pid ${running.info.pid}, port ${running.info.port}, ${running.info.config}\n` : `not running (${resolveProject({config}).stateDir})\n`);
-      if (strays.length) {
-        process.stdout.write(`also running for this config, unreachable (not in its daemon file): pid ${strays.join(', ')}\nhint: \`pitbox daemon restart\` (or stop) ends them too\n`);
-        process.exitCode = 1;
-      }
-      return;
-    }
-    if (sub === 'stop' || sub === 'restart') {
-      const {stopProjectDaemon} = await import('./daemon/stop.ts');
-      const r = await stopProjectDaemon({config}, sub);
-      if (r.lines.length) process.stdout.write(`${r.lines.join('\n')}\n`);
-      if (r.failed) process.exitCode = 1;
-      if (!r.stopped || sub === 'stop') return;
-      const c = await connect({config});
-      process.stdout.write(`running: pid ${c.info.pid}${r.stray}\n`);
-      return;
-    }
-    throw new Error('daemon status|stop|restart');
+    const {daemonCommand} = await import('./daemon/stop.ts');
+    if (await daemonCommand(sub, {config}, text => process.stdout.write(text))) process.exitCode = 1;
+    return;
   }
   const {method, params} = toCall(args);
   const client = await connect({config});
