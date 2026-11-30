@@ -184,18 +184,9 @@ struct MainView: View {
     }
   }
 
-  /// The stand runs on the Mac. A simulator shares the Mac's network, and a physical iPhone has it on its own
-  /// localhost through the runner's relay: localhost is the stand either way.
   private func ask() async {
     response = "asking…"
-    do {
-      var req = URLRequest(url: URL(string: "http://localhost:4100/hello")!)
-      req.timeoutInterval = 3
-      let (data, _) = try await URLSession.shared.data(for: req)
-      response = String(decoding: data, as: UTF8.self)
-    } catch {
-      response = "failed: \(type(of: error))"
-    }
+    response = await Stand.hello()
   }
 }
 

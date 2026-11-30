@@ -36,13 +36,6 @@ struct WatchView: View {
 
   private func ask() async {
     response = "asking…"
-    do {
-      var req = URLRequest(url: URL(string: "http://localhost:4100/hello")!)
-      req.timeoutInterval = 3
-      let (data, _) = try await URLSession.shared.data(for: req)
-      response = String(decoding: data, as: UTF8.self)
-    } catch {
-      response = "failed: \(type(of: error))"
-    }
+    response = await Stand.hello()
   }
 }

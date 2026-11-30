@@ -188,6 +188,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				B20000000000000000000041 /* Watch */,
+				B20000000000000000000044 /* Shared */,
 			);
 			name = PitboxExampleWatch;
 			productName = PitboxExampleWatch;
