@@ -11,7 +11,6 @@ import {AndroidDriver, CONNECT_PREFS, isUnresolvedLink, mergeConnectPrefs} from 
 import {deadTree, instrumentCommand} from './drivers/android/runner.ts';
 import {shownPath} from './format.ts';
 import {composeVerdict, parseProbe, probePort} from './stand/health.ts';
-import {pickReply} from './stand/llmMock.ts';
 import {orderServices, restartOrder, stopOrder} from './stand/services.ts';
 import {quoteArg} from './util/proc.ts';
 import {renderTemplate, tailLines, templateParams} from './util/text.ts';
@@ -233,14 +232,6 @@ describe('docs', () => {
     expect(grep(doc, 'bash')).toEqual(['    6: use bash']);
     expect(grep(doc, 'bash', 1)).toEqual(['    5- ### Windows', '    6: use bash', '    7- ## Run']);
     expect(lineRange(doc, 2, 3)).toEqual(['    2  intro', '    3  ## Setup']);
-  });
-});
-
-describe('llm mock', () => {
-  it('answers from the first matching fixture, else echoes', () => {
-    const fixtures = [{match: 'translate', reply: 'bonjour'}];
-    expect(pickReply(fixtures, [{role: 'system', content: 'x'}, {role: 'user', content: 'Translate hello'}])).toBe('bonjour');
-    expect(pickReply(fixtures, [{role: 'user', content: [{type: 'text', text: 'hi'}]}])).toBe('mock reply to: hi');
   });
 });
 

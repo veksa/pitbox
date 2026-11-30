@@ -302,6 +302,10 @@ describe('llm mock', () => {
     const streamed = await (await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {method: 'POST', body: JSON.stringify({...body, stream: true})})).text();
     expect(streamed).toContain('"content":"{\\"verdict\\":\\"ok\\"}"');
     expect(streamed.trim().endsWith('data: [DONE]')).toBe(true);
+    // The last user message decides, in any case, its text parts joined.
+    const parts = {model: 'm', messages: [{role: 'system', content: 'x'}, {role: 'user', content: [{type: 'text', text: 'Moderate hi'}]}]};
+    const fromParts = await (await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {method: 'POST', body: JSON.stringify(parts)})).json();
+    expect(fromParts.choices[0].message.content).toBe('{"verdict":"ok"}');
     await mock.stop();
   });
 

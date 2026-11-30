@@ -37,8 +37,6 @@ export const lastUserText = (messages: Message[]): string => {
   return lastUser ? textOf(lastUser.content) : '';
 };
 
-export const pickReply = (fixtures: Fixture[], messages: Message[]): string => pickFixture(fixtures, lastUserText(messages)).reply;
-
 const pickFixture = (fixtures: Fixture[], text: string): {reply: string; source: string} => {
   const hit = fixtures.find(f => new RegExp(f.match, 'is').test(text));
   return hit ? {reply: hit.reply, source: `fixture /${hit.match}/`} : {reply: `mock reply to: ${text.slice(0, 200)}`, source: 'default'};
