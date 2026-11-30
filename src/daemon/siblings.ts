@@ -20,7 +20,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {processStart} from '../lease/lease.ts';
-import {isAlive} from '../util/proc.ts';
+import {isAlive, psSync} from '../util/proc.ts';
 
 export type DaemonProc = {pid: number; config: string};
 
@@ -36,14 +36,7 @@ export const parseDaemonProcs = (ps: string): DaemonProc[] =>
 
 /** How processes are listed and stopped; tests stand in for it. */
 export const daemonProcs = {
-  list: (): DaemonProc[] => {
-    if (process.platform === 'win32') return [];
-    try {
-      return parseDaemonProcs(execFileSync('ps', ['-ax', '-o', 'pid=,command='], {encoding: 'utf8', timeout: 5000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], env: {...process.env, LC_ALL: 'C'}}));
-    } catch {
-      return [];
-    }
-  },
+  list: (): DaemonProc[] => parseDaemonProcs(psSync('pid=,command=')),
   alive: isAlive,
   /** When the process started, epoch seconds; undefined when the system cannot tell. */
   start: (pid: number): number | undefined => processStart(pid),

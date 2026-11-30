@@ -1,6 +1,6 @@
 // Process helpers: one shell per platform, commands with timeouts, and killing whole process trees.
 
-import {spawn, type ChildProcess, type SpawnOptions} from 'node:child_process';
+import {execFileSync, spawn, type ChildProcess, type SpawnOptions} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {EventEmitter} from 'node:events';
@@ -306,6 +306,16 @@ export const killTreeAndWait = async (pid: number, timeoutMs = 5000, since = 0):
     await new Promise(r => setTimeout(r, 100));
   }
   return !isAlive(pid);
+};
+
+/** `ps -ax -o <columns>` now, in the C locale: empty on Windows or when ps fails. */
+export const psSync = (columns: string): string => {
+  if (process.platform === 'win32') return '';
+  try {
+    return execFileSync('ps', ['-ax', '-o', columns], {encoding: 'utf8', timeout: 5000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], env: {...process.env, LC_ALL: 'C'}});
+  } catch {
+    return '';
+  }
 };
 
 export const isAlive = (pid: number) => {

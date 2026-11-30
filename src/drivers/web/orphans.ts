@@ -9,11 +9,10 @@
 // (another project's daemon owns its own browsers, recorded in its own project's file). Windows: no command lines
 // without PowerShell, so nothing is recorded or closed there.
 
-import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {processStart} from '../../lease/lease.ts';
-import {isAlive, killTreeAndWait} from '../../util/proc.ts';
+import {isAlive, killTreeAndWait, psSync} from '../../util/proc.ts';
 
 export type RecordedBrowser = {pid: number; start: number};
 export type ProcRow = {pid: number; ppid: number; command: string};
@@ -31,14 +30,7 @@ export const parseProcRows = (ps: string): ProcRow[] =>
 
 /** How processes are read and ended; tests stand in for it. */
 export const browserProcs = {
-  rows: (): ProcRow[] => {
-    if (process.platform === 'win32') return [];
-    try {
-      return parseProcRows(execFileSync('ps', ['-ax', '-o', 'pid=,ppid=,command='], {encoding: 'utf8', timeout: 5000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], env: {...process.env, LC_ALL: 'C'}}));
-    } catch {
-      return [];
-    }
-  },
+  rows: (): ProcRow[] => parseProcRows(psSync('pid=,ppid=,command=')),
   start: (pid: number): number | undefined => processStart(pid),
   alive: isAlive,
   kill: (pid: number): Promise<boolean> => killTreeAndWait(pid, 5000),
