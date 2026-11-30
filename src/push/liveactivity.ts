@@ -22,7 +22,6 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined);
 
 export const LIVE_ACTIVITY_EVENTS = ['start', 'update', 'end'] as const;
-export type LiveActivityEvent = (typeof LIVE_ACTIVITY_EVENTS)[number];
 
 /** A Live Activity push, from its `aps`. Dates are seconds since 1970, as APNs takes them. */
 export type LiveActivityPush = {
@@ -78,19 +77,6 @@ export const liveActivityProblem = (la: LiveActivityPush): string | undefined =>
   if (la.event === 'start' && !la.type) return 'a start needs aps.attributes-type (the ActivityAttributes struct name)';
   if (la.event === 'start' && !la.attributes) return 'a start needs aps.attributes';
   return undefined;
-};
-
-/** The APNs payload of a Live Activity push made from `push activity` fields. */
-export const toLiveActivityPayload = (la: LiveActivityPush): Obj => {
-  const aps: Obj = {event: la.event, timestamp: la.timestamp ?? Math.floor(Date.now() / 1000)};
-  if (la.type !== undefined) aps['attributes-type'] = la.type;
-  if (la.attributes !== undefined) aps.attributes = la.attributes;
-  if (la.state !== undefined) aps['content-state'] = la.state;
-  if (la.staleDate !== undefined) aps['stale-date'] = la.staleDate;
-  if (la.dismissalDate !== undefined) aps['dismissal-date'] = la.dismissalDate;
-  if (la.relevanceScore !== undefined) aps['relevance-score'] = la.relevanceScore;
-  if (la.alert) aps.alert = Object.fromEntries(Object.entries(la.alert).filter(([, v]) => v !== undefined));
-  return {aps};
 };
 
 /** What the app's hook reports about itself (state.json). */

@@ -109,10 +109,6 @@ export const unslim = async (shell: Shell): Promise<string[]> => {
   return out.split('\n').map(s => s.trim()).filter(valid);
 };
 
-/** Packages pitbox disabled on the device (empty: a stock device, or one slimmed by another tool). */
-export const slimmed = async (shell: Shell): Promise<string[]> =>
-  (await shell(`cat ${SLIM_RECORD} 2>/dev/null; true`).catch(() => '')).split('\n').map(s => s.trim()).filter(valid);
-
 /** One line for a boot's answer. */
 export const describeSlim = (r: SlimResult): string => {
   const off = r.disabled.length + r.already;

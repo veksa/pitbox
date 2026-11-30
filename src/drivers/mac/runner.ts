@@ -15,9 +15,6 @@ import {run} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
 import {runnerSources, sourceHash, xcodeVersion} from '../apple/tools.ts';
 
-/** Must match `runnerVersion` in runners/apple/Mac/Commands.swift. */
-export const MAC_RUNNER_VERSION = 1;
-
 export type MacAppConfig = {
   /** The app's bundle id: `com.example.app`. */
   app: string;

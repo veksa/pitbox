@@ -4,7 +4,7 @@ import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {decodeAudioPacket, encodeFormat, takeFrames, timeline} from './drivers/android/audioOut.ts';
 import {activeRecorders} from './drivers/android/mic.ts';
-import {decodeArgs, framesArgs, muxArgs, reencodeArgs} from './media/ffmpeg.ts';
+import {decodeArgs, framesArgs, reencodeArgs} from './media/ffmpeg.ts';
 import {analyze, concat, convert, decodeWav, describe as describeAudio, dominantFreq, encodeWav, fit, gainToDb, mixAtSnr, noise, parseDb, parseHz, parseSecs, rms, seconds, silence, tone} from './media/pcm.ts';
 import {describeSound, parseMic, renderSound} from './media/sound.ts';
 import {androidPermissions, appleService, audioMisses, parseAudioExpect, words} from './media/center.ts';
@@ -196,7 +196,6 @@ describe('ffmpeg arguments', () => {
     expect(framesArgs('v.webm', '/o', {every: 2})).toEqual(['-i', 'v.webm', '-vf', "fps=0.5,scale='min(540,iw)':-2,format=yuvj420p", '-q:v', '4', path.join('/o', 'frame-%03d.jpg')]);
     expect(framesArgs('v.webm', '/o', {count: 4, duration: 8, width: 300})).toContain("fps=0.5,scale='min(300,iw)':-2,format=yuvj420p");
     expect(framesArgs('v.webm', '/o', {count: 4, duration: 8})).toContain('-frames:v');
-    expect(muxArgs('v.mov', 'a.wav', 'o.mp4', 0.25)).toEqual(['-y', '-i', 'v.mov', '-itsoffset', '0.250', '-i', 'a.wav', '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-shortest', 'o.mp4']);
     expect(reencodeArgs('i.mov', 'o.mp4', {fps: 15, size: '540'})).toEqual(['-y', '-i', 'i.mov', '-vf', 'fps=15,scale=540:-2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-c:a', 'copy', 'o.mp4']);
   });
 });

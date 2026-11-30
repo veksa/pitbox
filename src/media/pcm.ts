@@ -55,13 +55,6 @@ export const toS16 = (p: Pcm): Buffer => {
   return out;
 };
 
-export const fromS16 = (b: Buffer, rate: number, channels: number): Pcm => {
-  const n = Math.floor(b.length / 2);
-  const data = new Float32Array(n - (n % channels));
-  for (let i = 0; i < data.length; i++) data[i] = b.readInt16LE(i * 2) / 32768;
-  return {rate, channels, data};
-};
-
 /** A 16-bit PCM WAV. */
 export const encodeWav = (p: Pcm): Buffer => {
   const pcm = toS16(p);

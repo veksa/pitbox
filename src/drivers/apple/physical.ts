@@ -88,8 +88,6 @@ export const deviceError = (what: string, text: string): AppleError => {
   return new AppleError(`${what}: ${reason.replace(/^(ERROR|error):\s*/, '').slice(0, 300)}`, deviceHint(text));
 };
 
-export type DevicectlResult = {code: number | null; stdout: string; stderr: string; timedOut: boolean};
-
 /** Runs devicectl with its JSON on stdout (`-q -j -`) and answers the JSON's `result`; throws with a hint on failure. */
 export const devicectlJson = async <T = Record<string, unknown>>(xcrun: string, args: string[], what: string, timeoutMs = 60_000): Promise<T> => {
   // devicectl's own flags go before `--`: what follows it is the launched app's arguments.
@@ -242,9 +240,6 @@ export const parseProcessLive = (xml: string, pid: number): {footprint?: number;
   }
   return last;
 };
-
-/** A scratch file for one devicectl transfer; the caller removes it. */
-export const scratchFile = (name: string) => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-device-')), name);
 
 /** Android-style font scale → the text size devicectl takes (the same Dynamic Type categories as a simulator's). */
 type Settings = {fontScale?: number; dark?: boolean; animations?: boolean; size?: string; density?: string; locale?: string; grant?: unknown; revoke?: unknown; reset?: unknown};

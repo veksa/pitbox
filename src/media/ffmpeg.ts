@@ -78,31 +78,6 @@ export const probeDuration = async (file: string): Promise<number | undefined> =
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : undefined;
 };
 
-/** The arguments that join a silent video with an audio file (the audio starting `offset` seconds into the video). */
-export const muxArgs = (video: string, audio: string, out: string, offset = 0): string[] => [
-  '-y',
-  '-i',
-  video,
-  ...(offset > 0 ? ['-itsoffset', offset.toFixed(3)] : []),
-  '-i',
-  audio,
-  '-map',
-  '0:v:0',
-  '-map',
-  '1:a:0',
-  '-c:v',
-  'copy',
-  '-c:a',
-  'aac',
-  '-shortest',
-  out,
-];
-
-export const mux = async (video: string, audio: string, out: string, offset = 0) => {
-  await ffmpeg(muxArgs(video, audio, out, offset), 'joining video and audio');
-  return out;
-};
-
 /**
  * The arguments that re-encode a recording: at most `fps` frames a second and `size` (WxH, or a width), as H.264 in
  * an MP4 a browser plays.

@@ -5,7 +5,7 @@
 import AppKit
 import ApplicationServices
 
-/// Must match MAC_RUNNER_VERSION in src/drivers/mac/runner.ts.
+/// Answered on ping; pitbox needs no check of it: it builds the runner per hash of these sources (src/drivers/mac/runner.ts).
 let runnerVersion = 1
 
 final class Commands {

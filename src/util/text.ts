@@ -17,10 +17,6 @@ export const tailLines = (text: string, n: number, grep?: string): string[] => {
   return lines.slice(-n);
 };
 
-/** Cuts a text to `max` characters, saying how much was dropped. */
-export const clip = (text: string, max: number): string =>
-  text.length <= max ? text : `${text.slice(0, max)}\n… ${text.length - max} more chars`;
-
 /**
  * Cuts a command's output to `max` characters by dropping its middle: the head says what started, the
  * tail holds the verdict, the error and the exit — a long seed script's head alone hid all three.
