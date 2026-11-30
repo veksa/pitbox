@@ -458,11 +458,11 @@ __metadata:
     "@types/node": "npm:26.6.6"
     "@types/qrcode": "npm:1.5.6"
     "@types/ws": "npm:8.18.2"
-    "@veksa/shallowlint-kotlin": "npm:^0.2.1"
-    "@veksa/shallowlint-swift": "npm:^0.2.1"
+    "@veksa/shallowlint-kotlin": "npm:^0.3.0"
+    "@veksa/shallowlint-swift": "npm:^0.3.0"
     playwright-core: "npm:1.65.0"
     qrcode: "npm:1.5.4"
-    shallowlint: "npm:^0.2.1"
+    shallowlint: "npm:^0.3.0"
     typescript: "npm:7.0.2"
     vite: "npm:8.3.8"
     vitest: "npm:5.1.0"
@@ -478,84 +478,84 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@veksa/shallowlint-darwin-arm64@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-darwin-arm64@npm:0.2.1"
+"@veksa/shallowlint-darwin-arm64@npm:0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-darwin-arm64@npm:0.3.0"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-darwin-x64@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-darwin-x64@npm:0.2.1"
+"@veksa/shallowlint-darwin-x64@npm:0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-darwin-x64@npm:0.3.0"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-kotlin@npm:^0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-kotlin@npm:0.2.1"
+"@veksa/shallowlint-kotlin@npm:^0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-kotlin@npm:0.3.0"
   peerDependencies:
-    shallowlint: 0.2.1
-  checksum: 10c0/78c1c585fd542730cb1acbcc9314b54a5b01693f8509fecfae2ed377c31393917fcb7495416189b4baa00191f6fa0144e0e7ac320ff305e692806bf4efe4a0a1
+    shallowlint: 0.3.0
+  checksum: 10c0/b319e1af4fee671cd953396a080e83a8e925133224033701c31d5c539530a5e806af30c60ae41bf151a83fa364221d0bb14bb5e8244634182c829a689f1ece33
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-linux-arm64@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-linux-arm64@npm:0.2.1"
+"@veksa/shallowlint-linux-arm64@npm:0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-linux-arm64@npm:0.3.0"
   conditions: os=linux & cpu=arm64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-linux-x64@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-linux-x64@npm:0.2.1"
+"@veksa/shallowlint-linux-x64@npm:0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-linux-x64@npm:0.3.0"
   conditions: os=linux & cpu=x64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-swift-darwin-arm64@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-swift-darwin-arm64@npm:0.2.1"
+"@veksa/shallowlint-swift-darwin-arm64@npm:0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-swift-darwin-arm64@npm:0.3.0"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-swift-darwin-x64@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-swift-darwin-x64@npm:0.2.1"
+"@veksa/shallowlint-swift-darwin-x64@npm:0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-swift-darwin-x64@npm:0.3.0"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-swift@npm:^0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-swift@npm:0.2.1"
+"@veksa/shallowlint-swift@npm:^0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-swift@npm:0.3.0"
   dependencies:
-    "@veksa/shallowlint-swift-darwin-arm64": "npm:0.2.1"
-    "@veksa/shallowlint-swift-darwin-x64": "npm:0.2.1"
+    "@veksa/shallowlint-swift-darwin-arm64": "npm:0.3.0"
+    "@veksa/shallowlint-swift-darwin-x64": "npm:0.3.0"
   peerDependencies:
-    shallowlint: 0.2.1
+    shallowlint: 0.3.0
   dependenciesMeta:
     "@veksa/shallowlint-swift-darwin-arm64":
       optional: true
     "@veksa/shallowlint-swift-darwin-x64":
       optional: true
-  checksum: 10c0/49722b12e0dc1a31f78ff51a48b9ccb821dc3afcddba668a00a5d78f8595ad133d6ef60fd10398f4c1ab0e4abd87c33987fc1c18eb0c8e700463c4cf82dd48da
+  checksum: 10c0/5923cff2f5fa2274b63690fd4ab371eea8baa60f5ff8f23a06d3215b22715c9b7bd850ef3abc67a8c3094de9254c39324ce1c8e83455046c8ffade2344c7f063
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-win32-arm64@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-win32-arm64@npm:0.2.1"
+"@veksa/shallowlint-win32-arm64@npm:0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-win32-arm64@npm:0.3.0"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-win32-x64@npm:0.2.1":
-  version: 0.2.1
-  resolution: "@veksa/shallowlint-win32-x64@npm:0.2.1"
+"@veksa/shallowlint-win32-x64@npm:0.3.0":
+  version: 0.3.0
+  resolution: "@veksa/shallowlint-win32-x64@npm:0.3.0"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -1891,16 +1891,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"shallowlint@npm:^0.2.1":
-  version: 0.2.1
-  resolution: "shallowlint@npm:0.2.1"
+"shallowlint@npm:^0.3.0":
+  version: 0.3.0
+  resolution: "shallowlint@npm:0.3.0"
   dependencies:
-    "@veksa/shallowlint-darwin-arm64": "npm:0.2.1"
-    "@veksa/shallowlint-darwin-x64": "npm:0.2.1"
-    "@veksa/shallowlint-linux-arm64": "npm:0.2.1"
-    "@veksa/shallowlint-linux-x64": "npm:0.2.1"
-    "@veksa/shallowlint-win32-arm64": "npm:0.2.1"
-    "@veksa/shallowlint-win32-x64": "npm:0.2.1"
+    "@veksa/shallowlint-darwin-arm64": "npm:0.3.0"
+    "@veksa/shallowlint-darwin-x64": "npm:0.3.0"
+    "@veksa/shallowlint-linux-arm64": "npm:0.3.0"
+    "@veksa/shallowlint-linux-x64": "npm:0.3.0"
+    "@veksa/shallowlint-win32-arm64": "npm:0.3.0"
+    "@veksa/shallowlint-win32-x64": "npm:0.3.0"
   dependenciesMeta:
     "@veksa/shallowlint-darwin-arm64":
       optional: true
@@ -1916,7 +1916,7 @@ __metadata:
       optional: true
   bin:
     shallowlint: npm/shallowlint.js
-  checksum: 10c0/5963b80bf1475aca70ee1905fa2fc2f623cc6181090fc332e13bceeb44e84e23182028fd7615c07d12541f04d8a4274f86172981ec7f7eb4453d20a23c9eb862
+  checksum: 10c0/2ad8c49d0ad3fd2b9d2c67f10f9b627610d063911333ce75f1df06827cbff0795ed5fa61d59087fd10c5aabf757cdbf1bb10ad819853d3931aa3c0f317e77d8f
   languageName: node
   linkType: hard
 
