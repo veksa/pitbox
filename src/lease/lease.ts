@@ -368,9 +368,6 @@ const tryLock = (lock: string): boolean => {
   return false;
 };
 
-/** For tests: the lock primitive, and the switch to `wx` locks on a file system without hard links. */
-export const lockInternals = {tryLock, usesLinks: () => !noLinks, resetLinks: () => void (noLinks = false)};
-
 const unlock = (lock: string) => {
   if (readLock(lock)?.pid === process.pid) fs.rmSync(lock, {force: true});
 };

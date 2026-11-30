@@ -11,7 +11,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {DeviceLeases, sessionLabel, UNLEASED} from './lease/devices.ts';
 import {leaseCommand} from './lease/cli.ts';
 import {forgetCreated, isCreated, recordCreated} from './lease/created.ts';
-import {acquire, DEAD_GRACE_MS, heartbeat, leaseDir, listLeases, lockInternals, parseDuration, parseElapsed, parseStartDate, probe, processStart, readLease, refusal, release, staleReason, withLock, type Holder, type Lease} from './lease/lease.ts';
+import {acquire, DEAD_GRACE_MS, heartbeat, leaseDir, listLeases, parseDuration, parseElapsed, parseStartDate, probe, processStart, readLease, refusal, release, staleReason, withLock, type Holder, type Lease} from './lease/lease.ts';
 import {availableFromMeminfo, availableFromVmStat, bootWarning} from './lease/resources.ts';
 
 const realProbe = {...probe};
@@ -192,18 +192,16 @@ describe('leases', () => {
     fs.mkdirSync(leaseDir(), {recursive: true});
     fs.writeFileSync(lock, JSON.stringify({pid: DEAD_PID, at: Date.now()}));
     fs.writeFileSync(`${lock}.steal`, '1');
-    expect(lockInternals.tryLock(lock)).toBe(false);
+    const file = lock.slice(0, -'.lock'.length);
+    expect(() => withLock(file, () => 'ran', 200)).toThrow(/stays locked/);
     expect(fs.existsSync(lock)).toBe(true);
     expect(fs.existsSync(`${lock}.steal`)).toBe(true);
-    // The stealer died mid-steal: its file goes once it is old, and the next try takes the lock over.
+    // The stealer died mid-steal: its file goes once it is old, and the lock is then taken over.
     const old = new Date(Date.now() - 20_000);
     fs.utimesSync(`${lock}.steal`, old, old);
-    expect(lockInternals.tryLock(lock)).toBe(false);
+    expect(withLock(file, () => fs.readFileSync(lock, 'utf8'), 2000)).toMatch(new RegExp(`"pid":${process.pid}\\b`));
     expect(fs.existsSync(`${lock}.steal`)).toBe(false);
-    expect(lockInternals.tryLock(lock)).toBe(false);
     expect(fs.existsSync(lock)).toBe(false);
-    expect(lockInternals.tryLock(lock)).toBe(true);
-    fs.rmSync(lock);
   });
 
   it('does not remove a lock that changed hands between being judged left behind and being stolen', () => {
@@ -223,7 +221,7 @@ describe('leases', () => {
       return alive(pid);
     };
     try {
-      expect(lockInternals.tryLock(lock)).toBe(false);
+      expect(() => withLock(lock.slice(0, -'.lock'.length), () => 'ran', 200)).toThrow(/stays locked/);
     } finally {
       probe.alive = alive;
     }
@@ -231,7 +229,10 @@ describe('leases', () => {
     fs.rmSync(lock);
   });
 
-  it('takes an EPERM on a lock name as busy (Windows: the file is being deleted), not as a file system without links', () => {
+  it('takes an EPERM on a lock name as busy (Windows: the file is being deleted), not as a file system without links', async () => {
+    // A fresh module: its switch to `wx` locks lasts for the module's life.
+    vi.resetModules();
+    const {withLock} = await import('./lease/lease.ts');
     const lock = path.join(leaseDir(), 'p.json.lock');
     fs.mkdirSync(leaseDir(), {recursive: true});
     const link = fs.linkSync;
@@ -241,12 +242,11 @@ describe('leases', () => {
       link(a, b);
     });
     try {
-      expect(lockInternals.tryLock(lock)).toBe(false);
-      expect(lockInternals.usesLinks()).toBe(true);
       expect(withLock(lock.slice(0, -'.lock'.length), () => 'ran', 2000)).toBe('ran');
+      // Still linking: the lock was placed by the third link onto its name.
+      expect(spy.mock.calls.filter(c => String(c[1]) === lock)).toHaveLength(3);
     } finally {
       spy.mockRestore();
-      lockInternals.resetLinks();
     }
     expect(fs.existsSync(lock)).toBe(false);
   });
@@ -269,21 +269,27 @@ describe('leases', () => {
     expect(readLease('apple', 'U-WIN')?.owner).toBe(alice.owner);
   });
 
-  it('locks with exclusive creation on a file system without hard links', () => {
+  it('locks with exclusive creation on a file system without hard links', async () => {
+    vi.resetModules();
+    const {withLock} = await import('./lease/lease.ts');
     const lock = path.join(leaseDir(), 'w.json.lock');
+    const file = lock.slice(0, -'.lock'.length);
     fs.mkdirSync(leaseDir(), {recursive: true});
     const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
       throw Object.assign(new Error('operation not permitted'), {code: 'EPERM'});
     });
     try {
-      expect(lockInternals.tryLock(lock)).toBe(true);
-      expect(lockInternals.usesLinks()).toBe(false);
-      expect(JSON.parse(fs.readFileSync(lock, 'utf8')).pid).toBe(process.pid);
-      expect(lockInternals.tryLock(lock)).toBe(false);
+      withLock(file, () => {
+        expect(JSON.parse(fs.readFileSync(lock, 'utf8')).pid).toBe(process.pid);
+        expect(() => withLock(file, () => 'ran', 100)).toThrow(/stays locked/);
+      });
       expect(fs.readdirSync(leaseDir()).filter(f => f.endsWith('.tmp'))).toEqual([]);
+      // The switch holds: the next lock does not try a link again.
+      const tries = link.mock.calls.length;
+      expect(withLock(file, () => 'ran')).toBe('ran');
+      expect(link.mock.calls.length).toBe(tries);
     } finally {
       link.mockRestore();
-      lockInternals.resetLinks();
       fs.rmSync(lock, {force: true});
     }
   });
