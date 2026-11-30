@@ -82,6 +82,11 @@ export type UiRunner = {
    * than when the platform's events stop: a change seen right after it needs no second look.
    */
   settlesByTrees?: boolean;
+  /**
+   * The app the runner reads and drives while it is in front, for a runner that reads the system shell in its place
+   * otherwise (XCUITest, `front()` in Commands.swift): a tree whose first window is not this app's is the shell's.
+   */
+  readonly app?: string;
   /** Starts the runner ahead of the first action, for one slow to start (`AppleRunner.start`). */
   start?(): Promise<void>;
   /** The Mac's ports relayed on a physical device's loopback, and the relaying (`AppleRunner.reverse`). */
@@ -199,6 +204,33 @@ export class DeviceUi {
   /** System offers declined and overlays closed on the way (iOS "Save Password?", React Native's warnings toast), told in the next press's note. */
   declined: string[] = [];
 
+  /** Whether a tree read since this began was the runner's app's (`UiRunner.app`). */
+  #appSeen = false;
+
+  /**
+   * What to tell when the runner read the system shell in place of its app (`UiRunner.app`): taps by point still
+   * land, but the screen is the shell's and no text field of the app takes text. Most often the build installed has
+   * another bundle id than the config's. `always`: also once the app has been in front (an error); otherwise a shell
+   * screen after that is the step's own doing (the home screen, a widget) and is not told.
+   */
+  notInFront(snap = this.last, always = false): string | undefined {
+    const app = this.#runner.app;
+    const read = snap?.windows[0]?.pkg;
+    if (!app || !read || read === app || (this.#appSeen && !always)) return undefined;
+    return `${app} is not in front: the runner reads ${read} in its place (its screen, not the app's; no text field of the app to type into) — is ${app} (app.apple in the config) the bundle id of the build installed?`;
+  }
+
+  /** An action's error, with why when the screen is the shell's in place of the app. */
+  async #hinted(e: unknown, fresh = false): Promise<never> {
+    if (this.#runner.app && e instanceof Error) {
+      // `type` reads no screen of its own; press and fill read it on the way.
+      const snap = fresh ? await this.snapshot().catch(() => this.last) : this.last;
+      const hint = this.notInFront(snap, true);
+      if (hint && !e.message.includes(hint)) e.message = `${e.message} — ${hint}`;
+    }
+    throw e;
+  }
+
   async snapshot(opts: {system?: boolean; bounds?: boolean} = {}): Promise<Snapshot> {
     const read = async () => {
       const [tree, size] = await Promise.all([this.#runner.call<{windows: UiWindow[]; nodes: UiNode[]; size?: [number, number]}>('tree'), this.size()]);
@@ -228,6 +260,7 @@ export class DeviceUi {
       snap = await read();
     }
     if (snap.windows.some(w => w.type === 'ime')) this.#keyboards = true;
+    if (this.#runner.app && snap.windows[0]?.pkg === this.#runner.app) this.#appSeen = true;
     this.last = snap;
     return this.last;
   }
@@ -499,7 +532,7 @@ export class DeviceUi {
   /** The end of an action's answer: its note with what the runner changed on its own, and the crashes since it began. */
   async #end(since: number, note?: string) {
     const c = await this.crashesSince(since);
-    const notes = [note, ...(this.#runner.notices?.splice(0) ?? [])].filter(Boolean);
+    const notes = [note, ...(this.#runner.notices?.splice(0) ?? []), this.notInFront()].filter(Boolean);
     return {...(notes.length ? {note: notes.join('; ')} : {}), ...(c.length ? {crashes: c} : {}), ...(this.#step ? {step: this.#step} : {})};
   }
 
@@ -516,7 +549,11 @@ export class DeviceUi {
     return Date.now();
   }
 
-  async press(selector: string, kind: 'tap' | 'longpress' | 'doubletap' = 'tap'): Promise<ActResult> {
+  press(selector: string, kind: 'tap' | 'longpress' | 'doubletap' = 'tap'): Promise<ActResult> {
+    return this.#press(selector, kind).catch(e => this.#hinted(e));
+  }
+
+  async #press(selector: string, kind: 'tap' | 'longpress' | 'doubletap'): Promise<ActResult> {
     const t0 = this.#begin();
     // Before the target is looked up: a window still moving puts its nodes where it is on the way.
     await this.#hooks.beforePointer?.();
@@ -623,7 +660,11 @@ export class DeviceUi {
     return 'none' in hit ? `no control at ${x},${y}: the tap hit no element${screen}` : `the tap at ${x},${y} hit ${hit.line}`;
   }
 
-  async fill(selector: string, text: string): Promise<ActResult> {
+  fill(selector: string, text: string): Promise<ActResult> {
+    return this.#fill(selector, text).catch(e => this.#hinted(e));
+  }
+
+  async #fill(selector: string, text: string): Promise<ActResult> {
     const t0 = this.#begin();
     await this.#hooks.beforePointer?.();
     const {snap, target} = await this.#target(selector);
@@ -688,7 +729,11 @@ export class DeviceUi {
     return {action: 'fill', target: target.ref, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
   }
 
-  async type(text: string): Promise<ActResult> {
+  type(text: string): Promise<ActResult> {
+    return this.#type(text).catch(e => this.#hinted(e, true));
+  }
+
+  async #type(text: string): Promise<ActResult> {
     const t0 = this.#begin();
     const before = this.last;
     this.#front(before);

@@ -282,6 +282,9 @@ export class AppleRunner {
   readonly notices: string[] = [];
   /** The app the runner reads and drives when it is in front (the system shell otherwise). */
   #bundleId?: string;
+  get app() {
+    return this.#bundleId;
+  }
   readonly #driver: AppleDriver;
   #child?: ChildProcess;
   #kind?: SimKind;

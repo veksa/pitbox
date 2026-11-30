@@ -2942,7 +2942,8 @@ export class Engine {
     snapshot: async (p: Params) => {
       const ui = await this.ui(str(p, 'device'));
       const snap = await ui.snapshot({system: bool(p, 'system'), bounds: bool(p, 'bounds')});
-      return {lines: snap.lines};
+      const note = ui.notInFront(snap);
+      return {lines: snap.lines, ...(note ? {note} : {})};
     },
 
     press: async (p: Params) => (await this.ui(str(p, 'device'))).press(req(p, 'target'), (str(p, 'kind') as 'tap' | 'longpress' | 'doubletap' | undefined) ?? 'tap'),

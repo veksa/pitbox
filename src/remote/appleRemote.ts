@@ -128,6 +128,10 @@ export class RemoteAppleRunner implements UiRunner {
     this.bundleId = bundleId;
   }
 
+  get app() {
+    return this.bundleId;
+  }
+
   call<T extends Record<string, unknown> = Record<string, unknown>>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<T> {
     // The first call builds and starts the runner on the Mac: minutes, not seconds.
     return this.#remote.call<T>('runner', {udid: this.#udid, bundleId: this.bundleId, cmd, args, timeoutMs}, Math.max(timeoutMs, 30_000) + 15 * 60_000);

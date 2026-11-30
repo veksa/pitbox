@@ -346,7 +346,7 @@ export const formatResult = (method: string, r: unknown): string => {
       if (typeof x.window === 'string') return `${x.serial}: driving ${x.window}${x.size ? ` (${x.size})` : ''}`;
       return `${x.serial}: ${x.mode === 'fullscreen' ? 'app fullscreen' : x.mode === 'resize' ? `window resized to ${x.bounds}` : `app in a freeform window${x.bounds ? ` at ${x.bounds}` : ''}`}`;
     case 'snapshot':
-      return (x.lines as string[]).join('\n') || '(empty screen)';
+      return [...(x.note ? [`note: ${x.note}`] : []), (x.lines as string[]).join('\n') || '(empty screen)'].join('\n');
     case 'run':
     case 'as':
       return fmtFlow(r as FlowResult);

@@ -1680,3 +1680,48 @@ describe('a fill whose tap the field did not take', () => {
     expect(r.note).toMatch(/did not take the first tap: tapped again/);
   });
 });
+
+describe('an app the runner does not find in front', () => {
+  const shell: UiWindow[] = [{type: 'app', title: '', pkg: 'com.apple.springboard'}];
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+  const icon: UiNode = {p: -1, w: 0, c: 'Icon', b: [40, 100, 140, 200], t: 'Settings', f: 'c'};
+  const field: UiNode = {p: -1, w: 0, c: 'TextField', b: [40, 300, 1040, 380], id: 'email', f: 'cfe'};
+  const runnerOf = (front: () => UiWindow[], name?: string) => ({
+    app: name,
+    call: async (cmd: string) => {
+      if (cmd === 'tree') return {windows: front(), nodes: front()[0].pkg === 'com.example.app' ? [field] : [icon]};
+      if (cmd === 'info') return {width: 1080, height: 2400};
+      if (cmd === 'text') return {set: false};
+      return {idle: true};
+    },
+    stop: async () => undefined,
+  });
+
+  it('says so on the snapshot and in the error of a type, when the screen read is the shell', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const {formatResult} = await import('./format.ts');
+    const ui = new DeviceUi(runnerOf(() => shell, 'com.example.app') as never);
+    const snap = await ui.snapshot();
+    const note = ui.notInFront(snap);
+    expect(note).toMatch(/^com\.example\.app is not in front: the runner reads com\.apple\.springboard/);
+    expect(formatResult('snapshot', {lines: snap.lines, note})).toMatch(/^note: com\.example\.app is not in front/);
+    await expect(ui.type('hello')).rejects.toThrow(/^no focused text field to type into — com\.example\.app is not in front/);
+  });
+
+  it('keeps quiet on a shell screen once the app has been in front, but still tells why an action failed there', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    let front = app;
+    const ui = new DeviceUi(runnerOf(() => front, 'com.example.app') as never);
+    expect(ui.notInFront(await ui.snapshot())).toBeUndefined();
+    front = shell;
+    expect(ui.notInFront(await ui.snapshot())).toBeUndefined();
+    await expect(ui.type('hello')).rejects.toThrow(/com\.example\.app is not in front/);
+  });
+
+  it('says nothing for a runner that names no app', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const ui = new DeviceUi(runnerOf(() => shell) as never);
+    expect(ui.notInFront(await ui.snapshot())).toBeUndefined();
+    await expect(ui.type('hello')).rejects.toThrow(/^no focused text field to type into$/);
+  });
+});
