@@ -21,7 +21,9 @@ const quietTypelessConfig = () => {
   });
 };
 import {REACT_DEVTOOLS_PORT} from '../util/net.ts';
-import {configSchema, isDevicePlaceholder, type PitboxConfig} from './schema.ts';
+// The schema (zod) loads with the config, not with this module: the CLI imports it only to find the config, and
+// zod is most of what a CLI call would load.
+import type {PitboxConfig} from './schema.ts';
 
 export const CONFIG_NAMES = ['pitbox.config.ts', 'pitbox.config.mts', 'pitbox.config.mjs', 'pitbox.config.js', 'pitbox.config.json'];
 
@@ -65,6 +67,7 @@ export const loadConfig = async (opts: {file?: string; cwd?: string} = {}): Prom
     const mod = await import(`${pathToFileURL(file).href}?t=${fs.statSync(file).mtimeMs}`);
     raw = mod.default ?? mod.config;
   }
+  const {configSchema, isDevicePlaceholder} = await import('./schema.ts');
   const parsed = configSchema.safeParse(raw);
   if (!parsed.success) {
     throw new Error(`invalid config ${file}:\n${formatIssues(parsed.error)}`);

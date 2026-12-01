@@ -1,3 +1,4 @@
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -669,6 +670,15 @@ describe('the npm package', () => {
     const shipped = (p: string) => files.some(f => f === p || f.startsWith(`${p}/`) || p.startsWith(`${f}/`));
     const missing = fs.readdirSync('runners/apple').filter(e => !e.startsWith('.')).map(e => `runners/apple/${e}`).filter(p => !shipped(p));
     expect(missing).toEqual([]);
+  });
+});
+
+describe('the CLI start', () => {
+  it('loads no config schema: every call would pay for zod, which only the daemon needs', () => {
+    const probe = "const {registerHooks} = await import('node:module'); const seen = []; registerHooks({load(u, c, n) { seen.push(u); return n(u, c); }}); await import('./src/cli.ts'); console.log(JSON.stringify(seen.filter(u => /zod|schema/.test(u))));";
+    const out = spawnSync(process.execPath, ['--input-type=module', '-e', probe], {encoding: 'utf8'});
+    expect(out.stderr.replace(/.*ExperimentalWarning.*\n?|.*node --trace-warnings.*\n?/g, '')).toBe('');
+    expect(JSON.parse(out.stdout)).toEqual([]);
   });
 });
 
