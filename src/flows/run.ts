@@ -384,6 +384,45 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
   }
 };
 
+/** A `press?` step's selector and the time it gives its target to show. */
+const optional = (s: Step) => {
+  const a = s.args;
+  const last = a[a.length - 1];
+  const hasTimeout = a.length > 1 && /^\d+(\.\d+)?$/.test(last ?? '');
+  return {step: s, selector: (hasTimeout ? a.slice(0, -1) : a).join(' '), ms: seconds(hasTimeout ? last : undefined, 3)};
+};
+
+/**
+ * `press?` steps in a row, watched for together: the first of them whose target shows is pressed, the ones before
+ * it are passed (their target did not show before it), and the ones after it are watched for again. Each gives its
+ * target its seconds from the last press, or from the start, so sheets that never come cost the longest wait
+ * among them, not the sum of all: a sign-in's optional steps for both platforms in a row are one wait, not seven.
+ */
+const pressFirstShown = async (host: FlowHost, group: Step[]): Promise<void> => {
+  const ui = await host.ui();
+  let left = group.map(optional);
+  let snap = await ui.snapshot();
+  let since = Date.now();
+  while (left.length) {
+    const k = left.findIndex(o => matches(snap, o.selector));
+    if (k >= 0) {
+      const o = left[k]!;
+      try {
+        await ui.press(o.selector, 'tap');
+      } catch (e) {
+        throw Object.assign(e as Error, {step: o.step});
+      }
+      left = left.slice(k + 1);
+      since = Date.now();
+    } else {
+      left = left.filter(o => Date.now() - since < o.ms);
+      if (!left.length) return;
+      await new Promise(r => setTimeout(r, 300));
+    }
+    if (left.length) snap = await ui.snapshot();
+  }
+};
+
 /** The selector a step's error says matched nothing, or never showed up in time. */
 const missedSelector = (error: string): string | undefined => /^(?:nothing matches|timed out after \d+s waiting for) "(.*?)"(?= — |$)/.exec(error)?.[1];
 
@@ -420,10 +459,25 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
   const cold: ColdStart = {};
   const started: {step: Step; at: number}[] = [];
   const clock = new StepClock(host);
-  for (const s of steps) {
-    started.push({step: s, at: Date.now()});
+  for (let i = 0; i < steps.length; i++) {
+    let s = steps[i]!;
+    // Optional presses in a row are watched for together (pressFirstShown).
+    let j = i;
+    while (s.cmd === 'press?' && steps[j + 1]?.cmd === 'press?') j++;
+    const group = steps.slice(i, j + 1);
+    for (const g of group) started.push({step: g, at: Date.now()});
     const at = clock.start();
     try {
+      if (group.length > 1) {
+        await pressFirstShown(clock.host, group).catch((e: Error & {step?: Step}) => {
+          if (e.step) s = e.step;
+          throw e;
+        });
+        clock.stop({...s, text: `${group.length} press? steps at lines ${s.line}-${steps[j]!.line}`}, at);
+        done += group.length;
+        i = j;
+        continue;
+      }
       const inner = await runStep(clock.host, s, notes, depth, cold);
       clock.stop(s, at, inner ?? undefined);
       done++;

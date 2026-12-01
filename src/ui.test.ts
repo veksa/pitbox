@@ -317,6 +317,17 @@ describe('flows', () => {
     expect(r.failed?.crashes).toHaveLength(1);
   });
 
+  it('watches optional presses in a row together: the longest wait, not the sum, passing the ones before a press', async () => {
+    const {host, calls} = fakeHost([['Continue'], ['Allow'], ['Home']]);
+    const t0 = Date.now();
+    const r = await runFlow(host, 'press? text=Google 0.6\npress? text=Continue 0.6\npress? text=Later 0.6\npress? text=Allow 0.6\npress? text=Skip 0.6\npress? text=Never 0.6\nexpect text=Home');
+    expect(r).toMatchObject({ok: true, steps: 7});
+    expect(calls).toEqual(['press text=Continue', 'press text=Allow']);
+    // Four targets that never show, 0.6 s each: one after another 2.4 s, together 0.6 s after the last press.
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(r.timing?.steps[0]).toMatchObject({line: 1, step: '6 press? steps at lines 1-6'});
+  });
+
   it('presses an optional target when it shows and goes on when it does not', async () => {
     const {host, calls} = fakeHost([['Save Password?', 'Not Now'], ['Home']]);
     const r = await runFlow(host, 'press? text="Not Now" 1\npress? text=Later\nexpect text=Home');
