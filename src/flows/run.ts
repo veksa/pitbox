@@ -1,7 +1,7 @@
 // Executes a flow against a host (the daemon's engine). Stops at the first failing step and reports it with
 // what is on screen, so the caller can act without taking another snapshot.
 
-import type {DeviceUi} from '../ui/device.ts';
+import type {DeviceUi, Spent, Tally} from '../ui/device.ts';
 import {closest, matches, resolveTarget, type Snapshot} from '../ui/snapshot.ts';
 import {checkBudgets, parseBudget, type PerfData} from './budget.ts';
 import {kvArgs, parseFlow, unquote, validateFlow, type Step} from './flow.ts';
@@ -38,7 +38,115 @@ export type FlowResult = {
   ms: number;
   failed?: {line: number; step: string; error: string; /** The step with the selector that broke swapped for the one control on screen most like it: a suggestion to check, never applied. */ fix?: string; screen?: string[]; screenshot?: string; crashes?: {kind: string; summary: string; lines: string[]}[]};
   notes: string[];
+  timing?: FlowTiming;
 };
+
+/** One step's time: what the device's settle phases took of it, and how many screen reads it made. */
+export type StepTime = {line: number; step: string; ms: number; phases?: Record<string, number>; reads?: number; readMs?: number; /** A `run` step: its nested flow's steps stand for it among the slowest. */ nested?: true};
+
+/**
+ * Where a flow's time went. `totals` splits the whole run: each settle phase of the device's actions (target, input,
+ * quiet, network, snapshot, stabilise, grace, follow), then the rest of each step by its kind (wait: polling for a
+ * selector; sleep: a fixed pause; open, tool, shot, sign-in, other). `calls` are the runner's round trips, which the
+ * phases already contain.
+ */
+export type FlowTiming = {totals: Record<string, number>; calls: Tally; slowest: StepTime[]; steps: StepTime[]};
+
+const SLOWEST = 3;
+
+const copySpent = (s: Spent): Spent => ({phases: Object.fromEntries(Object.entries(s.phases).map(([k, v]) => [k, {...v}])), calls: Object.fromEntries(Object.entries(s.calls).map(([k, v]) => [k, {...v}]))});
+
+const minus = (now: Tally, then: Tally): Tally => {
+  const out: Tally = {};
+  for (const [k, v] of Object.entries(now)) {
+    const d = {n: v.n - (then[k]?.n ?? 0), ms: v.ms - (then[k]?.ms ?? 0)};
+    if (d.n > 0) out[k] = d;
+  }
+  return out;
+};
+
+const addTally = (to: Tally, from: Tally) => {
+  for (const [k, v] of Object.entries(from)) {
+    const e = (to[k] ??= {n: 0, ms: 0});
+    e.n += v.n;
+    e.ms += v.ms;
+  }
+};
+
+/** The kind of a step's own time, outside the device's settle phases. */
+const restKind = (s: Step): string => {
+  if (s.cmd === 'sleep' || (s.cmd === 'wait' && /^\d+(\.\d+)?s$/.test(s.args[0] ?? ''))) return 'sleep';
+  if (s.cmd === 'wait' || s.cmd === 'expect' || s.cmd === 'press?') return 'wait';
+  if (s.cmd === 'open' || s.cmd === 'open!' || s.cmd === 'goto') return 'open';
+  if (s.cmd === 'tool') return 'tool';
+  if (s.cmd === 'screenshot' || s.cmd === 'visual') return 'shot';
+  if (s.cmd === 'as') return 'sign-in';
+  return 'other';
+};
+
+/**
+ * Times each step of a flow: the host's `ui()` is wrapped so the device a step drove is known, and its running
+ * tally of phases and round trips is read before and after the step.
+ */
+class StepClock {
+  readonly totals: Record<string, number> = {};
+  readonly calls: Tally = {};
+  readonly steps: StepTime[] = [];
+  readonly nested: StepTime[] = [];
+  #seen = new Map<DeviceUi, Spent>();
+  readonly host: FlowHost;
+
+  constructor(host: FlowHost) {
+    this.host = {...host, ui: async () => {
+      const u = await host.ui();
+      // A device without a tally (a stand-in) is driven untimed.
+      if (u.spent && !this.#seen.has(u)) this.#seen.set(u, copySpent(u.spent));
+      return u;
+    }};
+  }
+
+  start() {
+    this.#seen.clear();
+    return Date.now();
+  }
+
+  stop(s: Step, t0: number, inner?: FlowTiming) {
+    const ms = Date.now() - t0;
+    const phases: Tally = {};
+    const calls: Tally = {};
+    for (const [u, then] of this.#seen) {
+      addTally(phases, minus(u.spent.phases, then.phases));
+      addTally(calls, minus(u.spent.calls, then.calls));
+    }
+    this.#seen.clear();
+    addTally(this.calls, calls);
+    if (inner) {
+      // A nested flow's own split stands for this step's: its rest is told by its steps' kinds.
+      for (const [k, v] of Object.entries(inner.totals)) this.totals[k] = (this.totals[k] ?? 0) + v;
+      this.totals.other = (this.totals.other ?? 0) + Math.max(0, ms - Object.values(inner.totals).reduce((a, b) => a + b, 0));
+      this.nested.push(...inner.slowest);
+      this.steps.push({line: s.line, step: s.text, ms, nested: true});
+      return;
+    }
+    let inPhases = 0;
+    for (const [k, v] of Object.entries(phases)) {
+      this.totals[k] = (this.totals[k] ?? 0) + v.ms;
+      inPhases += v.ms;
+    }
+    const kind = restKind(s);
+    this.totals[kind] = (this.totals[kind] ?? 0) + Math.max(0, ms - inPhases);
+    const t: StepTime = {line: s.line, step: s.text, ms};
+    if (Object.keys(phases).length) t.phases = Object.fromEntries(Object.entries(phases).map(([k, v]) => [k, v.ms]));
+    if (calls.tree) Object.assign(t, {reads: calls.tree.n, readMs: calls.tree.ms});
+    this.steps.push(t);
+  }
+
+  timing(): FlowTiming {
+    const own = this.steps.filter(x => !x.nested);
+    const slowest = [...own, ...this.nested].sort((a, b) => b.ms - a.ms).slice(0, SLOWEST);
+    return {totals: this.totals, calls: this.calls, slowest, steps: this.steps};
+  }
+}
 
 const DEFAULT_EXPECT_SECONDS = 5;
 
@@ -62,7 +170,7 @@ const coldNote = (c: NonNullable<ColdStart['pending']>, first?: Step) =>
 /** A step's argument that names something (a device, a window, a state): quotes are the flow's, not the name's. */
 const words = (a: string[]): string => a.map(unquote).join(' ');
 
-const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, cold: ColdStart = {}): Promise<void> => {
+const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, cold: ColdStart = {}): Promise<FlowTiming | void> => {
   const a = s.args;
   switch (s.cmd) {
     case 'open':
@@ -269,7 +377,7 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       if (depth > 5) throw new Error('flows nested too deep');
       const r = await runFlow(host, host.loadFlow(unquote(a[0]!)), kvArgs(a.slice(1)), depth + 1);
       if (!r.ok) throw new Error(`${a[0]} failed at line ${r.failed?.line} (${r.failed?.step}): ${r.failed?.error}`);
-      return;
+      return r.timing;
     }
     default:
       throw new Error(`unknown step "${s.cmd}"`);
@@ -311,16 +419,20 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
   let done = 0;
   const cold: ColdStart = {};
   const started: {step: Step; at: number}[] = [];
+  const clock = new StepClock(host);
   for (const s of steps) {
     started.push({step: s, at: Date.now()});
+    const at = clock.start();
     try {
-      await runStep(host, s, notes, depth, cold);
+      const inner = await runStep(clock.host, s, notes, depth, cold);
+      clock.stop(s, at, inner ?? undefined);
       done++;
       if (cold.pending && (s.cmd === 'wait' || s.cmd === 'expect') && s.args[0] !== 'gone') {
         notes.push(coldNote(cold.pending, s));
         cold.pending = undefined;
       }
     } catch (e) {
+      clock.stop(s, at);
       const failed: NonNullable<FlowResult['failed']> = {line: s.line, step: s.text, error: (e as Error).message};
       if (depth === 0) {
         try {
@@ -336,7 +448,7 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
           // the device itself may be the problem
         }
       }
-      return {ok: false, steps: done, ms: Date.now() - t0, failed, notes};
+      return {ok: false, steps: done, ms: Date.now() - t0, failed, notes, timing: clock.timing()};
     }
   }
   if (cold.pending) notes.push(coldNote(cold.pending));
@@ -348,11 +460,11 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
     if (crashes.length) {
       const at = [...started].reverse().find(x => x.at <= crashes[0]!.at) ?? started[0]!;
       const failed: NonNullable<FlowResult['failed']> = {line: at.step.line, step: at.step.text, error: 'the app crashed at this step; its window stayed on screen a while, so the steps after it still passed', crashes};
-      return {ok: false, steps: started.indexOf(at), ms: Date.now() - t0, failed, notes};
+      return {ok: false, steps: started.indexOf(at), ms: Date.now() - t0, failed, notes, timing: clock.timing()};
     }
   }
   if (depth === 0 && host.jsErrors) {
     for (const e of await host.jsErrors(t0).catch(() => [])) notes.push(`! JS error: ${e.summary}`, ...e.lines.slice(0, 3).map(l => `    ${l}`));
   }
-  return {ok: true, steps: done, ms: Date.now() - t0, notes};
+  return {ok: true, steps: done, ms: Date.now() - t0, notes, timing: clock.timing()};
 };

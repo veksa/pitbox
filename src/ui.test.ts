@@ -4,7 +4,8 @@ import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {fillRoute, isAppLink, parseFlow, tokenize, validateFlow} from './flows/flow.ts';
 import {runFlow, type FlowHost} from './flows/run.ts';
-import type {DeviceUi} from './ui/device.ts';
+import type {DeviceUi, Spent} from './ui/device.ts';
+import {fmtFlow} from './format.ts';
 import {buildSnapshot, closest, diffSnapshots, resolveTarget, selectorFor, type UiNode, type UiWindow} from './ui/snapshot.ts';
 
 const windows: UiWindow[] = [
@@ -271,6 +272,27 @@ describe('flows', () => {
     const r = await runFlow(host, 'open!\npress text=Next\nexpect text=Home\ntool sql query="abc" contains "rows: 3"\ngoto item id=7\ndevice tv-1');
     expect(r).toMatchObject({ok: true, steps: 6});
     expect(calls).toEqual(['open !', 'press text=Next', 'goto item {"id":"7"}', 'device tv-1']);
+  });
+
+  it("says where a flow's time went: each step, the device's settle phases and round trips, the rest by kind", async () => {
+    const {host} = fakeHost([['Welcome', 'Next'], ['Home']]);
+    const ui = (await host.ui()) as unknown as {spent: Spent; press: (s: string) => Promise<void>};
+    ui.spent = {phases: {}, calls: {}};
+    const press = ui.press;
+    ui.press = async s => {
+      await press(s);
+      ui.spent.phases.follow = {n: 1, ms: 400};
+      ui.spent.calls.tree = {n: 3, ms: 90};
+    };
+    const r = await runFlow(host, 'press text=Next\nsleep 30\nexpect text=Home');
+    expect(r.ok).toBe(true);
+    expect(r.timing?.totals).toMatchObject({follow: 400});
+    expect(r.timing?.totals.sleep).toBeGreaterThanOrEqual(29);
+    expect(r.timing?.calls).toEqual({tree: {n: 3, ms: 90}});
+    expect(r.timing?.slowest[0]).toMatchObject({line: 2, step: 'sleep 30'});
+    expect(r.timing?.steps[0]).toMatchObject({line: 1, step: 'press text=Next', phases: {follow: 400}, reads: 3, readMs: 90});
+    expect(r.timing?.steps.map(s => s.line)).toEqual([1, 2, 3]);
+    expect(fmtFlow(r)).toMatch(/\n {2}time: follow 0\.4s.*\n {2}slowest: line 2 /);
   });
 
   it('times a cold start up to the first check after it, and mentions JS errors of a passing flow', async () => {

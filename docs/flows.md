@@ -3,7 +3,10 @@
 A flow is a plain text file, one step per line, that the pitbox daemon runs on its own. The caller makes one
 call and gets one verdict: `✓ flow passed: N steps in T`, or the failing line with the error, any crashes,
 ANRs or JS errors (with source stacks), a screenshot path and the screen as text. A flow that passes still
-lists the JS errors the app threw on the way.
+lists the JS errors the app threw on the way. Under the verdict, `time:` splits the run by where it went (the
+settle phases of the actions: target, input, quiet, network, snapshot, stabilise, grace, follow; the rest by kind:
+wait, sleep, open, tool, shot) and `slowest:` names the three slowest steps with their phases; the JSON answer has
+every step's time (`timing.steps`) and the runner's round trips (`timing.calls`).
 
 ```
 # Cold start, search, a card by deep link, a database check.

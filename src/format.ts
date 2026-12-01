@@ -13,7 +13,7 @@ import type {TraceSummary} from './drivers/android/atrace.ts';
 import type {JsError} from './devserver/proxy.ts';
 import type {ActResult, FocusMap} from './ui/device.ts';
 import type {PushRecord, PushResult, RespondResult} from './push/push.ts';
-import type {FlowResult} from './flows/run.ts';
+import type {FlowResult, FlowTiming} from './flows/run.ts';
 import type {UiNode} from './ui/snapshot.ts';
 import {clipLines, seconds} from './util/text.ts';
 import type {WebDownload} from './drivers/web/runner.ts';
@@ -114,14 +114,29 @@ export const fmtAct = (r: ActResult): string => {
   return [head, ...broke, ...(r.note ? [`note: ${r.note}`] : []), ...(r.diff.full ? ['screen:', ...r.diff.lines] : r.diff.lines)].join('\n');
 };
 
+/** Where a flow's time went, in two lines: the biggest parts of the whole, then the slowest steps with theirs. */
+const fmtTiming = (t?: FlowTiming): string[] => {
+  if (!t) return [];
+  const top = (o: Record<string, number>, n: number) =>
+    Object.entries(o)
+      .filter(([, ms]) => ms >= 50)
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, n)
+      .map(([k, ms]) => `${k} ${seconds(ms)}`)
+      .join(' · ');
+  const slow = t.slowest.map(x => `line ${x.line} ${seconds(x.ms)}${x.phases ? ` (${top(x.phases, 3)})` : ''}`).join('; ');
+  return [`  time: ${top(t.totals, 6)}`, ...(slow ? [`  slowest: ${slow}`] : [])];
+};
+
 export const fmtFlow = (r: FlowResult): string => {
-  if (r.ok) return [`✓ flow passed: ${r.steps} steps in ${seconds(r.ms)}`, ...r.notes].join('\n');
+  if (r.ok) return [`✓ flow passed: ${r.steps} steps in ${seconds(r.ms)}`, ...fmtTiming(r.timing), ...r.notes].join('\n');
   const f = r.failed!;
   return [
     `✗ flow failed at line ${f.line}: ${f.step}`,
     `  ${f.error}`,
     ...(f.fix ? [`  fix? ${f.fix}`] : []),
     `  after ${r.steps} passing steps, ${seconds(r.ms)}`,
+    ...fmtTiming(r.timing),
     ...(f.crashes ?? []).flatMap(c => [`  ! ${broken(c)}: ${c.summary}`, ...c.lines.slice(0, 8).map(l => `      ${l}`)]),
     ...(f.screenshot ? [`  screenshot: ${f.screenshot}`] : []),
     ...(f.screen ? ['screen:', ...f.screen] : []),
