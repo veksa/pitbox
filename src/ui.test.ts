@@ -637,15 +637,25 @@ describe('a target under a control listed after it, in a tree with no painting o
     expect(tapPoint(buildSnapshot(app, [list, save(400), tab]), 1)).toEqual({x: 200, y: 430});
   });
 
-  const runner = (scrolls: boolean) => {
+  it('is only a guess there; a cover by painting order is not', async () => {
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    expect(tapPoint(buildSnapshot(app, [list, save(730), tab]), 1).guess).toBe(true);
+    const painted: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    expect(tapPoint(buildSnapshot(painted, [{...list, z: 0}, {...save(730), z: 1}, {...tab, z: 2}]), 1)).toMatchObject({coveredBy: expect.stringMatching(/Calls/)});
+    expect(tapPoint(buildSnapshot(painted, [{...list, z: 0}, {...save(730), z: 1}, {...tab, z: 2}]), 1).guess).toBeUndefined();
+  });
+
+  const runner = (scrolls: boolean, z = false) => {
     const calls: string[] = [];
     let top = 730;
+    // With z: the tree of a runner that knows the painting order (Android), the tab bar painted over the list.
+    const painted = (nodes: UiNode[]) => (z ? nodes.map((n, i) => ({...n, z: i})) : nodes);
     return {
       calls,
       call: async (cmd: string, args: Record<string, unknown> = {}) => {
         if (cmd === 'tap' || cmd === 'swipe') calls.push(`${cmd} ${args.x ?? args.x1},${args.y ?? args.y1}${cmd === 'swipe' ? `→${args.y2}` : ''}`);
         if (cmd === 'swipe' && scrolls) top -= Number(args.y1) - Number(args.y2);
-        if (cmd === 'tree') return {windows: app, nodes: scrolls ? [list, save(top), tab] : [{...list, f: undefined}, {...save(top), p: -1}, tab]};
+        if (cmd === 'tree') return {windows: app, nodes: painted(scrolls ? [list, save(top), tab] : [{...list, f: undefined}, {...save(top), p: -1}, tab])};
         if (cmd === 'info') return {width: 400, height: 800};
         return {idle: true};
       },
@@ -664,11 +674,40 @@ describe('a target under a control listed after it, in a tree with no painting o
     expect(res.note).toMatch(/scrolled the target out from under .*Calls/);
   });
 
-  it('is refused, not pressed through, when no scroller holds it', async () => {
+  it('is refused, not pressed through, when no scroller holds it and the painting order says it is covered', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
-    const r = runner(false);
+    const r = runner(false, true);
     await expect(new DeviceUi(r as never).press('text=Save')).rejects.toThrow(/"text=Save" is under .*Calls.*: a tap there would press it instead\nhint: scroll/);
     expect(r.calls).toEqual([]);
+  });
+
+  it('is tapped with a note when only the tree\'s order says it is covered', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const r = runner(false);
+    const res = await new DeviceUi(r as never).press('text=Save');
+    expect(r.calls).toEqual(['tap 200,760']);
+    expect(res.note).toMatch(/may be under .*Calls.*a guess/);
+  });
+
+  it('is pressed in a sheet drawn over a step, its button listed before the step\'s', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    // Reading order: the sheet's Cancel sits higher, so it is listed before the step's Next it is drawn over.
+    const step: UiNode = {p: -1, w: 0, c: 'Other', b: [0, 0, 400, 800]};
+    const sheet: UiNode = {p: -1, w: 0, c: 'Other', b: [0, 500, 400, 800]};
+    const cancel: UiNode = {p: 1, w: 0, c: 'Button', b: [40, 710, 360, 770], t: 'Cancel', f: 'c'};
+    const next: UiNode = {p: 0, w: 0, c: 'Button', b: [20, 700, 380, 780], t: 'Next', f: 'c'};
+    const calls: string[] = [];
+    const r = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap' || cmd === 'swipe') calls.push(`${cmd} ${args.x},${args.y}`);
+        if (cmd === 'tree') return {windows: app, nodes: [step, sheet, cancel, next]};
+        if (cmd === 'info') return {width: 400, height: 800};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(r as never).press('text=Cancel');
+    expect(calls).toEqual(['tap 200,740']);
   });
 });
 

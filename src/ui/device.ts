@@ -586,17 +586,20 @@ export class DeviceUi {
     // Before the target is looked up: a window still moving puts its nodes where it is on the way.
     await this.#hooks.beforePointer?.();
     let {snap, target} = await this.#target(selector);
-    let at: {x: number; y: number; coveredBy?: string; cover?: Bounds} = target.index !== undefined ? tapPoint(snap, target.index) : target;
+    let at: {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true} = target.index !== undefined ? tapPoint(snap, target.index) : target;
     const hidden = () => !!at.coveredBy && at.x === target.x && at.y === target.y;
     // Covered all over, nothing of it left to tap: a cover on its way out (an overlay the last step hid, a sheet
-    // closing) is waited for once, as the tap would go to it.
-    if (hidden() && !/^@e\d+$/.test(selector.trim())) {
+    // closing) is waited for once, as the tap would go to it; a guessed cover (below) is not.
+    if (hidden() && !at.guess && !/^@e\d+$/.test(selector.trim())) {
       await this.#call('idle', {quiet: 200, timeout: 1000}, 6000);
       ({snap, target} = await this.#target(selector));
       at = target.index !== undefined ? tapPoint(snap, target.index) : target;
     }
     // Still covered: a target in a scroller is scrolled out from under the cover (a floating tab bar over a list's
     // last row); one that cannot be is refused, as the tap would press the cover instead — silently a wrong control.
+    // A cover known only from the tree's order (iOS, which lists in reading order: a sheet's button before the step's
+    // button it is drawn over) is a guess, and the tap goes ahead with a note: neither the tree nor the accessibility
+    // hit test tells what is drawn on top there.
     let unhid: string | undefined;
     if (hidden() && target.index !== undefined && at.cover) {
       const drag = outFromUnder(snap, target.index, at.cover);
@@ -608,7 +611,7 @@ export class DeviceUi {
         at = target.index !== undefined ? tapPoint(snap, target.index) : target;
         unhid = `scrolled the target out from under ${covered}`;
       }
-      if (hidden()) throw new Error(`"${selector}" is under ${at.coveredBy}: a tap there would press it instead${drag ? ', and scrolling did not bring the target out' : ''}\nhint: scroll the target into view (swipe), or close what covers it`);
+      if (hidden() && !at.guess) throw new Error(`"${selector}" is under ${at.coveredBy}: a tap there would press it instead${drag ? ', and scrolling did not bring the target out' : ''}\nhint: scroll the target into view (swipe), or close what covers it`);
     }
     this.#front(snap);
     let t = this.#phase('target', t0);
@@ -617,7 +620,7 @@ export class DeviceUi {
     const chosen = target.index !== undefined ? selectorFor(snap, target.index) : `${target.x},${target.y}`;
     this.record(`${kind === 'tap' ? 'press' : kind} ${chosen}`, chosen);
     let settled = await this.#settle(snap);
-    let note: string | undefined = [unhid, at.coveredBy ? (hidden() ? `the target is under ${at.coveredBy}: the tap went to it` : `tapped ${at.x},${at.y}: the centre is under ${at.coveredBy}`) : undefined].filter(Boolean).join('; ') || undefined;
+    let note: string | undefined = [unhid, at.coveredBy ? (hidden() ? (at.guess ? `tapped the centre, which may be under ${at.coveredBy} (a guess from the tree's order, not its painting order)` : `the target is under ${at.coveredBy}: the tap went to it`) : `tapped ${at.x},${at.y}: the centre ${at.guess ? 'may be' : 'is'} under ${at.coveredBy}`) : undefined].filter(Boolean).join('; ') || undefined;
     // A control can close the keyboard itself and show what it did a moment later (a save that answers after
     // the screen settles): looked at once more before pressing again, so a control that got the tap is never
     // pressed twice (a message sent twice).

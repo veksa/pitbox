@@ -456,9 +456,10 @@ export const controlAt = (snap: Snapshot, x: number, y: number): {line: string} 
 /**
  * Where a tap reaches a node: its centre, or the point of it nearest the centre that nothing covers when something
  * painted over it (a floating button, an overlay, a window above) owns the centre. `coveredBy` names the cover.
- * Within a window the painting order (`z`) decides; without it only windows above count.
+ * Within a window the painting order (`z`) decides; without it only windows above count, and a control listed later
+ * is a guess (`guess`): the tree's order is not its painting order there.
  */
-export const tapPoint = (snap: Snapshot, index: number): {x: number; y: number; coveredBy?: string; cover?: Bounds} => {
+export const tapPoint = (snap: Snapshot, index: number): {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true} => {
   const n = snap.nodes[index]!;
   const c = centre(n.b);
   const chain = (j: number) => {
@@ -476,9 +477,11 @@ export const tapPoint = (snap: Snapshot, index: number): {x: number; y: number; 
     alert(n.w) ? m.w === n.w && m.z !== undefined && n.z !== undefined && m.z > n.z
     : alert(m.w) ? true
     : m.w < n.w ? snap.windows[m.w]?.type === 'app' : m.w === n.w && m.z !== undefined && n.z !== undefined && m.z > n.z;
-  // A tree with no painting order (an Apple runner's, a Mac app's) paints in its own order, later on top: a control
-  // listed after the target that overlaps it (a floating tab bar over a list's last row) takes the tap. Only a
-  // control counts there, not a label or a container that merely shares the area.
+  // A tree with no painting order (an Apple runner's, a Mac app's) may paint in its own order, later on top: a control
+  // listed after the target that overlaps it (a floating tab bar over a list's last row) may take the tap. Only a
+  // control counts there, not a label or a container that merely shares the area. Only may: an accessibility tree
+  // lists in reading order, and a sheet's button is listed before the step's button it is drawn over. Such a cover
+  // is a guess: a press scrolls the target out from under it when it can, and never refuses over it.
   const later = (m: UiNode, j: number) => m.w === n.w && m.z === undefined && n.z === undefined && j > index && interactive(m) && !has(m, 's');
   const covers = snap.nodes
     .map((m, j) => ({m, j}))
@@ -495,7 +498,7 @@ export const tapPoint = (snap: Snapshot, index: number): {x: number; y: number; 
   }
   pts.sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
   const free = pts.find(p => !inside(p.x, p.y));
-  return {...(free ?? c), coveredBy, cover: cover.m.b};
+  return {...(free ?? c), coveredBy, cover: cover.m.b, ...(above(cover.m) ? {} : {guess: true as const})};
 };
 
 /**
