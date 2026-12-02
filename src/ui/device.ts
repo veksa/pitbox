@@ -9,7 +9,7 @@ import {keyOf} from '../drivers/android/formfactor.ts';
 import type {AppEvent} from '../drivers/android/events.ts';
 import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
-import {backButton, buildSnapshot, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, type Bounds, type Snapshot, type SnapshotDiff, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, buildSnapshot, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** How long a press that only closed the keyboard waits for a late effect before it presses again. */
 const LATE_EFFECT_MS = 600;
@@ -30,6 +30,9 @@ const FOLLOW_MS = 1200;
 const LOOK_MS = 80;
 /** How long a button of the shell's alert that was pressed may stay on screen (its alert closing) before the press counts as dropped. */
 const ALERT_GONE_MS = 1000;
+/** Between two looks at a system alert's button before it is tapped, and how long it may take to stand still. */
+const ALERT_LOOK_MS = 150;
+const ALERT_STILL_MS = 2000;
 
 /** The same lines, each with its node where it was: a screen that has stopped moving. */
 const sameScreen = (a: Snapshot, b: Snapshot) =>
@@ -615,6 +618,13 @@ export class DeviceUi {
       }
       if (hidden() && !at.guess) throw new Error(`"${selector}" is under ${at.coveredBy}: a tap there would press it instead${drag ? ', and scrolling did not bring the target out' : ''}\nhint: scroll the target into view (swipe), or close what covers it`);
     }
+    // A button of a system alert is tapped once the alert stands still: one still sliding in has its buttons where
+    // they are on the way, and a tap there can land on the button that gets there next (Don't allow, under Allow),
+    // which closes the alert — no press again takes that back.
+    if (kind === 'tap' && target.node && inSystemAlert(snap, target.node) && !/^@e\d+$/.test(selector.trim())) {
+      ({snap, target} = await this.#alertStill(selector, snap, target));
+      at = target.index !== undefined ? tapPoint(snap, target.index) : target;
+    }
     this.#front(snap);
     let t = this.#phase('target', t0);
     await this.#call(kind, {x: at.x, y: at.y, ...aim(target.node, snap)});
@@ -683,6 +693,29 @@ export class DeviceUi {
     const declined = this.declined.splice(0);
     if (declined.length) note = [note, ...declined].filter(Boolean).join('; ');
     return {action: kind, target: target.ref ?? `${target.x},${target.y}`, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
+  }
+
+  /**
+   * A system alert's button, read again until it is where it was on two looks running (or for ALERT_STILL_MS at
+   * most): the screen and the target to tap. A button gone meanwhile leaves them as they were.
+   */
+  async #alertStill(selector: string, snap: Snapshot, target: Target): Promise<{snap: Snapshot; target: Target}> {
+    const end = Date.now() + ALERT_STILL_MS;
+    for (let still = 0; still < 2 && Date.now() < end; ) {
+      await new Promise(r => setTimeout(r, ALERT_LOOK_MS));
+      const next = await this.snapshot();
+      let found: Target | undefined;
+      try {
+        found = resolveTarget(next, selector);
+      } catch {
+        found = undefined;
+      }
+      if (!found?.node || !inSystemAlert(next, found.node)) break;
+      still = found.node.b.join() === target.node?.b.join() ? still + 1 : 0;
+      snap = next;
+      target = found;
+    }
+    return {snap, target};
   }
 
   async #pointNote(snap: Snapshot, x: number, y: number): Promise<string> {

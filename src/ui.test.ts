@@ -1741,6 +1741,28 @@ describe("a button of Android's permission request", () => {
     expect(r.note).toMatch(/did not take the first tap: pressed again/);
   });
 
+  it('is tapped once the request stands still, not where its button is on the way in', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    // The request slides up: its Allow starts 300 lower, where Don't allow ends up, and rises 100 a read.
+    let reads = 0;
+    const taps: number[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') taps.push(Number(args.y));
+        if (cmd === 'tree') {
+          if (taps.length) return {windows: [withPrompt[0]!], nodes: []};
+          const off = Math.max(0, 300 - 100 * reads++);
+          return {windows: withPrompt, nodes: [{...allow, b: [50, 400 + off, 350, 450 + off]}]};
+        }
+        if (cmd === 'info') return {width: 400, height: 900};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).press('text="Allow"');
+    expect(taps).toEqual([425]);
+  });
+
   it('leaves its choice of accuracy alone: a radio button keeps the request up', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const {runner, taps} = prompt(0);

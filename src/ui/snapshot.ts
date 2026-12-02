@@ -44,6 +44,15 @@ export const shellAlertButtonStays = (before: Pick<Snapshot, 'windows'>, n: UiNo
 };
 
 /**
+ * Whether `n`, a node of `snap`, is in a system alert: the shell's (an Apple runner's permission request, "Open in …?")
+ * or Android's runtime permission request.
+ */
+export const inSystemAlert = (snap: Pick<Snapshot, 'windows'>, n: UiNode): boolean => {
+  const pkg = snap.windows[n.w]?.pkg ?? '';
+  return SHELL_ALERT.test(pkg) || PERMISSION_APP.test(pkg);
+};
+
+/**
  * A system alert's buttons that flows name in English, found in the device's language too: Android's permission
  * request by its button's id, the shell's alert (an Apple runner's permission request) by the button's text in the
  * languages below. Apostrophes compare as `'`.
@@ -402,12 +411,8 @@ export const resolveTarget = (snap: Snapshot, selector: string): Target => {
   // language: `press? text="Allow"` answers a permission request on a device set to another language.
   const asked = m ? (m[2] === '=' && m[1] !== 'id' ? m[3]! : undefined) : sel;
   const button = asked === undefined ? undefined : ALERT_BUTTONS.get(apostrophes(lower(asked.replace(/^["']|["']$/g, ''))));
-  const inAlert = (n: UiNode) => {
-    const pkg = snap.windows[n.w]?.pkg ?? '';
-    return SHELL_ALERT.test(pkg) || PERMISSION_APP.test(pkg);
-  };
   const alertButton = (n: UiNode, i: number) =>
-    !!button && inAlert(n) && (button.ids.includes(n.id ?? '') || [quoted(n, i), n.t, n.d].some(s => s !== undefined && button.words.includes(apostrophes(lower(s)))));
+    !!button && inSystemAlert(snap, n) && (button.ids.includes(n.id ?? '') || [quoted(n, i), n.t, n.d].some(s => s !== undefined && button.words.includes(apostrophes(lower(s)))));
   const hits = snap.nodes.map((n, i) => ({n, i})).filter(({n, i}) => match(n, i) || alertButton(n, i));
   if (!hits.length) {
     const prompt = permissionPrompt(snap);
