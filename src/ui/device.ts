@@ -400,10 +400,12 @@ export class DeviceUi {
    * already running and returns at once, before the app has acted on it (a JS handler that hides an overlay or
    * moves to a screen): a step right after would read, or tap, the screen the link is about to change. Waits for
    * a change, the UI to go quiet and requests in flight to end; a link that changes nothing on screen costs the
-   * grace time.
+   * grace time. A screen that cannot be read before the link does not stop it: XCUITest answers the first query
+   * after the app it last saw was uninstalled (a reinstall outside pitbox) with "Lost connection to the
+   * application", and the link is what starts the app again.
    */
   async afterLink<T>(open: () => Promise<T>, graceMs = 1000): Promise<T> {
-    const before = await this.snapshot();
+    const before = await this.snapshot().catch(() => undefined);
     const r = await open();
     await this.#settle(before, 250, 1200, graceMs);
     return r;

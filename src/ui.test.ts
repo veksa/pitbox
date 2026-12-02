@@ -594,6 +594,34 @@ describe('a tap at a point', () => {
   });
 });
 
+describe('a link into the app', () => {
+  it('goes even when the screen cannot be read before it, and waits for what it shows', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    let opened = false;
+    let failed = 0;
+    const runner = {
+      call: async (cmd: string) => {
+        if (cmd === 'tree') {
+          // XCUITest's answer to the first query after the app it last saw was uninstalled.
+          if (!opened) {
+            failed++;
+            throw new Error('Lost connection to the application (pid 4242).');
+          }
+          return {windows: app, nodes: [{p: -1, w: 0, c: 'Button', b: [0, 0, 100, 100], t: 'Step', f: 'c'}]};
+        }
+        if (cmd === 'info') return {width: 384, height: 384};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never);
+    expect(await ui.afterLink(async () => ((opened = true), 'myapp://start/a'), 0)).toBe('myapp://start/a');
+    expect(failed).toBe(1);
+    expect(ui.last?.nodes.some(n => n.t === 'Step')).toBe(true);
+  });
+});
+
 describe('a target with something drawn over its centre', () => {
   // A floating button with elevation: earlier in the tree, painted last.
   const fab: UiNode = {p: -1, w: 0, c: 'ImageView', b: [940, 140, 1080, 280], d: 'Tools', z: 2};
