@@ -412,7 +412,7 @@ back afterwards. `locale` is the app's own locale (Android 13+ per-app locales).
 |---|---|
 | `flows` | directory of `.flow` files. Default `flows` |
 | `visual` | directory of visual baselines. Default `visual` |
-| `routes` | deep link templates for `goto`: `{item: 'myapp://item/{id}'}` |
+| `routes` | deep link templates for `goto`: `{item: 'myapp://item/{id}'}`; parameters the template does not name go in the query |
 | `signIn` | flow name for `as <user>`; it gets `${user}` |
 | `docs` | named documents for `docs`: `{check: 'CHECK.md', knowledge: 'docs/KNOWLEDGE.md'}` |
 | `doctor` | module whose default export is an array of extra doctor rules: `{id, title, check(ctx) → findings}` |

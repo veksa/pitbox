@@ -90,12 +90,28 @@ export const substitute = (s: string, params: Record<string, string>): string =>
     return params[k]!;
   });
 
-/** A route's deep link with its `{param}`s filled in (URL-encoded); a missing parameter is an error. */
-export const fillRoute = (route: string, template: string, params: Record<string, string>): string =>
-  template.replace(/\{(\w+)\}/g, (_, k: string) => {
+/**
+ * A route's deep link with its `{param}`s filled in (URL-encoded); a missing parameter is an error. Parameters the
+ * template does not name go in the link's query, in the order given, after the template's own query (`?` or `&`)
+ * and before its `#fragment`. An empty value of such a parameter is left out, so a flow can pass an optional one
+ * (`handle=${handle}`) unset; a `{param}` the template names takes an empty value as it is.
+ */
+export const fillRoute = (route: string, template: string, params: Record<string, string>): string => {
+  const named = new Set<string>();
+  const filled = template.replace(/\{(\w+)\}/g, (_, k: string) => {
     if (params[k] === undefined) throw new Error(`route ${route} needs ${k}`);
+    named.add(k);
     return encodeURIComponent(params[k]!);
   });
+  const extra = Object.entries(params)
+    .filter(([k, v]) => !named.has(k) && v !== '')
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+  if (!extra.length) return filled;
+  const hash = filled.indexOf('#');
+  const [base, fragment] = hash < 0 ? [filled, ''] : [filled.slice(0, hash), filled.slice(hash)];
+  const joint = !base.includes('?') ? '?' : base.endsWith('?') || base.endsWith('&') ? '' : '&';
+  return `${base}${joint}${extra.join('&')}${fragment}`;
+};
 
 /**
  * Whether a link opens the app itself: its scheme is the app's (`app.scheme`) or one of its routes'. pitbox's own

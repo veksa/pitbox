@@ -210,6 +210,19 @@ describe('flows', () => {
     expect(() => fillRoute('item', 'myapp://item/{id}', {})).toThrow(/needs id/);
   });
 
+  it("puts a route's parameters the template does not name in the link's query", () => {
+    expect(fillRoute('step', 'myapp://start/{step}', {step: 'style', title: 'Serif Display', mood: '0.33'})).toBe('myapp://start/style?title=Serif%20Display&mood=0.33');
+    // After the template's own query, and before its fragment.
+    expect(fillRoute('item', 'myapp://item/{id}?t={t}', {id: '42', t: 'a', q: 'x&y=z'})).toBe('myapp://item/42?t=a&q=x%26y%3Dz');
+    expect(fillRoute('item', 'myapp://item?', {id: '42'})).toBe('myapp://item?id=42');
+    expect(fillRoute('item', 'https://example.test/item/{id}#top', {id: '7', ref: 'flow'})).toBe('https://example.test/item/7?ref=flow#top');
+    // An empty extra is left out; an empty named one is filled as it is.
+    expect(fillRoute('step', 'myapp://start/{step}', {step: '', handle: ''})).toBe('myapp://start/');
+    expect(fillRoute('step', 'myapp://start/{step}', {step: 'a', handle: '', seed: '3'})).toBe('myapp://start/a?seed=3');
+    // A template that names every parameter is as before.
+    expect(fillRoute('item', 'myapp://item/{id}', {id: 'a b'})).toBe('myapp://item/a%20b');
+  });
+
   it("tells a link into the app (its scheme or a route's) from another app's link and from the connect link", () => {
     const routes = {item: 'myapp://item/{id}', web: 'https://example.test/item/{id}'};
     expect(isAppLink('MyApp://item/42', {scheme: 'myapp'}, undefined)).toBe(true);
