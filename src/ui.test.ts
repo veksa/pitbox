@@ -1816,6 +1816,46 @@ describe('a fill whose tap the field did not take', () => {
   });
 });
 
+describe("a fill whose text went to the keyboard's window", () => {
+  /** A field that takes the text on typing number `takes` (the ones before went to the keyboard coming up); `shown` is what its text then reads. */
+  const run = async (takes: number, flags = 'cfe', shown = 'Ada') => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const typed: unknown[] = [];
+    const runner = {
+      waitsForFocus: true,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'text') typed.push(args.bounds);
+        if (cmd === 'tree') {
+          const name: UiNode = {p: -1, w: 0, c: 'TextField', b: typed.length ? [0, 300, 400, 350] : [0, 600, 400, 650], id: 'name', f: flags, ...(typed.length >= takes ? {t: shown} : {})};
+          return {windows: app, nodes: [name]};
+        }
+        if (cmd === 'info') return {width: 400, height: 900};
+        if (cmd === 'text') return {set: true};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const r = await new DeviceUi(runner as never).fill('id=name', 'Ada');
+    return {typed, note: r.note ?? ''};
+  };
+
+  it('is typed again into the field where it is now, said in the note', async () => {
+    const {typed, note} = await run(2);
+    expect(typed).toEqual([[0, 600, 400, 650], [0, 300, 400, 350]]);
+    expect(note).toMatch(/the text went to the keyboard's window, not the field: typed into the field again/);
+  });
+
+  it('is typed once into a field that took it, whatever the field makes of it', async () => {
+    expect((await run(1)).typed).toHaveLength(1);
+    expect((await run(1, 'cfe', '(555) 0100')).typed).toHaveLength(1);
+  });
+
+  it('is typed once into a password field, which shows no text to compare', async () => {
+    expect((await run(2, 'cfep')).typed).toHaveLength(1);
+  });
+});
+
 describe('an app the runner does not find in front', () => {
   const shell: UiWindow[] = [{type: 'app', title: '', pkg: 'com.apple.springboard'}];
   const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];

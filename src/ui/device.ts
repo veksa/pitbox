@@ -774,6 +774,30 @@ export class DeviceUi {
     const chosen = target.index !== undefined ? selectorFor(snap, target.index) : `${target.x},${target.y}`;
     this.record(`fill ${chosen} ${quote(text)}`, chosen);
     let settled = await this.#settle(snap);
+    // Under load the text can go to the keyboard's own window as it comes up (its focus, or the field's bounds from
+    // before the keys moved it), and the field keeps the text it had: typed again, once the screen is quiet, into the
+    // field where it is now. A password field shows no text to compare, and one whose text changed took the fill.
+    const had = target.node?.t;
+    const astray = (s?: Snapshot) => {
+      let node: UiNode | undefined;
+      try {
+        node = s && resolveTarget(s, selector).node;
+      } catch {
+        node = undefined;
+      }
+      const f = node?.f ?? '';
+      return node && f.includes('e') && !f.includes('p') && node.t === had && !(node.t ?? '').includes(text) ? node : undefined;
+    };
+    if (astray(this.last)) {
+      await this.#call('idle', {quiet: 300, timeout: 3000}, 8000);
+      const now = await this.snapshot();
+      const field = astray(now);
+      if (field) {
+        r = await this.#call<{set: boolean; retyped?: boolean}>('text', {text, bounds: field.b});
+        note = [note, "the text went to the keyboard's window, not the field: typed into the field again"].filter(Boolean).join('; ');
+        settled = await this.#settle(snap);
+      }
+    }
     // The keyboard can go while the text is typed and come back a moment after (an iOS simulator): the fill ends
     // once it is back and still, so the next step does not read a screen with the keys on their way up.
     const ime = (s?: Snapshot) => !!s?.windows.some(w => w.type === 'ime');
