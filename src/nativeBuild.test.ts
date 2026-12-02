@@ -135,6 +135,7 @@ describe('native build cache', () => {
     await expect(ensureBuild({root, app: 'com.example.app', platform: 'android', spec: {command: 'true', output: 'out/none.apk'}, inputs: ['**'], cacheRoot: cache})).rejects.toThrow(/left no out\/none.apk/);
   });
 
+  // Seven builds in a row, each a spawned process: past vitest's 5 s on a slow Windows runner.
   it('keeps the newest builds per variant, never one used in the last minutes', async () => {
     const dir = buildsDir('com.example.app', 'android', cache);
     // The builds are made to look used hours ago, an hour apart in the order they were made, so none is in use.
@@ -160,7 +161,7 @@ describe('native build cache', () => {
     for (const n of used) fs.utimesSync(path.join(dir, n, 'build.json'), new Date(), new Date());
     expect(gcBuilds(dir, 'none', 1)).toHaveLength(3);
     expect(fs.readdirSync(dir).sort()).toEqual(used.sort());
-  });
+  }, 30_000);
 
   it('drops builds by age and by size, the least recently used first', () => {
     const dir = buildsDir('com.example.app', 'android', cache);
