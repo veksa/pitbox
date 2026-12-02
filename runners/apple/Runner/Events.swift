@@ -39,14 +39,27 @@ enum Events {
     return path
   }
 
-  /// `UIInterfaceOrientation.portrait`, spelled out: the type is unavailable on tvOS, where the runner builds too.
+  /// `UIInterfaceOrientation.portrait`, spelled out: the type is unavailable on tvOS, where the runner builds too. The
+  /// record is always made upright, its points turned by `upright`.
   private static let portrait = 1
 
-  /// The app's interface orientation, which the record turns points with; portrait when XCUITest does not say.
-  private static func orientation(of app: XCUIApplication) -> Int {
-    guard app.responds(to: NSSelectorFromString("interfaceOrientation")) else { return portrait }
-    let value = (app.value(forKey: "interfaceOrientation") as? NSNumber)?.intValue ?? 0
-    return value == 0 ? portrait : value
+  /// A point of the app's screen, as the tree gives it on a turned device, where it lies on the upright screen. A turned
+  /// simulator's app reports its interface orientation as portrait, so a record made with it put such a point where
+  /// it would be upright and the touch missed: the point is turned here from the device's orientation instead, when
+  /// the app's frame turned with the device (an app that stays portrait keeps upright points).
+  private static func upright(_ p: CGPoint, in app: XCUIApplication) -> CGPoint {
+    #if os(iOS)
+    let f = app.frame
+    let wide = f.width > f.height
+    switch XCUIDevice.shared.orientation {
+    case .landscapeLeft where wide: return CGPoint(x: f.height - p.y, y: p.x)
+    case .landscapeRight where wide: return CGPoint(x: p.y, y: f.width - p.x)
+    case .portraitUpsideDown where !wide: return CGPoint(x: f.width - p.x, y: f.height - p.y)
+    default: return p
+    }
+    #else
+    return p
+    #endif
   }
 
   /// `count` taps at a point of the app's screen (two: a double tap), each held `hold` seconds (a long press). False
@@ -58,11 +71,12 @@ enum Events {
     typealias Synthesize = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
     let blank = alloc(recordClass!)
     let (make, makeSel) = method(blank, "initWithName:interfaceOrientation:", as: Make.self)
-    let record = make(blank, makeSel, "pitbox" as NSString, orientation(of: app))
+    let record = make(blank, makeSel, "pitbox" as NSString, portrait)
     let (add, addSel) = method(record, "addPointerEventPath:", as: Add.self)
     // Synthesis costs about 200 ms plus the touch's length: a tap is down for one frame. A double tap's second touch
     // comes well inside UIKit's double-tap interval.
     let down = max(hold, 0.02)
+    let point = upright(point, in: app)
     for i in 0..<count { add(record, addSel, touch(point, at: Double(i) * (down + 0.1), hold: down)) }
     let (synthesize, synthesizeSel) = method(record, "synthesizeWithError:", as: Synthesize.self)
     return synthesize(record, synthesizeSel, nil)
