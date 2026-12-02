@@ -406,6 +406,19 @@ describe('mcp tools', () => {
     expect(tools.length).toBeLessThanOrEqual(30);
   });
 
+  it('save the dev server in an iOS app before a link that starts it, also after an install outside pitbox', async () => {
+    const {pointsBeforeLink} = await import('./daemon/engine.ts');
+    // Not running: the link starts it, whatever was saved before (a project tool may have reinstalled it since).
+    expect(pointsBeforeLink({relaunch: false, running: false, pointedBefore: true})).toBe(true);
+    expect(pointsBeforeLink({relaunch: false, running: false, pointedBefore: false})).toBe(true);
+    // Running: it keeps the dev server it started with, unless the link restarts it.
+    expect(pointsBeforeLink({relaunch: false, running: true, pointedBefore: false})).toBe(false);
+    expect(pointsBeforeLink({relaunch: true, running: true, pointedBefore: true})).toBe(true);
+    // Unknown (a remote Mac): once per app data, as pitbox saw it.
+    expect(pointsBeforeLink({relaunch: false, running: undefined, pointedBefore: false})).toBe(true);
+    expect(pointsBeforeLink({relaunch: false, running: undefined, pointedBefore: true})).toBe(false);
+  });
+
   it('take numbers and booleans as route and flow parameters, as their strings', async () => {
     const {registerTools} = await import('./mcp/server.ts');
     const schemas = new Map<string, Record<string, {safeParse: (v: unknown) => {success: boolean}}>>();

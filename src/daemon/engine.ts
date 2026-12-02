@@ -131,6 +131,15 @@ export const hasApsEnvironment = async (app: string): Promise<boolean | undefine
   }
 };
 
+/**
+ * Whether a link into an iOS app saves the dev server in the app's preferences before it goes: when the link starts
+ * the app (a relaunch, or the app not running), as `open!` points it. Only where it cannot be told whether the app
+ * runs (a remote Mac) does a save made earlier for the same app data count, and an install or a clear outside pitbox
+ * (a project tool) then goes unseen.
+ */
+export const pointsBeforeLink = (o: {relaunch: boolean; running: boolean | undefined; pointedBefore: boolean}): boolean =>
+  o.relaunch || o.running === false || (o.running === undefined && !o.pointedBefore);
+
 /** Who listens on the bundler's port (util/net.ts `portListeners`); tests stand in for it. */
 export const bundlerProbe = {listeners: portListeners};
 
@@ -2662,10 +2671,12 @@ export class Engine {
           relaunch = true;
         } else if (this.#dev && bundleId && isAppLink(target, this.config.app, this.config.routes)) {
           // A link that starts the app cold carries no launch arguments, and a build whose data is new (installed,
-          // cleared) has no saved dev server: it would ask the bundler address it was built with. The defaults
-          // are saved before the link, once per app data (a running app reads them on its next start).
+          // cleared, also by a tool outside pitbox) has no saved dev server: it would ask the bundler address it was
+          // built with. The defaults are saved before every link that starts the app; a running app keeps the dev
+          // server it started with.
           const {key, values} = await pointer();
-          if (relaunch || !this.#pointedApple.has(key)) {
+          const running = t.s instanceof AppleDriver ? await t.s.appRunning(t.id, bundleId).catch(() => undefined) : undefined;
+          if (pointsBeforeLink({relaunch: !!relaunch, running, pointedBefore: this.#pointedApple.has(key)})) {
             if (relaunch) await t.s.stop(t.id, bundleId);
             pointed = await t.s.setDefaults(t.id, bundleId, values).then(() => true, () => false);
             if (pointed) this.#pointedApple.add(key);
