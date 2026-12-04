@@ -2,6 +2,7 @@
 
 import {httpAlive, tcpOpen} from '../util/net.ts';
 import {run, runShell} from '../util/proc.ts';
+import {checkProject} from './compose.ts';
 
 export type ProbeResult = {ok: boolean; detail: string};
 
@@ -53,24 +54,6 @@ export const localProbePort = (probe: string | undefined): number | undefined =>
   return host !== undefined && LOOPBACK.has(host) ? probePort(probe) : undefined;
 };
 
-/**
- * The verdict on a compose project's containers, from `docker ps -a` lines of `name<TAB>state<TAB>status`: healthy when
- * there is one at least and each runs (and is healthy, when it has a health check) or is a job that finished with 0.
- */
-export const composeVerdict = (project: string, out: string): ProbeResult => {
-  const rows = out.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
-    const [name = '', state = '', status = ''] = l.split('\t');
-    return {name, state, status};
-  });
-  if (!rows.length) return {ok: false, detail: `no containers of compose project ${project}`};
-  const bad = rows.filter(r => {
-    if (r.state === 'exited') return !/^Exited \(0\)/.test(r.status);
-    return r.state !== 'running' || /\((unhealthy|health: starting)\)/.test(r.status);
-  });
-  const why = (r: (typeof rows)[number]) => `${r.name} ${r.state === 'running' ? (/unhealthy/.test(r.status) ? 'unhealthy' : 'starting') : r.status.replace(/\s+\d+ \w+ ago$/, '').toLowerCase() || r.state}`;
-  return bad.length ? {ok: false, detail: bad.map(why).join(', ')} : {ok: true, detail: `${rows.length} container${rows.length === 1 ? '' : 's'} up`};
-};
-
 export const checkProbe = async (probe: string, opts: {cwd?: string; shell?: string} = {}): Promise<ProbeResult> => {
   const p = parseProbe(probe);
   switch (p.kind) {
@@ -90,10 +73,9 @@ export const checkProbe = async (probe: string, opts: {cwd?: string; shell?: str
       return {ok, detail: health ? `${state}/${health}` : (state ?? 'unknown')};
     }
     case 'compose': {
-      // Every container of the project, the ones that stopped too: a project is up only when none of it is down.
-      const r = await run('docker', ['ps', '-a', '--filter', `label=com.docker.compose.project=${p.project}`, '--format', '{{.Names}}\t{{.State}}\t{{.Status}}'], {timeoutMs: 5000});
-      if (r.code !== 0) return {ok: false, detail: r.stderr.trim().split('\n')[0] || 'docker ps failed'};
-      return composeVerdict(p.project, r.stdout);
+      // Every service of the project, the stopped ones too: a project is up only when none of it is down.
+      const v = await checkProject(p.project, opts.cwd);
+      return {ok: v.ok, detail: v.detail};
     }
     case 'cmd': {
       const r = await runShell(p.command, {cwd: opts.cwd, shell: opts.shell, timeoutMs: 15000});
@@ -102,13 +84,15 @@ export const checkProbe = async (probe: string, opts: {cwd?: string; shell?: str
   }
 };
 
-export const waitForProbe = async (probe: string, timeoutMs: number, opts: {cwd?: string; shell?: string; abort?: () => string | undefined} = {}): Promise<ProbeResult> => {
+/** Waits until a probe passes: a probe string, or a check of its own (a service's probe joined with its stack). */
+export const waitForProbe = async (probe: string | (() => Promise<ProbeResult>), timeoutMs: number, opts: {cwd?: string; shell?: string; abort?: () => string | undefined} = {}): Promise<ProbeResult> => {
+  const check = typeof probe === 'string' ? () => checkProbe(probe, opts) : probe;
   const deadline = Date.now() + timeoutMs;
   let last: ProbeResult = {ok: false, detail: 'not checked'};
   while (Date.now() < deadline) {
     const aborted = opts.abort?.();
     if (aborted) return {ok: false, detail: aborted};
-    last = await checkProbe(probe, opts);
+    last = await check();
     if (last.ok) return last;
     await new Promise(r => setTimeout(r, 300));
   }

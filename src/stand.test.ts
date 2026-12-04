@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {afterAll, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {builtinRules} from './doctor/rules.ts';
 import type {DoctorContext} from './doctor/types.ts';
 import {configSchema, type PitboxConfig} from './config/schema.ts';
@@ -159,6 +159,100 @@ describe('services', () => {
     expect(s?.status).toBe('failed');
     expect(s?.detail).toMatch(/no start command/);
   });
+});
+
+// A `docker` on PATH that keeps a compose stack in a JSON file: `config`, `ps`, `up` and `stop` of `docker compose`, and
+// `inspect` for a `docker:` probe. `up` and `stop` are written to `calls`, so a test sees what pitbox ran.
+const FAKE_DOCKER = `
+const fs = require('fs');
+const file = process.env.PITBOX_FAKE_DOCKER;
+const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+let a = process.argv.slice(2);
+if (a[0] === 'inspect') {
+  const hit = Object.entries(st.containers).find(([s]) => st.name + '_' + s === a[a.length - 1]);
+  if (!hit) { console.error('Error: No such object'); process.exit(1); }
+  console.log(hit[1].state + (hit[1].state === 'running' ? ' healthy' : ''));
+  process.exit(0);
+}
+if (a[0] !== 'compose') process.exit(1);
+a = a.slice(1);
+while (a[0] && a[0].startsWith('-')) a = a.slice(2);
+const [cmd, ...rest] = a;
+const named = rest.filter(x => !x.startsWith('-'));
+const all = named.length ? named : Object.keys(st.services);
+if (cmd === 'config') console.log(JSON.stringify({name: st.name, services: st.services}));
+if (cmd === 'ps') for (const [s, c] of Object.entries(st.containers)) console.log(JSON.stringify({Service: s, Name: st.name + '_' + s, State: c.state, Health: c.state === 'running' ? 'healthy' : '', ExitCode: 0}));
+if (cmd === 'up' || cmd === 'stop') {
+  for (const s of all) st.containers[s] = {state: cmd === 'up' ? 'running' : 'exited'};
+  st.calls.push([cmd, ...rest].join(' '));
+  fs.writeFileSync(file, JSON.stringify(st));
+}
+`;
+
+// A shell script stands in for docker, which Windows would not run from PATH.
+describe.skipIf(process.platform === 'win32')('compose stacks', () => {
+  const bin = path.join(dir, 'fake-docker-bin');
+  const savedPath = process.env.PATH;
+  const long = {restart: 'unless-stopped', healthcheck: {test: ['CMD', 'true']}, ports: [{target: 1}]};
+  const stack = (running: string[], n: number) => {
+    const root = path.join(dir, `compose-${n}`);
+    fs.mkdirSync(root, {recursive: true});
+    const file = path.join(root, 'docker.json');
+    const containers = Object.fromEntries(['postgres', 'redis', 'minio'].map(s => [s, {state: running.includes(s) ? 'running' : 'exited'}]));
+    fs.writeFileSync(file, JSON.stringify({name: 'shop', services: {postgres: long, redis: long, minio: long}, containers, calls: []}));
+    process.env.PITBOX_FAKE_DOCKER = file;
+    const read = () => JSON.parse(fs.readFileSync(file, 'utf8')) as {containers: Record<string, {state: string}>; calls: string[]};
+    const marker = path.join(root, 'bootstrap-ran');
+    // The way a product declares its compose stack: a start that brings it up and makes a bucket, a probe on one container.
+    const m = new ServiceManager({root, stateDir: path.join(root, '.pitbox')}, {
+      docker: {start: `docker compose up -d --wait && touch ${JSON.stringify(marker)}`, stop: 'docker compose stop', health: 'docker:shop_postgres', startTimeout: 20},
+    });
+    managers.push(m);
+    return {m, read, bootstrapped: () => fs.existsSync(marker)};
+  };
+
+  beforeAll(() => {
+    fs.mkdirSync(bin, {recursive: true});
+    fs.writeFileSync(path.join(bin, 'docker'), `#!${process.execPath}\n${FAKE_DOCKER}`, {mode: 0o755});
+    process.env.PATH = `${bin}${path.delimiter}${savedPath}`;
+  });
+  afterAll(() => {
+    process.env.PATH = savedPath;
+    delete process.env.PITBOX_FAKE_DOCKER;
+  });
+
+  it('adopts a stack whose every service runs as external, and leaves it running at down', async () => {
+    const {m, read, bootstrapped} = stack(['postgres', 'redis', 'minio'], 1);
+    expect((await m.up())[0]).toMatchObject({status: 'external', detail: 'running/healthy; 3 containers up'});
+    expect((await m.down())[0]?.detail).toBe('left running (not started by pitbox)');
+    expect(read().calls).toEqual([]);
+    expect(bootstrapped()).toBe(false);
+  }, 30_000);
+
+  it('names the stopped services of a partly running stack, brings up only those, and stops only those', async () => {
+    // A stopped database or cache exits 0 under `docker compose stop`: the probe on postgres alone used to pass.
+    const {m, read, bootstrapped} = stack(['postgres'], 2);
+    expect((await m.status())[0]).toMatchObject({status: 'stopped', detail: 'shop_redis stopped, shop_minio stopped'});
+    const [up] = await m.up();
+    expect(up).toMatchObject({status: 'up', own: ['redis', 'minio']});
+    expect(up?.detail).toBe('started redis, minio; kept postgres running (not started by pitbox); the rest of the start command did not run');
+    expect(read().calls).toEqual(['up -d --wait --no-recreate redis minio']);
+    expect(bootstrapped()).toBe(false);
+    expect((await m.status())[0]?.status).toBe('up');
+    expect((await m.down())[0]?.detail).toBe('stopped redis, minio; left the rest running (not started by pitbox)');
+    expect(read().calls).toEqual(['up -d --wait --no-recreate redis minio', 'stop redis minio']);
+    expect(read().containers.postgres?.state).toBe('running');
+  }, 30_000);
+
+  it('starts a stack none of which runs with its start command, and stops it whole', async () => {
+    const {m, read, bootstrapped} = stack([], 3);
+    expect((await m.status())[0]?.status).toBe('stopped');
+    expect((await m.up())[0]).toMatchObject({status: 'up', own: undefined});
+    expect(read().calls).toEqual(['up -d --wait']);
+    expect(bootstrapped()).toBe(true);
+    expect((await m.down())[0]?.status).toBe('stopped');
+    expect(read().calls).toEqual(['up -d --wait', 'stop']);
+  }, 30_000);
 });
 
 describe('doctor services rule', () => {

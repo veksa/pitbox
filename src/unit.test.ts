@@ -11,7 +11,8 @@ import {grep, headings, lineRange, section, toc} from './docs/docs.ts';
 import {AndroidDriver, CONNECT_PREFS, isUnresolvedLink, mergeConnectPrefs} from './drivers/android/driver.ts';
 import {deadTree, instrumentCommand} from './drivers/android/runner.ts';
 import {shownPath} from './format.ts';
-import {composeVerdict, parseProbe, probePort} from './stand/health.ts';
+import {composeTarget, fileStack, parseInspect, stackVerdict, type ComposeContainer} from './stand/compose.ts';
+import {parseProbe, probePort} from './stand/health.ts';
 import {orderServices, restartOrder, stopOrder} from './stand/services.ts';
 import {quoteArg} from './util/proc.ts';
 import {renderTemplate, tailLines, templateParams} from './util/text.ts';
@@ -193,12 +194,53 @@ describe('probes', () => {
   });
 
   it('take a compose project as healthy only when every container of it is', () => {
-    const up = 'stack-db-1\trunning\tUp 5 minutes (healthy)\nstack-cache-1\trunning\tUp 5 minutes\nstack-migrate-1\texited\tExited (0) 4 minutes ago';
-    expect(composeVerdict('stack', up)).toEqual({ok: true, detail: '3 containers up'});
-    expect(composeVerdict('stack', 'stack-db-1\trunning\tUp 5 minutes (healthy)\nstack-cache-1\texited\tExited (137) 2 minutes ago')).toEqual({ok: false, detail: 'stack-cache-1 exited (137)'});
-    expect(composeVerdict('stack', 'stack-db-1\trunning\tUp 3 seconds (health: starting)\nstack-api-1\trunning\tUp 1 minute (unhealthy)')).toEqual({ok: false, detail: 'stack-db-1 starting, stack-api-1 unhealthy'});
-    expect(composeVerdict('stack', '')).toEqual({ok: false, detail: 'no containers of compose project stack'});
+    const c = (name: string, state: string, more: Partial<ComposeContainer> = {}): ComposeContainer => ({service: name, name: `stack-${name}-1`, state, exitCode: 0, health: '', job: false, ...more});
+    const up = [c('db', 'running', {health: 'healthy'}), c('cache', 'running'), c('migrate', 'exited', {job: true})];
+    expect(stackVerdict('stack', up)).toEqual({ok: true, detail: '3 containers up', running: ['db', 'cache'], down: []});
+    expect(stackVerdict('stack', [c('db', 'running'), c('cache', 'exited', {exitCode: 137})])).toEqual({ok: false, detail: 'stack-cache-1 exited (137)', running: ['db'], down: ['cache']});
+    expect(stackVerdict('stack', [c('db', 'running', {health: 'starting'}), c('api', 'running', {health: 'unhealthy'})]).detail).toBe('stack-db-1 starting, stack-api-1 unhealthy');
+    expect(stackVerdict('stack', []).detail).toBe('no containers of compose project stack');
     expect(configSchema.safeParse({services: {stack: {start: 'docker compose up -d', health: 'compose:stack'}}}).success).toBe(true);
+  });
+
+  it('take a service stopped with exit 0 for down, and only a real job for finished', () => {
+    // `docker compose stop` ends a database or a cache with exit 0: that is a stopped service, not a finished job.
+    const stopped = parseInspect(
+      [
+        '/stack_db\trunning\t0\thealthy\tdb\t\tunless-stopped\thc\t1',
+        '/stack_cache\texited\t0\t\tcache\t\tunless-stopped\thc\t1',
+        '/stack_init\texited\t0\t\tinit\t\tno\t\t0',
+        '/stack_seed\texited\t0\t\tseed\t\tunless-stopped\t\t0',
+        '/stack_api\trunning\t0\t\tapi\tseed:service_completed_successfully:false,db:service_healthy:false\tunless-stopped\t\t1',
+      ].join('\n'),
+    );
+    expect(stopped.map(x => [x.name, x.job])).toEqual([['stack_db', false], ['stack_cache', false], ['stack_init', true], ['stack_seed', true], ['stack_api', false]]);
+    expect(stackVerdict('stack', stopped)).toMatchObject({ok: false, detail: 'stack_cache stopped', down: ['cache']});
+  });
+
+  it('count a service a compose file declares but that has no container as down', () => {
+    const config = {
+      services: {
+        db: {restart: 'unless-stopped', healthcheck: {}, ports: [{}]},
+        cache: {restart: 'unless-stopped', ports: [{}]},
+        buckets: {depends_on: {db: {condition: 'service_healthy'}}},
+      },
+    };
+    const ps = ['{"Service":"db","Name":"s_db","State":"running","Health":"healthy","ExitCode":0}', '{"Service":"buckets","Name":"s_buckets","State":"exited","Health":"","ExitCode":0}'].join('\n');
+    const s = fileStack(config, ps);
+    expect(s.declared).toEqual(['db', 'cache', 'buckets']);
+    expect(stackVerdict('s', s.containers, s.declared)).toEqual({ok: false, detail: 'cache not created', running: ['db'], down: ['cache']});
+    // An older compose prints one JSON array.
+    expect(fileStack(config, '[{"Service":"cache","Name":"s_cache","State":"running","ExitCode":0}]').containers.map(x => x.name)).toEqual(['s_cache']);
+  });
+
+  it('reads the compose stack a start command brings up', () => {
+    expect(composeTarget('docker compose up -d --wait', '/p')).toEqual({cwd: '/p', args: [], services: []});
+    expect(composeTarget('docker compose -f a.yml -p x up -d --wait-timeout 60 db cache && docker exec x_db true', '/p')).toEqual({cwd: '/p', args: ['-f', 'a.yml', '-p', 'x'], services: ['db', 'cache']});
+    expect(composeTarget('(docker-compose up -d db) && echo ok', '/p')).toEqual({cwd: '/p', args: [], services: ['db']});
+    expect(composeTarget('docker compose ps && yarn start', '/p')).toBeUndefined();
+    expect(composeTarget('yarn start', '/p')).toBeUndefined();
+    expect(composeTarget(undefined, '/p')).toBeUndefined();
   });
 });
 

@@ -57,10 +57,10 @@ services: {
 
 | Field | Meaning |
 |---|---|
-| `start` | command that runs the service. A command that exits with 0 after launching something in the background (`docker compose up -d`) is fine: pitbox keeps waiting for the probe. Omit it for a service pitbox only watches |
+| `start` | command that runs the service. A command that exits with 0 after launching something in the background (`docker compose up -d`) is fine: pitbox keeps waiting for the probe. Omit it for a service pitbox only watches. A `start` that runs `docker compose up` (its `-f`/`-p`/`--profile` options and named services included) makes every service of that stack part of the health, whatever `health` probes: the service is up only when each runs and is healthy. When part of the stack runs and pitbox did not start it, `up` brings up only the down services (`docker compose up -d --wait --no-recreate <services>`) — the rest of `start` does not run, and `down` stops only those services |
 | `stop` | command for `down`, for services started detached |
 | `cwd`, `env` | working directory and extra environment |
-| `health` | probe: `http(s)://…` (any answer below 500), `tcp:<port>` / `tcp:<host>:<port>`, `docker:<container>` (running, and healthy when it has a health check), `compose:<project>` (every container of that compose project running and healthy — a stopped or unhealthy one is named; a finished job with exit 0 is fine), `cmd:<command>` (exit 0) |
+| `health` | probe: `http(s)://…` (any answer below 500), `tcp:<port>` / `tcp:<host>:<port>`, `docker:<container>` (running, and healthy when it has a health check), `compose:<project>` (every service of that compose project running and healthy — a stopped, unhealthy or, with the project's compose file in `cwd`, never created one is named; a job that finished with exit 0 is fine: one another service awaits with `service_completed_successfully`, or one with no health check, no `always`/`unless-stopped` restart and no published port), `cmd:<command>` (exit 0) |
 | `expose` | host port(s) devices must reach; forwarded to every device |
 | `dependsOn` | services that start first (and stop after). When a service fails, `up` skips only the services that depend on it; the rest still start |
 | `startTimeout` | seconds to wait for the probe (default 120) |

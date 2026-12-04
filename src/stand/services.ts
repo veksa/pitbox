@@ -8,7 +8,8 @@ import {asArray} from '../config/schema.ts';
 import {portListener, withinFolder} from '../util/net.ts';
 import {isAlive, killTree, killTreeAndWait, liveTree, run, runShell, startService, type ServiceProcess} from '../util/proc.ts';
 import {tailLines} from '../util/text.ts';
-import {checkProbe, localProbePort, waitForProbe} from './health.ts';
+import {checkStack, composeTarget, startServices, stopServices, type ComposeTarget, type StackVerdict} from './compose.ts';
+import {checkProbe, localProbePort, waitForProbe, type ProbeResult} from './health.ts';
 
 export type ServiceStatus = 'stopped' | 'starting' | 'up' | 'external' | 'down' | 'failed';
 
@@ -24,8 +25,18 @@ export type ServiceState = {
   startMs?: number;
   /** Started by a command that exited after launching it in the background (pitbox has no pid). */
   detached?: boolean;
+  /**
+   * The compose services pitbox brought up itself in a stack someone else had partly running: only these are
+   * stopped, the containers it found running are left alone. Unset when pitbox started the whole stack.
+   */
+  own?: string[];
   expose: number[];
 };
+
+type Saved = {pid?: number; startedAt: number; detached?: boolean; own?: string[]};
+
+/** A service's health: its probe joined with the compose stack its start command brings up. */
+type Check = ProbeResult & {stack?: StackVerdict};
 
 export type StandContext = {root: string; stateDir: string; shell?: string; env?: NodeJS.ProcessEnv};
 
@@ -159,10 +170,10 @@ export class ServiceManager {
 
   #recoverPids() {
     try {
-      const pids = JSON.parse(fs.readFileSync(this.#pidFile, 'utf8')) as Record<string, {pid?: number; startedAt: number; detached?: boolean}>;
-      for (const [name, {pid, startedAt, detached}] of Object.entries(pids)) {
+      const pids = JSON.parse(fs.readFileSync(this.#pidFile, 'utf8')) as Record<string, Saved>;
+      for (const [name, {pid, startedAt, detached, own}] of Object.entries(pids)) {
         if (this.#services[name]) {
-          this.#state.set(name, {name, status: 'up', pid, startedAt, detached, expose: asArray(this.#services[name].expose), detail: 'recovered'});
+          this.#state.set(name, {name, status: 'up', pid, startedAt, detached, own, expose: asArray(this.#services[name].expose), detail: 'recovered'});
         }
       }
     } catch {
@@ -179,11 +190,11 @@ export class ServiceManager {
   }
 
   #savePids() {
-    const pids: Record<string, {pid?: number; startedAt: number; detached?: boolean}> = {};
+    const pids: Record<string, Saved> = {};
     for (const s of this.#state.values()) {
       if (!s.startedAt || (s.status !== 'up' && s.status !== 'starting')) continue;
       if (s.pid) pids[s.name] = {pid: s.pid, startedAt: s.startedAt};
-      else if (s.detached) pids[s.name] = {startedAt: s.startedAt, detached: true};
+      else if (s.detached) pids[s.name] = {startedAt: s.startedAt, detached: true, ...(s.own ? {own: s.own} : {})};
     }
     fs.mkdirSync(this.#ctx.stateDir, {recursive: true});
     fs.writeFileSync(this.#pidFile, JSON.stringify(pids, null, 2));
@@ -204,10 +215,10 @@ export class ServiceManager {
         const known = this.#state.get(name);
         if (known?.status === 'starting') return known;
         const ours = await this.#owned(known);
-        if (!svc.health) {
+        const probe = await this.#check(svc);
+        if (!probe) {
           return this.#set(name, ours ? {status: 'up', detail: 'running (no probe)'} : {status: 'stopped', pid: undefined, detail: svc.start ? undefined : 'no probe, no start'});
         }
-        const probe = await checkProbe(svc.health, {cwd: this.#cwd(svc), shell: this.#ctx.shell});
         if (probe.ok && !ours) {
           const foreign = await this.#foreignHolder(svc);
           if (foreign) return this.#set(name, {status: 'failed', pid: undefined, detail: foreign});
@@ -245,14 +256,18 @@ export class ServiceManager {
     const svc = this.#services[name]!;
     const cwd = this.#cwd(svc);
     const known = this.#state.get(name);
-    if (svc.health) {
-      const probe = await checkProbe(svc.health, {cwd, shell: this.#ctx.shell});
-      if (probe.ok) {
-        const ours = await this.#owned(known);
+    const target = composeTarget(svc.start, cwd);
+    const first = await this.#check(svc);
+    if (first) {
+      const ours = await this.#owned(known);
+      if (first.ok) {
         const foreign = ours ? undefined : await this.#foreignHolder(svc);
         if (foreign) return this.#set(name, {status: 'failed', pid: undefined, detail: foreign});
-        return this.#set(name, {status: ours ? 'up' : 'external', detail: probe.detail});
+        return this.#set(name, {status: ours ? 'up' : 'external', detail: first.detail});
       }
+      // Part of the stack runs and pitbox did not start it: bring up only what is down and leave the rest as it is.
+      const partial = target && first.stack?.running.length && first.stack.down.length && (!ours || known?.own);
+      if (partial) return this.#upMissing(name, svc, target, first.stack!, ours ? known?.own : undefined);
     } else if (known?.pid !== undefined && isAlive(known.pid)) {
       return this.#set(name, {status: 'up', detail: 'running (no probe)'});
     }
@@ -280,7 +295,7 @@ export class ServiceManager {
       // The command may also exit after the probe has already passed (`docker compose up -d` returns once its
       // containers run): the service is still the one pitbox started, now without a pid.
       const upByThis = cur?.status === 'up' && cur.pid === child.pid;
-      if ((starting || upByThis) && code === 0 && svc.health) {
+      if ((starting || upByThis) && code === 0 && first) {
         detachedStart = true;
         this.#set(name, {pid: undefined, detached: true});
         this.#savePids();
@@ -293,20 +308,57 @@ export class ServiceManager {
       }
     });
     this.#children.set(name, child);
-    this.#set(name, {status: 'starting', pid: child.pid, startedAt: t0, detail: undefined, detached: false});
+    this.#set(name, {status: 'starting', pid: child.pid, startedAt: t0, detail: undefined, detached: false, own: undefined});
     this.#savePids();
 
-    if (!svc.health) {
+    if (!first) {
       await new Promise(r => setTimeout(r, 1500));
       if (failedExit) return this.#failed(name, failedExit);
       return this.#set(name, {status: 'up', startMs: Date.now() - t0, detail: 'running (no probe)'});
     }
-    const probe = await waitForProbe(svc.health, (svc.startTimeout ?? 120) * 1000, {cwd, shell: this.#ctx.shell, abort: () => failedExit});
+    const probe = await waitForProbe(async () => (await this.#check(svc))!, (svc.startTimeout ?? 120) * 1000, {abort: () => failedExit});
     if (!probe.ok) {
       if (!failedExit && !detachedStart) killTree(child.pid ?? 0);
       return this.#failed(name, probe.detail);
     }
     return this.#set(name, {status: 'up', startMs: Date.now() - t0, detail: probe.detail});
+  }
+
+  /** The service's probe and, for a start command that runs `docker compose up`, every service of that stack. */
+  async #check(svc: ServiceConfig): Promise<Check | undefined> {
+    const target = composeTarget(svc.start, this.#cwd(svc));
+    if (!svc.health && !target) return undefined;
+    const [probe, stack] = await Promise.all([
+      svc.health ? checkProbe(svc.health, {cwd: this.#cwd(svc), shell: this.#ctx.shell}) : undefined,
+      target ? checkStack(target) : undefined,
+    ]);
+    if (probe && !probe.ok) return {...probe, stack};
+    if (stack && !stack.ok) return {ok: false, detail: stack.detail, stack};
+    return {ok: true, detail: [probe?.detail, stack?.detail].filter(Boolean).join('; '), stack};
+  }
+
+  /**
+   * Brings up the down services of a stack that partly runs without pitbox, with `--no-recreate`: the containers
+   * already running are neither stopped nor recreated, and they stay someone else's at `down`. The rest of the start
+   * command (a bucket init after the `up`) does not run — the detail says so.
+   */
+  async #upMissing(name: string, svc: ServiceConfig, target: ComposeTarget, stack: StackVerdict, ownBefore: string[] | undefined): Promise<ServiceState> {
+    const logFile = this.logFile(name);
+    const t0 = Date.now();
+    fs.appendFileSync(logFile, `\n--- pitbox start ${new Date().toISOString()} :: docker compose up -d --wait --no-recreate ${stack.down.join(' ')} (kept running: ${stack.running.join(', ')})\n`);
+    this.#set(name, {status: 'starting', pid: undefined, startedAt: t0, detail: undefined});
+    const r = await startServices(target, stack.down, (svc.startTimeout ?? 120) * 1000);
+    fs.appendFileSync(logFile, `${r.stdout}${r.stderr}--- pitbox: docker compose exited with ${r.timedOut ? 'a timeout' : r.code}\n`);
+    const own = [...new Set([...(ownBefore ?? []), ...stack.down])];
+    const kept = stack.running.filter(s => !own.includes(s));
+    const probe = r.code === 0 ? await waitForProbe(async () => (await this.#check(svc))!, 30_000) : {ok: false, detail: `docker compose up exited with ${r.timedOut ? 'a timeout' : r.code}`};
+    // What pitbox started is its own even when the probe then fails: `down` must stop it.
+    this.#set(name, {detached: true, own});
+    if (!probe.ok) return this.#failed(name, probe.detail);
+    const rest = /&&|\|\||;/.test(svc.start ?? '') ? '; the rest of the start command did not run' : '';
+    const state = this.#set(name, {status: 'up', startMs: Date.now() - t0, detail: `started ${stack.down.join(', ')}; kept ${kept.join(', ')} running (not started by pitbox)${rest}`});
+    this.#savePids();
+    return state;
   }
 
   #failed(name: string, detail: string) {
@@ -324,6 +376,15 @@ export class ServiceManager {
       const svc = this.#services[name]!;
       const known = this.#state.get(name);
       let detail: string;
+      const target = known?.own?.length && known.startedAt !== undefined ? composeTarget(svc.start, this.#cwd(svc)) : undefined;
+      if (target && known?.own) {
+        // pitbox started only part of this stack: stop that part, never the containers it found running.
+        const r = await stopServices(target, known.own);
+        detail = `stopped ${known.own.join(', ')}; left the rest running (not started by pitbox)`;
+        if (r.code !== 0) detail += `; stop exited ${r.code}: ${r.stderr.trim().split('\n').pop() ?? ''}`;
+        results.push(this.#set(name, {status: 'stopped', pid: undefined, detached: false, own: undefined, startedAt: undefined, detail}));
+        continue;
+      }
       if (known?.pid !== undefined && (await liveTree(known.pid, known.startedAt ?? 0)).length) {
         this.#set(name, {status: 'stopped'});
         const gone = await killTreeAndWait(known.pid, 8000, known.startedAt ?? 0);
