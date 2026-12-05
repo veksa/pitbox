@@ -32,6 +32,8 @@ export type FlowHost = {
   perf: (reset: boolean, trace?: boolean) => Promise<{data: PerfData; text: string}>;
   /** JS errors the app reported since `since`: a passing flow still mentions them. */
   jsErrors?: (since: number) => Promise<{summary: string; lines: string[]}[]>;
+  /** Where the run says what it does, step by step (the daemon's log): a run that hangs shows the step it hangs on. */
+  log?: (line: string) => void;
 };
 
 export type FlowResult = {
@@ -97,6 +99,8 @@ class StepClock {
   readonly nested: StepTime[] = [];
   #seen = new Map<DeviceUi, Spent>();
   readonly host: FlowHost;
+  /** Whether a step used a device: a run of pauses and tools picks none to read crashes from. */
+  touched = false;
 
   constructor(host: FlowHost) {
     this.host = {...host, ui: async () => {
@@ -151,6 +155,66 @@ class StepClock {
 }
 
 const DEFAULT_EXPECT_SECONDS = 5;
+
+/**
+ * How long one step may take before the run ends with an error instead of waiting on: a device, a runner or an app
+ * that stops answering must not hold a run (and the client waiting on it) for good. A step that names its own time
+ * (`wait … 30`, `sleep 2s`) gets that time and `graceMs`; one that starts or builds something (`open`, `tool`,
+ * `state`, a scroll until) gets `longMs`; any other `defaultMs`. Settable for tests.
+ */
+export const stepTiming = {graceMs: 60_000, defaultMs: 120_000, longMs: 10 * 60_000};
+
+const LONG_STEPS = new Set(['open', 'open!', 'goto', 'as', 'tool', 'state', 'device', 'capture', 'visual', 'perf', 'fill', 'type', 'swipe', 'scroll', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'widget', 'mic', 'camera', 'library', 'call', 'audio', 'location']);
+
+/** A step's time limit in ms; undefined for a step whose own steps are limited (`run`). */
+export const stepLimitMs = (s: Step): number | undefined => {
+  const a = s.args;
+  const last = a[a.length - 1];
+  const own = a.length > 1 && /^\d+(\.\d+)?$/.test(last ?? '') ? Number(last) * 1000 : undefined;
+  switch (s.cmd) {
+    case 'run':
+      return undefined;
+    case 'retry': {
+      const inner = stepLimitMs({...s, cmd: a[1] ?? '', args: a.slice(2)});
+      return inner === undefined ? undefined : inner * Math.max(1, Number(a[0]) || 1);
+    }
+    case 'sleep':
+      try {
+        return sleepMs(a[0]) + stepTiming.graceMs;
+      } catch {
+        return stepTiming.defaultMs;
+      }
+    case 'wait':
+      if (a.length === 1 && /^\d+(\.\d+)?s$/.test(a[0]!)) return Number(a[0]!.slice(0, -1)) * 1000 + stepTiming.graceMs;
+      return Math.max(own ?? 10_000, 0) + stepTiming.graceMs;
+    case 'expect':
+      return (a[0] === 'perf' || a[0] === 'sound' || a[0] === 'silence' || a[0] === 'said' ? stepTiming.longMs : DEFAULT_EXPECT_SECONDS * 1000 + stepTiming.defaultMs);
+    case 'press?':
+      return (own ?? 3000) + stepTiming.defaultMs;
+    default:
+      return LONG_STEPS.has(s.cmd) ? stepTiming.longMs : stepTiming.defaultMs;
+  }
+};
+
+/** A step's work against its limit: the run ends with a clear error at the limit; what was under way is left behind. */
+const withinLimit = async <T>(work: Promise<T>, limitMs: number | undefined, what: string): Promise<T> => {
+  if (limitMs === undefined) return work;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not finish in ${fmtSeconds(limitMs)}: the device, its runner or the app stopped answering (the run was ended, not the device)`)), limitMs);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** A step that needs no device: a run of only these reads no device's crashes at its end. */
+const deviceFree = (s: Step) => s.cmd === 'sleep' || s.cmd === 'tool' || (s.cmd === 'wait' && s.args.length === 1 && /^\d+(\.\d+)?s$/.test(s.args[0]!));
+
+/** How long a failed run spends on the screen, crashes and screenshot it reports: a device that hangs gets no more. */
+const FAILURE_LOOK_MS = 30_000;
 
 const seconds = (s: string | undefined, fallback: number) => {
   const n = s === undefined ? NaN : Number(s);
@@ -518,6 +582,9 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
   const errors = validateFlow(steps);
   if (errors.length) return {ok: false, steps: 0, ms: 0, failed: {line: 0, step: 'validate', error: errors.join('; ')}, notes};
   let done = 0;
+  // Nested flows say only their own steps; the run's start and end come from the outermost one.
+  const log = host.log;
+  if (depth === 0) log?.(`run: ${steps.length} step${steps.length === 1 ? '' : 's'}${from > 0 ? ` from line ${from}` : ''}`);
   const cold: ColdStart = {};
   const started: {step: Step; at: number}[] = [];
   const clock = new StepClock(host);
@@ -533,7 +600,10 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
     const at = clock.start();
     try {
       if (group.length > 1) {
-        await pressFirstShown(clock.host, group).catch((e: Error & {step?: Step}) => {
+        clock.touched = true;
+        const limit = group.reduce((sum, g) => sum + (stepLimitMs(g) ?? 0), 0);
+        log?.(`line ${s.line}: ${group.length} press? steps`);
+        await withinLimit(pressFirstShown(clock.host, group), limit, `the press? steps at line ${s.line}`).catch((e: Error & {step?: Step}) => {
           if (e.step) s = e.step;
           throw e;
         });
@@ -548,8 +618,11 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
         continue;
       }
       if (s.text.includes('${')) s = {...s, args: fillValues(s.args, values)};
-      const inner = await runStep(clock.host, s, notes, depth, cold, values);
+      log?.(`line ${s.line}: ${s.text}`);
+      if (!deviceFree(s)) clock.touched = true;
+      const inner = await withinLimit(runStep(clock.host, s, notes, depth, cold, values), stepLimitMs(s), `line ${s.line} (${s.text})`);
       clock.stop(s, at, inner ?? undefined);
+      log?.(`line ${s.line} done in ${fmtSeconds(Date.now() - at)}`);
       done++;
       if (cold.pending && (s.cmd === 'wait' || s.cmd === 'expect') && s.args[0] !== 'gone') {
         notes.push(coldNote(cold.pending, s));
@@ -558,8 +631,9 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
     } catch (e) {
       clock.stop(s, at);
       const failed: NonNullable<FlowResult['failed']> = {line: s.line, step: s.text, error: (e as Error).message};
+      log?.(`line ${s.line} failed after ${fmtSeconds(Date.now() - at)}: ${failed.error.split('\n')[0]}`);
       if (depth === 0) {
-        try {
+        const look = async () => {
           const ui = await host.ui();
           const crashes = await ui.crashesSince(t0, true);
           if (crashes.length) failed.crashes = crashes;
@@ -568,27 +642,33 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
           const fix = suggestFix(s, failed.error, snap);
           if (fix) failed.fix = `line ${s.line}: ${fix}`;
           failed.screenshot = await host.screenshot(`failed-line-${s.line}`);
-        } catch {
-          // the device itself may be the problem
-        }
+        };
+        // The device itself may be the problem: what it shows is reported only when it answers in time.
+        await withinLimit(look(), FAILURE_LOOK_MS, 'the look at the screen').catch(() => undefined);
       }
+      log?.(`run failed at line ${s.line} in ${fmtSeconds(Date.now() - t0)}`);
       return {ok: false, steps: done, ms: Date.now() - t0, failed, notes, timing: clock.timing()};
     }
   }
   if (cold.pending) notes.push(coldNote(cold.pending));
   // An app that crashed can leave its window on screen a while (a vendor's crash dialog comes first), so the steps
   // after the crash still find what they look for: a crash in the log fails the flow all the same, at its step.
-  if (depth === 0) {
-    const ui = await host.ui().catch(() => undefined);
-    const crashes = ((await ui?.crashesSince(t0, true).catch(() => [])) ?? []).filter(c => c.kind === 'crash' || c.kind === 'native-crash');
+  if (depth === 0 && clock.touched) {
+    const crashLog = async () => {
+      const ui = await host.ui().catch(() => undefined);
+      return (await ui?.crashesSince(t0, true).catch(() => [])) ?? [];
+    };
+    const crashes = (await withinLimit(crashLog(), FAILURE_LOOK_MS, 'the crash log').catch(() => [])).filter(c => c.kind === 'crash' || c.kind === 'native-crash');
     if (crashes.length) {
       const at = [...started].reverse().find(x => x.at <= crashes[0]!.at) ?? started[0]!;
       const failed: NonNullable<FlowResult['failed']> = {line: at.step.line, step: at.step.text, error: 'the app crashed at this step; its window stayed on screen a while, so the steps after it still passed', crashes};
+      log?.(`run failed: the app crashed at line ${at.step.line}`);
       return {ok: false, steps: started.indexOf(at), ms: Date.now() - t0, failed, notes, timing: clock.timing()};
     }
   }
   if (depth === 0 && host.jsErrors) {
-    for (const e of await host.jsErrors(t0).catch(() => [])) notes.push(`! JS error: ${e.summary}`, ...e.lines.slice(0, 3).map(l => `    ${l}`));
+    for (const e of await withinLimit(host.jsErrors(t0), FAILURE_LOOK_MS, 'the JS errors').catch(() => [])) notes.push(`! JS error: ${e.summary}`, ...e.lines.slice(0, 3).map(l => `    ${l}`));
   }
+  if (depth === 0) log?.(`run ok: ${done} step${done === 1 ? '' : 's'} in ${fmtSeconds(Date.now() - t0)}`);
   return {ok: true, steps: done, ms: Date.now() - t0, notes, timing: clock.timing()};
 };

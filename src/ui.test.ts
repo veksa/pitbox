@@ -378,6 +378,52 @@ describe('flows', () => {
     return {host, calls};
   };
 
+  it('ends a run whose step never finishes with an error at the step limit, and bounds the look at the screen after it', async () => {
+    const {stepTiming} = await import('./flows/run.ts');
+    const saved = {...stepTiming};
+    Object.assign(stepTiming, {defaultMs: 200, graceMs: 100, longMs: 300});
+    try {
+      const {host} = fakeHost([['Home']]);
+      const ui = await host.ui();
+      // A runner that stopped answering: neither the press nor the screen ever comes back.
+      Object.assign(ui, {press: () => new Promise(() => undefined), snapshot: () => new Promise(() => undefined)});
+      const lines: string[] = [];
+      const t0 = Date.now();
+      const r = await runFlow({...host, log: l => lines.push(l)}, 'press text=Home\nexpect text=Home');
+      expect(r.ok).toBe(false);
+      expect(r.failed).toMatchObject({line: 1, step: 'press text=Home'});
+      expect(r.failed?.error).toMatch(/^line 1 \(press text=Home\) did not finish in 0\.2s: the device, its runner or the app stopped answering/);
+      expect(r.failed?.screen).toBeUndefined();
+      expect(Date.now() - t0).toBeLessThan(31_000);
+      expect(lines).toEqual(['run: 2 steps', 'line 1: press text=Home', expect.stringMatching(/^line 1 failed after 0\.\ds: line 1 \(press text=Home\) did not finish/), expect.stringMatching(/^run failed at line 1 in /)]);
+    } finally {
+      Object.assign(stepTiming, saved);
+    }
+  }, 40_000);
+
+  it('gives each step a limit from the time it names, a long one to steps that start things, none to a nested run', async () => {
+    const {stepLimitMs, stepTiming} = await import('./flows/run.ts');
+    const limit = (t: string) => stepLimitMs(parseFlow(t)[0]!);
+    expect(limit('wait id=chat 30')).toBe(30_000 + stepTiming.graceMs);
+    expect(limit('wait id=chat')).toBe(10_000 + stepTiming.graceMs);
+    expect(limit('wait 4s')).toBe(4000 + stepTiming.graceMs);
+    expect(limit('sleep 2s')).toBe(2000 + stepTiming.graceMs);
+    expect(limit('press text=Go')).toBe(stepTiming.defaultMs);
+    expect(limit('press? text=Allow 5')).toBe(5000 + stepTiming.defaultMs);
+    expect(limit('open!')).toBe(stepTiming.longMs);
+    expect(limit('tool migrate')).toBe(stepTiming.longMs);
+    expect(limit('retry 3 press text=Go')).toBe(3 * stepTiming.defaultMs);
+    expect(limit('run sign-in')).toBeUndefined();
+  });
+
+  it('logs each step of a run as it starts and ends, and the run with its outcome', async () => {
+    const {host} = fakeHost([['Home'], ['Next']]);
+    const lines: string[] = [];
+    const r = await runFlow({...host, log: l => lines.push(l)}, 'press text=Home\nexpect text=Next');
+    expect(r.ok).toBe(true);
+    expect(lines.map(l => l.replace(/\d+\.\ds/g, 'Ns'))).toEqual(['run: 2 steps', 'line 1: press text=Home', 'line 1 done in Ns', 'line 2: expect text=Next', 'line 2 done in Ns', 'run ok: 2 steps in Ns']);
+  });
+
   it('passes the stricter checks with every example flow', () => {
     const root = path.join(import.meta.dirname, '..', 'examples');
     const flows = fs.readdirSync(root).flatMap(app => {
