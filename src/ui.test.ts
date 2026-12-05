@@ -335,6 +335,16 @@ describe('flows', () => {
     return {host, calls};
   };
 
+  it('passes the stricter checks with every example flow', () => {
+    const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'examples');
+    const flows = fs.readdirSync(root).flatMap(app => {
+      const dir = path.join(app, 'flows');
+      return fs.existsSync(path.join(root, dir)) ? fs.readdirSync(path.join(root, dir)).filter(f => f.endsWith('.flow')).map(f => path.join(dir, f)) : [];
+    });
+    expect(flows.length).toBeGreaterThan(10);
+    for (const f of flows) expect(validateFlow(parseFlow(fs.readFileSync(path.join(root, f), 'utf8'), new Proxy({}, {get: () => 'x'}))), f).toEqual([]);
+  });
+
   it('reads sleep as milliseconds or with a unit, and refuses a duration it would not wait', async () => {
     expect(validateFlow(parseFlow('sleep 1500\nsleep 250ms\nsleep 2s\nsleep 0.5s\nsleep 0'))).toEqual([]);
     expect(validateFlow(parseFlow('sleep 2\nsleep 2sec\nsleep\nsleep 1 s'))).toEqual([
