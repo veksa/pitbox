@@ -690,6 +690,9 @@ export const seenPart = (snap: Snapshot, index: number, area?: TapArea): {limit:
   return {limit, seen: meet(n.b, limit), by};
 };
 
+/** The classes of the system's bars an Apple runner names (`TabBar`, `Toolbar`, `NavigationBar`). */
+const NATIVE_BAR = /^(TabBar|Toolbar|NavigationBar)$/;
+
 /**
  * Where a tap reaches a node: its centre, or the point of it nearest the centre that nothing covers when something
  * painted over it (a floating button, an overlay, a window above) owns the centre. `coveredBy` names the cover.
@@ -758,9 +761,17 @@ export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: num
   // lists in reading order, and a sheet's button is listed before the step's button it is drawn over. Such a cover
   // is a guess: a press scrolls the target out from under it when it can, and never refuses over it.
   const later = (m: UiNode, j: number) => m.w === n.w && m.z === undefined && n.z === undefined && j > index && interactive(m) && !has(m, 's');
+  // A native bar (a tab bar, a toolbar, a navigation bar) is drawn by the system over the content of its screen, a
+  // floating tab bar too: listed after the target, the bar and its controls cover it for certain, not as a guess. A
+  // sheet presented over the bar is listed after it, so the sheet's buttons are not taken for covered by it.
+  const inBar = (j: number) => [...chain(j)].some(k => NATIVE_BAR.test(snap.nodes[k]?.c ?? ''));
+  const targetInBar = inBar(index);
+  const bar = (m: UiNode, j: number) => !targetInBar && m.w === n.w && m.z === undefined && n.z === undefined && j > index && !has(m, 's') && (interactive(m) || NATIVE_BAR.test(m.c)) && inBar(j);
   const covers = snap.nodes
-    .map((m, j) => ({m, j}))
-    .filter(({m, j}) => (above(m) ? drawn(m) : later(m, j)) && meets(m.b, n.b) && !mine.has(j) && !chain(j).has(index));
+    .map((m, j) => ({m, j, sure: above(m) || bar(m, j)}))
+    .filter(({m, j}) => (above(m) ? drawn(m) : later(m, j) || bar(m, j)) && meets(m.b, n.b) && !mine.has(j) && !chain(j).has(index))
+    // The smallest first: the tab under the centre names the cover, not the bar around it.
+    .sort((a, b) => (a.m.b[2] - a.m.b[0]) * (a.m.b[3] - a.m.b[1]) - (b.m.b[2] - b.m.b[0]) * (b.m.b[3] - b.m.b[1]));
   if (!covers.length) return c;
   const inside = (x: number, y: number) => covers.find(({m}) => x >= m.b[0] && x < m.b[2] && y >= m.b[1] && y < m.b[3]);
   const cover = inside(c.x, c.y);
@@ -768,13 +779,13 @@ export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: num
   const ref = snap.refOf.get(cover.j);
   const coveredBy = (ref && snap.lines.find(l => l.startsWith(`${ref} `))) || `${cover.m.c}${cover.m.t || cover.m.d ? ` "${cover.m.t ?? cover.m.d}"` : ''}`;
   const free = grid().find(p => !inside(p.x, p.y) && within(limit, p.x, p.y));
-  return {...(free ?? c), coveredBy, cover: cover.m.b, ...(above(cover.m) ? {} : {guess: true as const})};
+  return {...(free ?? c), coveredBy, cover: cover.m.b, ...(cover.sure ? {} : {guess: true as const})};
 };
 
 /**
  * A drag that moves a node out from under what covers it, inside the scroller that holds it: up when the cover is in
- * the lower half of the node, down otherwise. Starts and ends inside the scroller and off the cover; none when the
- * node is in no vertical scroller or the scroller has no room for the drag.
+ * the lower half of the node, down otherwise, and the other way when that one has no room. Starts and ends inside
+ * the scroller and off the cover; none when the node is in no vertical scroller or the scroller has no room for it.
  */
 export const outFromUnder = (snap: Snapshot, index: number, cover: Bounds): {x1: number; y1: number; x2: number; y2: number} | undefined => {
   const n = snap.nodes[index]!;
@@ -785,15 +796,19 @@ export const outFromUnder = (snap: Snapshot, index: number, cover: Bounds): {x1:
   const [sx1, sy1, sx2, sy2] = sc.b;
   const margin = Math.max(8, Math.round((n.b[3] - n.b[1]) / 2));
   const x = Math.round((Math.max(sx1, n.b[0]) + Math.min(sx2, n.b[2])) / 2);
-  const up = (cover[1] + cover[3]) / 2 >= (n.b[1] + n.b[3]) / 2;
-  if (up) {
+  const dragUp = () => {
     const y1 = Math.min(sy2, cover[1]) - 10;
     const y2 = Math.max(sy1 + 10, y1 - (n.b[3] - cover[1]) - margin);
     return y1 - y2 > 10 ? {x1: x, y1, x2: x, y2} : undefined;
-  }
-  const y1 = Math.max(sy1, cover[3]) + 10;
-  const y2 = Math.min(sy2 - 10, y1 + (cover[3] - n.b[1]) + margin);
-  return y2 - y1 > 10 ? {x1: x, y1, x2: x, y2} : undefined;
+  };
+  const dragDown = () => {
+    const y1 = Math.max(sy1, cover[3]) + 10;
+    const y2 = Math.min(sy2 - 10, y1 + (cover[3] - n.b[1]) + margin);
+    return y2 - y1 > 10 ? {x1: x, y1, x2: x, y2} : undefined;
+  };
+  // The other way when there is no room for the first: a node wholly under a bar taller than it (a floating tab bar
+  // over a list's last row) has its centre above the bar's, and below the bar is only the screen's edge.
+  return (cover[1] + cover[3]) / 2 >= (n.b[1] + n.b[3]) / 2 ? (dragUp() ?? dragDown()) : (dragDown() ?? dragUp());
 };
 
 /**

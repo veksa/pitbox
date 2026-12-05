@@ -966,6 +966,60 @@ describe('a target under a control listed after it, in a tree with no painting o
     expect(res.note).toMatch(/may be under .*Calls.*a guess/);
   });
 
+  // A native floating tab bar, listed after the screen's content as UIKit lists it: its tabs are drawn over the content.
+  const tabBar = (nodes: UiNode[]): UiNode[] => {
+    const at = nodes.length;
+    return [...nodes, {p: -1, w: 0, c: 'TabBar', b: [20, 700, 380, 790]}, {p: at, w: 0, c: 'Button', b: [20, 700, 200, 790], t: 'Cases', f: 'c'}, {p: at, w: 0, c: 'Button', b: [200, 700, 380, 790], t: 'Settings', f: 'c'}];
+  };
+  const tabRunner = (nodes: () => UiNode[], onSwipe?: (dy: number) => void) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap' || cmd === 'swipe') calls.push(`${cmd} ${args.x ?? args.x1},${args.y ?? args.y1}${cmd === 'swipe' ? `→${args.y2}` : ''}`);
+        if (cmd === 'swipe') onSwipe?.(Number(args.y1) - Number(args.y2));
+        if (cmd === 'tree') return {windows: app, nodes: nodes()};
+        if (cmd === 'info') return {width: 400, height: 800, platform: 'ios'};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+  };
+
+  it("is refused under a native tab bar's tab, never pressed through to the tab", async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const open: UiNode = {p: -1, w: 0, c: 'Button', b: [60, 720, 160, 770], id: 'sheet-open', t: 'Open', f: 'c'};
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    const at = tapPoint(buildSnapshot(app, tabBar([open])), 0);
+    expect(at.coveredBy).toMatch(/Cases/);
+    expect(at.guess).toBeUndefined();
+    const r = tabRunner(() => tabBar([open]));
+    await expect(new DeviceUi(r as never).press('id=sheet-open')).rejects.toThrow(/"id=sheet-open" is under .*Cases.*: a tap there would press it instead/);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('is scrolled out from under a native tab bar in its list, then pressed', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    let top = 730;
+    const r = tabRunner(() => tabBar([list, {...save(top), p: 0}]), dy => (top -= dy));
+    const res = await new DeviceUi(r as never).press('text=Save');
+    expect(r.calls[0]).toMatch(/^swipe /);
+    expect(Number(r.calls.at(-1)!.split(',')[1])).toBeLessThan(700);
+    expect(res.note).toMatch(/scrolled the target out from under .*Settings/);
+  });
+
+  it("is pressed in a sheet presented over the tab bar, and a bar's own tab is pressed", async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    // The sheet is listed after the tab bar it is drawn over.
+    const bar = tabBar([]);
+    const sheet: UiNode[] = [{p: -1, w: 0, c: 'Other', b: [0, 400, 400, 800]}, {p: 3, w: 0, c: 'Button', b: [40, 710, 360, 770], t: 'Done', f: 'c'}];
+    expect(tapPoint(buildSnapshot(app, [...bar, ...sheet]), 4).coveredBy).toBeUndefined();
+    const r = tabRunner(() => tabBar([]));
+    await new DeviceUi(r as never).press('text=Cases');
+    expect(r.calls).toEqual(['tap 110,745']);
+  });
+
   it('is pressed in a sheet drawn over a step, its button listed before the step\'s', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     // Reading order: the sheet's Cancel sits higher, so it is listed before the step's Next it is drawn over.
