@@ -24,6 +24,7 @@ body{font-family:sans-serif;margin:0} .row{height:120px;border-bottom:1px solid 
 <p data-testid="status"></p>
 <button data-testid="later" onclick="fetch('/later').then(r => r.text()).then(t => { document.querySelector('[data-testid=status]').textContent = t; })">Load later</button>
 <a href="/second" data-testid="next">Next page</a>
+<a href="/second" data-testid="tab" target="_blank">Second in a tab</a>
 ${Array.from({length: 20}, (_, i) => `<div class="row">Row ${i + 1}</div>`).join('')}
 <script>
 async function go(){
@@ -78,7 +79,7 @@ beforeAll(async () => {
       res.setHeader('content-type', 'text/html').end(bootPage);
     else if (req.url === '/boot.js') setTimeout(() => res.setHeader('content-type', 'text/javascript').end(bootScript), 400);
     else if (req.url === '/session') setTimeout(() => res.end('ok'), 300);
-    else if (req.url === '/second') res.end('<!doctype html><title>Second</title><h2 data-testid="second">Second page</h2><button onclick="boom()">Break</button><button onclick="setTimeout(() => location.reload(), 30)">Reload</button>');
+    else if (req.url === '/second') res.end('<!doctype html><title>Second</title><h2 data-testid="second">Second page</h2><button onclick="boom()">Break</button><button onclick="setTimeout(() => location.reload(), 30)">Reload</button><button onclick="window.close()">Close tab</button>');
     else res.setHeader('content-type', 'text/html').end(page);
   });
   await new Promise<void>(r => server.listen(port, '127.0.0.1', () => r()));
@@ -134,6 +135,15 @@ describe('a web app as a device', () => {
   it("answers a press with what its request brought, though the request outlasts the watch for a late change", {timeout: 30_000}, async () => {
     const r = await ui.press('id=later');
     expect(r.diff.lines.some(l => /Loaded later/.test(l))).toBe(true);
+  });
+
+  it('follows a tab the page opened, and comes back when it closes', {timeout: 30_000}, async () => {
+    const r = await ui.press('id=tab');
+    expect(r.note).toMatch(/opened a new tab/);
+    await ui.wait('id=second', {timeoutMs: 5000});
+    const back = await ui.press('text=Close tab');
+    expect(back.note).toMatch(/the tab closed: back on/);
+    await ui.wait('id=submit', {timeoutMs: 5000});
   });
 
   it('scrolls to a target and reads the screen as a grid for visual checks', {timeout: 60_000}, async () => {

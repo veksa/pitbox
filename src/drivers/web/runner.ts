@@ -519,7 +519,10 @@ export class WebRunner {
     if (this.cfg.browser === 'firefox') delete (opts as Partial<WebContextOptions>).isMobile;
     this.#context = await this.#browser.newContext({...opts, acceptDownloads: true, ...(storageState ? {storageState} : {})});
     // Every page of the context, popups and new tabs included, saves its downloads.
-    this.#context.on('page', (p: Pw) => p.on('download', (d: Pw) => this.#download(d)));
+    this.#context.on('page', (p: Pw) => {
+      p.on('download', (d: Pw) => this.#download(d, p));
+      void this.#follow(p);
+    });
     // Requests an action starts: what they bring shows after they end, so a settle waits for them (`inflight`).
     this.#inflight.clear();
     this.#context.on('request', (r: Pw) => {
@@ -533,6 +536,41 @@ export class WebRunner {
 
   async #newPage(): Promise<Pw> {
     const page = await this.#context.newPage();
+    this.#watch(page);
+    this.#page = page;
+    this.#cdp = undefined;
+    return page;
+  }
+
+  /**
+   * A tab the page in use opened (a `target=_blank` link, `window.open`, a sign-in or payment popup): actions go to
+   * it from now on, and back to its opener when it closes. Both are told in the next action's note.
+   */
+  async #follow(p: Pw) {
+    const opener = await p.opener().catch(() => null);
+    const prev = this.#page;
+    if (!opener || !prev || opener !== prev) return;
+    this.#watch(p);
+    this.#page = p;
+    this.#cdp = undefined;
+    this.#loadedAt = Date.now();
+    const url = String(p.url());
+    this.#notice(`opened a new tab${url && url !== 'about:blank' ? ` ${shortUrl(url)}` : ''}: actions go to it until it closes`);
+    p.once('close', () => {
+      if (this.#page !== p || prev.isClosed()) return;
+      this.#page = prev;
+      this.#cdp = undefined;
+      this.#notice(`the tab closed: back on ${shortUrl(String(prev.url()))}`);
+    });
+  }
+
+  #notice(s: string) {
+    this.notices.push(s);
+    if (this.notices.length > 20) this.notices.shift();
+  }
+
+  /** The page's errors, dialogs, loads and console, listened to before it loads anything. */
+  #watch(page: Pw) {
     // Listened to before the page loads anything, so the console of the first load is kept too. Chromium reports
     // a promise rejected with no handler as a page error as well.
     page.on('pageerror', (err: Error) => {
@@ -551,9 +589,6 @@ export class WebRunner {
       const at = m.location?.() as {url?: string; lineNumber?: number; columnNumber?: number} | undefined;
       this.#log(consoleLevel(type), String(m.text()), at?.url ? `${shortUrl(at.url)}:${(at.lineNumber ?? 0) + 1}:${(at.columnNumber ?? 0) + 1}` : undefined);
     });
-    this.#page = page;
-    this.#cdp = undefined;
-    return page;
   }
 
   /** How dialogs are answered now: `accept`, `dismiss`, or `accept <text>` for a prompt(). */
@@ -572,8 +607,7 @@ export class WebRunner {
     const text = mode.startsWith('accept ') ? mode.slice(7) : undefined;
     const message = String(d.message() ?? '').replace(/\s+/g, ' ').slice(0, 120);
     await (accept ? d.accept(text) : d.dismiss()).catch(() => undefined);
-    this.notices.push(`${d.type()} ${JSON.stringify(message)} ${accept ? 'accepted' : 'dismissed'}${accept ? '' : ' (settings dialogs=accept to accept)'}`);
-    if (this.notices.length > 20) this.notices.shift();
+    this.#notice(`${d.type()} ${JSON.stringify(message)} ${accept ? 'accepted' : 'dismissed'}${accept ? '' : ' (settings dialogs=accept to accept)'}`);
   }
 
   #log(l: WebConsoleEntry['l'], m: string, from?: string) {
@@ -587,7 +621,9 @@ export class WebRunner {
   }
 
   /** A download the page started: saved under the state folder by its suggested name (a repeated name gets -2, -3). */
-  #download(d: Pw) {
+  #download(d: Pw, from?: Pw) {
+    // A tab opened only to download (a `target=_blank` link to a file) stays blank: closed, so actions go back.
+    if (from && from === this.#page && String(from.url()) === 'about:blank') void from.close().catch(() => undefined);
     const t0 = Date.now();
     const name = String(d.suggestedFilename() || 'download').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
     const rec: WebDownload = {n: ++this.#downloadSeq, name, url: shortUrl(String(d.url())), at: t0, state: 'saving'};
