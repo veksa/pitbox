@@ -2,6 +2,7 @@
 // `am instrument` (detached on the device, shared by every pitbox daemon there), forwards its port, and keeps one
 // connection with a request queue. A dead runner (the device rebooted) is restarted on the next call.
 
+import {WebViewIds} from './webview.ts';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -68,10 +69,22 @@ export class AndroidRunner {
   #nextId = 1;
   readonly #pending = new Map<number, Pending>();
   #starting?: Promise<void>;
+  /** The ids of pages in debuggable WebViews, given to their nodes in each tree. */
+  readonly #webIds: WebViewIds;
 
   constructor(driver: AndroidDriver, serial: string) {
     this.#driver = driver;
     this.serial = serial;
+    this.#webIds = new WebViewIds({
+      shell: c => driver.shell(serial, c, 5000),
+      forward: async socket => {
+        const r = await driver.adb(['forward', 'tcp:0', `localabstract:${socket}`], serial, {timeoutMs: 5000});
+        const port = Number(r.stdout.trim());
+        if (r.code !== 0 || !port) throw new AndroidError(`adb forward to ${socket} failed: ${(r.stderr || r.stdout).trim()}`);
+        return port;
+      },
+      unforward: async port => void (await driver.adb(['forward', '--remove', `tcp:${port}`], serial, {timeoutMs: 5000})),
+    });
   }
 
   get alive() {
@@ -250,7 +263,11 @@ export class AndroidRunner {
       await new Promise(r => setTimeout(r, TRANSITION_PAUSE_MS));
       answer = await this.#send<T>(cmd, args, timeoutMs);
     }
-    if (!deadTree(cmd, answer)) return answer;
+    if (!deadTree(cmd, answer)) {
+      // A page's ids are a bonus to the tree: a WebView that does not answer leaves it as the runner read it.
+      if (cmd === 'tree') await this.#webIds.enrich(answer as never).catch(() => 0);
+      return answer;
+    }
     // Useless to every daemon connected to it, so restarting it cuts nobody off from anything that works.
     this.#teardown();
     await machineLock(`runner-${leaseKey('android', this.serial)}`, () => this.#launch());
@@ -274,6 +291,7 @@ export class AndroidRunner {
 
   /** Leaves the runner running: other daemons may be using it, and the next start reuses it. */
   async stop() {
+    await this.#webIds.stop();
     this.#teardown();
   }
 }

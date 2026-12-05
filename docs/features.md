@@ -75,7 +75,8 @@ compact text.
 
 - **The screen as short lines with refs** (`@e3 button "Sign in"`), not a dump of the accessibility tree. On Android a
   field's error is on its line (`field "R2D2" error "Letters only"`) and a toast is read in a window of its own while it
-  shows (both found by `text=`); the nodes of a WebView's page count as on screen though Chromium says they are not.
+  shows (both found by `text=`); the nodes of a WebView's page count as on screen though Chromium says they are not, and in a debuggable
+  WebView (a debug build of a hybrid app) they get the page's test ids (`data-testid`, `id`) through its DevTools.
   On iOS the app actually in front is read when it is not the project's (Safari after a link, Settings), an in-app
   browser or photo picker that iOS 26 draws in another process is read with the app, and a view tree too deep for
   one XCUITest snapshot is read in pieces.

@@ -1,0 +1,7 @@
+# A page in a WebView: its test ids come from the WebView's DevTools, which the accessibility tree does not report.
+open pitboxexample://web
+wait id=web_press 20
+press id=web_press
+expect text="Pressed in the web view"
+fill id=web_name Ada
+expect text="Ada"

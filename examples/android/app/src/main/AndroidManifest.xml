@@ -26,6 +26,14 @@
                 <data android:scheme="pitboxexample" android:host="detail" />
             </intent-filter>
         </activity>
+        <activity android:name=".WebActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pitboxexample" android:host="web" />
+            </intent-filter>
+        </activity>
         <activity android:name=".MediaActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
