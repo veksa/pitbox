@@ -693,6 +693,9 @@ export const seenPart = (snap: Snapshot, index: number, area?: TapArea): {limit:
 /** The classes of the system's bars an Apple runner names (`TabBar`, `Toolbar`, `NavigationBar`). */
 const NATIVE_BAR = /^(TabBar|Toolbar|NavigationBar)$/;
 
+/** The tallest a system bar is drawn, in points: a floating tab bar with its labels at the largest text size. */
+const MAX_BAR_HEIGHT = 160;
+
 /**
  * Where a tap reaches a node: its centre, or the point of it nearest the centre that nothing covers when something
  * painted over it (a floating button, an overlay, a window above) owns the centre. `coveredBy` names the cover.
@@ -766,7 +769,10 @@ export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: num
   // sheet presented over the bar is listed after it, so the sheet's buttons are not taken for covered by it.
   const inBar = (j: number) => [...chain(j)].some(k => NATIVE_BAR.test(snap.nodes[k]?.c ?? ''));
   const targetInBar = inBar(index);
-  const bar = (m: UiNode, j: number) => !targetInBar && m.w === n.w && m.z === undefined && n.z === undefined && j > index && !has(m, 's') && (interactive(m) || NATIVE_BAR.test(m.c)) && inBar(j);
+  // The bar itself counts only as tall as a bar is: a hidden one (the keyboard's toolbar while no keyboard shows) can
+  // report a frame over the whole screen, and nothing is drawn there. Its controls still count.
+  const barLike = (m: UiNode) => NATIVE_BAR.test(m.c) && m.b[3] - m.b[1] <= MAX_BAR_HEIGHT;
+  const bar = (m: UiNode, j: number) => !targetInBar && m.w === n.w && m.z === undefined && n.z === undefined && j > index && !has(m, 's') && (interactive(m) || barLike(m)) && inBar(j);
   const covers = snap.nodes
     .map((m, j) => ({m, j, sure: above(m) || bar(m, j)}))
     .filter(({m, j}) => (above(m) ? drawn(m) : later(m, j) || bar(m, j)) && meets(m.b, n.b) && !mine.has(j) && !chain(j).has(index))

@@ -986,6 +986,15 @@ describe('a target under a control listed after it, in a tree with no painting o
     };
   };
 
+  it('is pressed under a hidden toolbar that reports a frame over the whole screen', async () => {
+    // The keyboard's toolbar while no keyboard shows: listed after the content, its frame the screen, nothing drawn.
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    const submit: UiNode = {p: -1, w: 0, c: 'Button', b: [20, 440, 380, 500], id: 'submit', t: 'Sign in', f: 'c'};
+    const at = tapPoint(buildSnapshot(app, [submit, {p: -1, w: 0, c: 'Toolbar', b: [0, 0, 400, 800]}]), 0);
+    expect(at.coveredBy).toBeUndefined();
+    expect(at).toMatchObject({x: 200, y: 470});
+  });
+
   it("is refused under a native tab bar's tab, never pressed through to the tab", async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const open: UiNode = {p: -1, w: 0, c: 'Button', b: [60, 720, 160, 770], id: 'sheet-open', t: 'Open', f: 'c'};
