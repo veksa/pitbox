@@ -256,6 +256,26 @@ describe('snapshot', () => {
     expect(Date.now() - t0).toBeLessThan(2000);
   });
 
+  it('proves the selector it records for a repeated text with a line break or quotes in it', () => {
+    const replies = repeatedReplies(2);
+    // The second copy of "Option 1": a JSON-quoted text with its line break, narrowed by its place.
+    expect(selectorFor(replies, 6)).toBe('text="🤷 Option 1,\\nnever studied it" [2]');
+    expect(resolveTarget(replies, 'text="🤷 Option 1,\\nnever studied it" [2]').index).toBe(6);
+    const quoted = buildSnapshot(windows, [
+      {p: -1, w: 1, c: 'FrameLayout', b: [0, 0, 1080, 2400]},
+      {p: 0, w: 1, c: 'Button', b: [0, 100, 1080, 200], t: 'Say "hi"', f: 'c'},
+    ]);
+    expect(resolveTarget(quoted, 'text="Say \\"hi\\""').ref).toBe('@e1');
+  });
+
+  it('takes a quoted value of text~= as it takes one of text=, and a stray quote as before', () => {
+    expect(resolveTarget(snap, 'text~="Get start"').ref).toBe('@e2');
+    expect(resolveTarget(snap, "text~='get start'").ref).toBe('@e2');
+    expect(resolveTarget(snap, 'text="Get started"').ref).toBe('@e2');
+    expect(resolveTarget(snap, 'text~="Get start').ref).toBe('@e2');
+    expect(() => resolveTarget(snap, 'text~="Get going"')).toThrow(/^nothing matches "text~="Get going""/);
+  });
+
   it('misses without a hint when only asked whether a selector matches', () => {
     expect(() => resolveTarget(snap, 'id=getStarted', {hint: false})).toThrow(/^nothing matches "id=getStarted"$/);
   });

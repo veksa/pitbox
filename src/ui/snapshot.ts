@@ -437,6 +437,26 @@ const hasState = (n: UiNode, state: string): boolean => {
   }
 };
 
+/**
+ * A selector's value without its quotes. A double-quoted value is read as JSON, so the selectors pitbox writes
+ * (`text="Line one\nline two"`, `text="Say \"hi\""`, from JSON.stringify) find the node they were made from; `=` and
+ * `~=` alike. A value that is not a quoted pair loses a stray quote at either end, as before.
+ */
+export const unquoteValue = (raw: string): string => {
+  const s = raw.trim();
+  if (s.length >= 2 && s[0] === '"' && s.endsWith('"')) {
+    try {
+      const v: unknown = JSON.parse(s);
+      if (typeof v === 'string') return v;
+    } catch {
+      // not JSON: the quotes go as they are
+    }
+    return s.slice(1, -1);
+  }
+  if (s.length >= 2 && s[0] === "'" && s.endsWith("'")) return s.slice(1, -1);
+  return s.replace(/^["']|["']$/g, '');
+};
+
 /** A `/…/` value as a case-insensitive regular expression, undefined for plain words. */
 const regexOf = (raw: string): RegExp | undefined => {
   const r = /^\/(.+)\/$/s.exec(raw.trim());
@@ -569,7 +589,7 @@ const baseHits = (snap: Snapshot, sel: string, whole: string, hint: boolean): {n
   if (m) {
     const [, field, op, raw] = m;
     const re = op === '~=' ? regexOf(raw!) : undefined;
-    const v = lower(raw!.replace(/^["']|["']$/g, ''));
+    const v = lower(unquoteValue(raw!));
     const by = (get: (n: UiNode, i: number) => string) =>
       re ? (n: UiNode, i: number) => re.test(get(n, i)) : op === '=' ? (n: UiNode, i: number) => get(n, i) === v : (n: UiNode, i: number) => get(n, i).includes(v);
     match = by((n, i) => lower(field === 'id' ? n.id : field === 'text' ? quoted(n, i) : n.d));
@@ -583,14 +603,14 @@ const baseHits = (snap: Snapshot, sel: string, whole: string, hint: boolean): {n
     // separate description; its value goes to the label slot): `label=` finds it there when no label matches.
     if (field === 'label' && !snap.nodes.some(match)) match = by(n => lower(n.t));
   } else {
-    const v = lower(sel.replace(/^["']|["']$/g, ''));
+    const v = lower(unquoteValue(sel));
     const exact = (n: UiNode, i: number) => lower(n.id) === v || lower(quoted(n, i)) === v || lower(n.d) === v;
     match = snap.nodes.some(exact) ? exact : (n, i) => lower(quoted(n, i)).includes(v) || lower(n.d).includes(v) || lower(n.id).includes(v);
   }
   // An exact text or label (or bare words) naming a system alert's button in English matches that button in any
   // language: `press? text="Allow"` answers a permission request on a device set to another language.
   const asked = m ? (m[2] === '=' && m[1] !== 'id' ? m[3]! : undefined) : sel;
-  const button = asked === undefined ? undefined : ALERT_BUTTONS.get(apostrophes(lower(asked.replace(/^["']|["']$/g, ''))));
+  const button = asked === undefined ? undefined : ALERT_BUTTONS.get(apostrophes(lower(unquoteValue(asked))));
   const alertButton = (n: UiNode, i: number) =>
     !!button && inSystemAlert(snap, n) && (button.ids.includes(n.id ?? '') || [quoted(n, i), n.t, n.d].some(s => s !== undefined && button.words.includes(apostrophes(lower(s)))));
   const hits = snap.nodes.map((n, i) => ({n, i})).filter(({n, i}) => match(n, i) || alertButton(n, i));
@@ -897,7 +917,7 @@ export const closest = (snap: Snapshot, selector: string, limit = 3): Candidate[
   if (/^@e\d+$/.test(sel) || /^\d+\s*,\s*\d+$/.test(sel)) return [];
   const m = /^(id|text|label)~?=(.*)$/s.exec(sel);
   const field = m?.[1] ?? 'any';
-  const want = (m ? m[2]! : sel).replace(/^["']|["']$/g, '');
+  const want = unquoteValue(m ? m[2]! : sel);
   if (!want.trim()) return [];
   const out: Candidate[] = [];
   for (const [index, ref] of snap.refOf) {

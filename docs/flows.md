@@ -79,6 +79,7 @@ Steps that act on the screen take a selector:
 | `540,1200` | a point in screen pixels |
 | `@e12` | a ref from the last snapshot (interactive use; flows should not rely on refs) |
 | `text~=/Order #\d+/` | a regular expression between slashes after `~=` (any field, any case): counters, prices, dates |
+| `text~="From scratch"` · `text="Say \"hi\""` | a quoted value, after `=` or `~=` alike: the quotes are not part of it, and a double-quoted one is read as a JSON string (`\"`, `\n`) — the form of the selectors pitbox records |
 
 A selector can be narrowed, in the brackets a line shows and with one relation to another selector:
 
