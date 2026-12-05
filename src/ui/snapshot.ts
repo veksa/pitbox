@@ -194,6 +194,7 @@ const role = (n: UiNode): string => {
   const c = n.c.toLowerCase();
   if (has(n, 'e') || c.includes('edittext')) return 'field';
   if (has(n, 'x') || has(n, 'X') || /checkbox|switch|toggle|radio/.test(c)) return 'check';
+  if (c === 'select') return 'select';
   if (c.includes('button')) return 'button';
   if (has(n, 's') || /scroll|recycler|listview|pager|gridview/.test(c)) return 'list';
   if (c.includes('image')) return has(n, 'c') ? 'button' : 'image';

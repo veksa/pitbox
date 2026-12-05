@@ -280,12 +280,14 @@ function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
     const testId = el.getAttribute('data-testid') ?? el.getAttribute('data-test') ?? el.getAttribute('data-test-id');
     // Ids a framework generates (React's useId: `:r0:`, `«r0»`, `_r_0_`) change between renders and name nothing.
     const domId = el.id && !/[:«]|^_r_\w*_$/.test(el.id) ? el.id : '';
-    const fieldLabel = (editable || checkable || tag === 'SELECT') && (el as HTMLInputElement).labels?.length ? clean((el as HTMLInputElement).labels![0]!.textContent) : '';
+    // A label around its control says the control's own text too (a select's options): only the rest is the label.
+    const labelEl = (editable || checkable || tag === 'SELECT') ? (el as HTMLInputElement).labels?.[0] : undefined;
+    const fieldLabel = labelEl ? clean(labelEl.contains(el) ? (labelEl.textContent ?? '').replace(el.textContent ?? '', '') : labelEl.textContent) : '';
     const label = clean(el.getAttribute('aria-label') ?? (tag === 'IMG' ? el.getAttribute('alt') : null) ?? el.getAttribute('title')) || fieldLabel;
     const interactive = clickable || editable || checkable || scrollable;
     let me = parent;
     if (onScreen && (interactive || own || label || testId || (tag === 'IMG' && r.width >= 24))) {
-      const c = editable ? 'EditText' : checkable ? 'CheckBox' : scrollable && !clickable ? 'ScrollView' : clickable ? 'Button' : tag === 'IMG' || tag === 'svg' || role === 'img' ? 'Image' : own ? 'TextView' : 'View';
+      const c = editable ? 'EditText' : checkable ? 'CheckBox' : tag === 'SELECT' ? 'Select' : scrollable && !clickable ? 'ScrollView' : clickable ? 'Button' : tag === 'IMG' || tag === 'svg' || role === 'img' ? 'Image' : own ? 'TextView' : 'View';
       const node: any = {p: parent, w: 0, c, b: [Math.round(Math.max(0, r.left)), Math.round(Math.max(0, r.top)), Math.round(Math.min(vw, r.right)), Math.round(Math.min(vh, r.bottom))]};
       if (testId || domId) node.id = testId || domId;
       if (editable) {
@@ -293,6 +295,10 @@ function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
         if (v) node.t = type === 'password' ? '•'.repeat(Math.min(v.length, 12)) : v;
         const ph = el.getAttribute('placeholder');
         if (ph) node.h = ph;
+      } else if (tag === 'SELECT') {
+        // What it shows is the chosen option, which the browser draws outside the page's tree.
+        const chosen = clean((el as HTMLSelectElement).selectedOptions?.[0]?.text);
+        if (chosen) node.t = chosen;
       } else if (own) node.t = own;
       else if (tag === 'INPUT' && input.value && ['button', 'submit', 'reset'].includes(type)) node.t = input.value;
       if (label && label !== node.t) node.d = label;
@@ -310,10 +316,20 @@ function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
       me = out.length;
       index.set(el, me);
       out.push(node);
+      if (scrollable) scrollBar(el, me, node.b);
     }
     for (const child of Array.from(el.children)) visit(child, me);
     if ((el as HTMLElement).shadowRoot) for (const child of Array.from((el as HTMLElement).shadowRoot!.children)) visit(child, me);
   };
+  // How far a scroller goes, in the words of an iOS scroll indicator, which the snapshot shows on the scroller's
+  // line (`[3 pages 40%]`): the agent sees how much is left below without scrolling to find out.
+  function scrollBar(el: Element, parent: number, b: number[]) {
+    const h = el === doc ? vh : el.clientHeight;
+    const pages = Math.ceil(el.scrollHeight / Math.max(1, h) - 0.05);
+    if (pages < 2) return;
+    const pct = Math.round((el.scrollTop / Math.max(1, el.scrollHeight - h)) * 100);
+    out.push({p: parent, w: 0, c: 'Other', b: [b[2]! - 1, b[1]!, b[2]!, b[3]!], t: `Vertical scroll bar, ${pages} pages`, d: `${Math.min(100, Math.max(0, pct))}%`});
+  }
   // The page itself scrolls: its scroller is the root node, as an app's main list would be.
   const doc = document.scrollingElement ?? document.documentElement;
   const pageScrolls = doc.scrollHeight > vh + 1;
@@ -321,6 +337,7 @@ function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
   if (pageScrolls) {
     out.push({p: -1, w: 0, c: 'ScrollView', b: [0, 0, vw, vh], f: 's'});
     root = 0;
+    scrollBar(doc, 0, [0, 0, vw, vh]);
   }
   for (const child of Array.from(document.body?.children ?? [])) visit(child, root);
   return {windows: [{type: 'app', title: document.title, pkg: location.host || location.href}], nodes: out};
@@ -942,6 +959,20 @@ export class WebRunner {
           (a: {text: string; append: boolean}) => {
             const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | HTMLElement | null;
             if (!el) return false;
+            if (el.tagName === 'SELECT') {
+              // A choice, by what an option says (any case), then by its value, then by the one option containing it.
+              const sel = el as unknown as HTMLSelectElement;
+              const opts = Array.from(sel.options);
+              const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+              const want = norm(a.text);
+              const containing = opts.filter(o => norm(o.text).includes(want));
+              const o = opts.find(o => norm(o.text) === want) ?? opts.find(o => o.value === a.text) ?? (containing.length === 1 ? containing[0] : undefined);
+              if (!o) return {options: opts.map(o => o.text.replace(/\s+/g, ' ').trim()).slice(0, 12), many: containing.length > 1};
+              sel.value = o.value;
+              sel.dispatchEvent(new Event('input', {bubbles: true}));
+              sel.dispatchEvent(new Event('change', {bubbles: true}));
+              return true;
+            }
             if ('value' in el) {
               const proto = Object.getPrototypeOf(el);
               const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
@@ -962,6 +993,10 @@ export class WebRunner {
           },
           {text, append: !!args.append},
         );
+        if (typeof set === 'object' && set) {
+          const o = set as {options: string[]; many: boolean};
+          throw new WebError(`${o.many ? 'more than one option says' : 'no option says'} ${JSON.stringify(text)}: ${o.options.map(x => JSON.stringify(x)).join(', ')}`);
+        }
         return {set};
       }
       case 'screenshot': {

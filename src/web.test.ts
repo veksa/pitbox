@@ -22,6 +22,7 @@ body{font-family:sans-serif;margin:0} .row{height:120px;border-bottom:1px solid 
   <button data-testid="submit">Sign in</button>
 </form>
 <p data-testid="status"></p>
+<label>Country <select data-testid="country"><option value="ca">Canada</option><option value="de">Germany</option><option value="dk">Denmark</option></select></label>
 <button data-testid="later" onclick="fetch('/later').then(r => r.text()).then(t => { document.querySelector('[data-testid=status]').textContent = t; })">Load later</button>
 <a href="/second" data-testid="next">Next page</a>
 <a href="/second" data-testid="tab" target="_blank">Second in a tab</a>
@@ -116,7 +117,7 @@ describe('a web app as a device', () => {
 
   it('is a snapshot of lines with test ids, labels, hints and a scroller', async () => {
     const snap = await ui.snapshot();
-    expect(snap.lines[0]).toMatch(/^@e1 list$/);
+    expect(snap.lines[0]).toMatch(/^@e1 list \[\d pages 0%\]$/);
     expect(snap.lines).toContain('@e2 button "Tools" #fab');
     expect(snap.lines.some(l => /field hint "Email" #email/.test(l))).toBe(true);
     expect(snap.lines.some(l => /button "Sign in" #submit/.test(l))).toBe(true);
@@ -135,6 +136,16 @@ describe('a web app as a device', () => {
   it("answers a press with what its request brought, though the request outlasts the watch for a late change", {timeout: 30_000}, async () => {
     const r = await ui.press('id=later');
     expect(r.diff.lines.some(l => /Loaded later/.test(l))).toBe(true);
+  });
+
+  it('shows a select with its choice and fills it by what an option says', {timeout: 30_000}, async () => {
+    expect((await ui.snapshot()).lines.some(l => /select "Canada" \(Country\) #country$/.test(l))).toBe(true);
+    await ui.fill('id=country', 'germany');
+    expect((await ui.snapshot()).lines.some(l => /select "Germany" \(Country\) #country \[focused\]$/.test(l))).toBe(true);
+    await ui.fill('id=country', 'dk');
+    expect((await ui.snapshot()).lines.some(l => /select "Denmark"/.test(l))).toBe(true);
+    await expect(ui.fill('id=country', 'Spain')).rejects.toThrow(/no option says "Spain": "Canada", "Germany", "Denmark"/);
+    await expect(ui.fill('id=country', 'e')).rejects.toThrow(/more than one option says "e"/);
   });
 
   it('follows a tab the page opened, and comes back when it closes', {timeout: 30_000}, async () => {
