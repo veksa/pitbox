@@ -12,6 +12,7 @@ import RealityKit
 
 #if os(iOS)
 import PitboxConnect
+import SafariServices
 import UserNotifications
 #endif
 
@@ -119,6 +120,7 @@ struct MainView: View {
   @State private var confirming = false
   @State private var removed = ""
   @State private var camera = ""
+  @State private var web = false
   @AppStorage("launches") private var launches = 0
 
   var body: some View {
@@ -173,6 +175,12 @@ struct MainView: View {
         Button("Ask the stand") { Task { await ask() } }.accessibilityIdentifier("fetch")
         Text(response).accessibilityIdentifier("response")
         Button("Crash") { crash() }.accessibilityIdentifier("crash")
+        #if os(iOS)
+        // An in-app browser, which iOS 26 draws in another process, and views nested deeper than one snapshot reads.
+        Button("Web page") { web = true }.accessibilityIdentifier("web_page")
+          .sheet(isPresented: $web) { SafariView(url: URL(string: "http://localhost:4100/page")!).ignoresSafeArea() }
+        NavigationLink("Deep") { DeepView().navigationTitle("Deep") }.accessibilityIdentifier("deep")
+        #endif
         // Rows below the fold, for scrolling to a target.
         ForEach(1...40, id: \.self) { i in
           Text("Row \(i)").accessibilityIdentifier("row_\(i)")
@@ -275,6 +283,40 @@ struct VisionControls: View {
       }.padding().glassBackgroundEffect()
     }
   }
+}
+#endif
+
+#if os(iOS)
+/// An in-app browser on a page of the stand.
+struct SafariView: UIViewControllerRepresentable {
+  let url: URL
+  func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
+  func updateUIViewController(_ vc: SFSafariViewController, context: Context) {}
+}
+
+/// A button inside 150 nested views, each with an id so it stays in the accessibility tree: deeper than one
+/// snapshot reads.
+struct DeepView: UIViewRepresentable {
+  func makeUIView(context: Context) -> UIView {
+    let root = UIView()
+    var parent = root
+    for i in 0..<150 {
+      let v = UIView()
+      v.accessibilityIdentifier = "level_\(i)"
+      v.translatesAutoresizingMaskIntoConstraints = false
+      parent.addSubview(v)
+      NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: parent.leadingAnchor), v.trailingAnchor.constraint(equalTo: parent.trailingAnchor), v.topAnchor.constraint(equalTo: parent.topAnchor), v.bottomAnchor.constraint(equalTo: parent.bottomAnchor)])
+      parent = v
+    }
+    let b = UIButton(type: .system)
+    b.setTitle("Deep end", for: .normal)
+    b.accessibilityIdentifier = "deep_end"
+    b.addAction(UIAction { _ in b.setTitle("Deep pressed", for: .normal) }, for: .touchUpInside)
+    b.frame = CGRect(x: 40, y: 200, width: 200, height: 44)
+    parent.addSubview(b)
+    return root
+  }
+  func updateUIView(_ v: UIView, context: Context) {}
 }
 #endif
 

@@ -4,11 +4,13 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 1
+let runnerVersion = 2
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
   private var lastTree: (at: Date, app: String, value: [String: Any], signature: Int)?
+  /// The frame of the app the last tree was read from.
+  private var lastFrame: (app: String, frame: CGRect)?
 
   #if os(tvOS)
   static let shellId = "com.apple.HeadBoard"
@@ -58,13 +60,61 @@ final class Commands {
     #endif
   }
 
-  /// The app on screen: the one the host names when it is in front, otherwise the system shell.
+  /// The app on screen: the one the host names when it is in front, otherwise the app that is (Safari after a
+  /// link, Settings, an app a sign-in went to), otherwise the system shell.
   private func front(_ req: [String: Any]) -> (XCUIApplication, String) {
     if let id = req["app"] as? String, !id.isEmpty {
       let a = app(id)
       if a.state == .runningForeground { return (a, id) }
+      if let other = foreground(except: id) { return (app(other), other) }
     }
     return (app(Self.shellId), Self.shellId)
+  }
+
+  /// Processes that show as running apps and are not one: the shell, a home-screen service of the iPad, and the
+  /// views an app hosts from other processes (read with the app, `hosted`).
+  private static let notApps = Set([shellId, alertsId, "com.apple.DocumentManager.DockFolderViewService"] + hosted.map { $0.id })
+
+  /// The app in front other than `except`, from the apps XCTest lists as running; asked at most twice a second.
+  private func foreground(except: String) -> String? {
+    if let last = lastForeground, Date().timeIntervalSince(last.at) < 0.5 { return last.id }
+    var found: String?
+    for (id, _) in Deep.activeApps() where id != except && !Self.notApps.contains(id) {
+      if XCUIApplication(bundleIdentifier: id).state == .runningForeground {
+        found = id
+        break
+      }
+    }
+    lastForeground = (Date(), found)
+    return found
+  }
+
+  private var lastForeground: (at: Date, id: String?)?
+
+  /// Views an app shows from another process from iOS 26 on, which XCTest leaves out of the app's snapshot: an
+  /// in-app browser or a web sign-in (SFSafariViewController, ASWebAuthenticationSession) and the photo pickers.
+  static let hosted: [(id: String, web: Bool)] = [
+    ("com.apple.SafariViewService", true),
+    ("com.apple.mobileslideshow.photo-picker", false),
+    ("com.apple.mobileslideshow.photospicker", false),
+  ]
+
+  /// The hosted views running now, asked at most once a second (each question goes to another process).
+  private func hostedRunning() -> [(id: String, web: Bool)] {
+    if let last = lastHosted, Date().timeIntervalSince(last.at) < 1 { return last.ids }
+    let ids = Self.hosted.filter { h in
+      let state = XCUIApplication(bundleIdentifier: h.id).state
+      return state == .runningForeground || (h.web && state == .runningBackground)
+    }
+    lastHosted = (Date(), ids)
+    return ids
+  }
+
+  private var lastHosted: (at: Date, ids: [(id: String, web: Bool)])?
+
+  /// Whether a tree holds a web view (an in-app browser showing a page, not its process idling).
+  private static func holdsWeb(_ n: XCUIElementSnapshot, depth: Int = 0) -> Bool {
+    n.elementType == .webView || (depth < 60 && n.children.contains { holdsWeb($0, depth: depth + 1) })
   }
 
   /// XCUITest failures recorded during the current command.
@@ -131,7 +181,7 @@ final class Commands {
       let hold = cmd == "longpress" ? double(req, "hold", 800) / 1000 : 0
       let target = front(req).0
       Quiescence.beforeEvent(target)
-      if Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target) { return [:] }
+      if Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == front(req).1 ? lastFrame?.frame : nil) { return [:] }
       #endif
       let c = coordinate(req)
       let started = Date()
@@ -317,7 +367,14 @@ final class Commands {
     var nodes: [[String: Any]] = []
     var windows: [[String: Any]] = []
     var hasher = Hasher()
-    let root = try a.snapshot()
+    // A tree too deep for one snapshot (deeply nested views) is read in pieces instead of failing.
+    let root: XCUIElementSnapshot
+    do {
+      root = try a.snapshot()
+    } catch where Deep.tooDeep(error) {
+      root = try Deep.inPieces(a)
+    }
+    lastFrame = (id, root.frame)
     var screen = root.frame.isEmpty ? CGRect(origin: .zero, size: XCUIScreen.main.screenshot().image.size) : root.frame
     // visionOS's shell has no frame and its screenshot is 1x1: nothing would be on screen. Its windows float apart,
     // each in its own space, and the root's frame is whichever window was used last (an ornament after a tap
@@ -347,6 +404,29 @@ final class Commands {
         walk(snap, parent: -1, window: windows.count - 1, screen: screen, all: all, out: &nodes, hasher: &hasher, depth: 0)
       }
     }
+    #if os(iOS)
+    // An in-app browser, a web sign-in or a photo picker drawn by another process: a window of its own, unless the
+    // app's tree already has it (labels and frames it shows already listed).
+    if id != Self.shellId, #available(iOS 26, *) {
+      for h in hostedRunning() {
+        guard let snap = try? app(h.id).snapshot(), Self.shows(snap), !h.web || Self.holdsWeb(snap) else { continue }
+        var extra: [[String: Any]] = []
+        var extraHash = Hasher()
+        walk(snap, parent: -1, window: windows.count, screen: screen, all: all, out: &extra, hasher: &extraHash, depth: 0)
+        let seen = Set(nodes.compactMap { n in (n["t"] as? String).map { "\($0)|\(n["b"] as? [Int] ?? [])" } })
+        let labelled = extra.compactMap { n in (n["t"] as? String).map { "\($0)|\(n["b"] as? [Int] ?? [])" } }
+        if !labelled.isEmpty && labelled.filter({ seen.contains($0) }).count * 2 >= labelled.count { continue }
+        // Parent indexes move by the nodes already listed.
+        let base = nodes.count
+        for var n in extra {
+          if let p = n["p"] as? Int, p >= 0 { n["p"] = p + base }
+          nodes.append(n)
+        }
+        windows.append(["type": "app", "title": snap.label, "pkg": h.id])
+        hasher.combine(extraHash.finalize())
+      }
+    }
+    #endif
     let value: [String: Any] = ["windows": windows, "nodes": nodes]
     let signature = hasher.finalize()
     lastTree = (Date(), id, value, signature)
@@ -354,7 +434,8 @@ final class Commands {
   }
 
   private func walk(_ n: XCUIElementSnapshot, parent: Int, window: Int, screen: CGRect, all: Bool, out: inout [[String: Any]], hasher: inout Hasher, depth: Int, focused: Bool = false, echo: (String, CGRect)? = nil) {
-    if depth > 80 { return }
+    // Deep enough for a tree read in pieces (`Deep.inPieces`), bounded so a cycle cannot run away.
+    if depth > 400 { return }
     var index = parent
     let f = n.frame
     if n.elementType == .keyboard {

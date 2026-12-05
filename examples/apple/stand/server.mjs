@@ -23,6 +23,8 @@ http
       hits++;
       return void res.end(`hello from the stand #${hits}`);
     }
+    // A page for the in-app browser: drawn by another process from iOS 26 on.
+    if (req.url === '/page') return void res.setHeader('content-type', 'text/html').end('<!doctype html><title>Stand page</title><meta name="viewport" content="width=device-width"><h1>Stand page</h1><button onclick="this.textContent=\'Pressed in the page\'">Press in the page</button>');
     res.writeHead(404).end();
   })
   .listen(port, '127.0.0.1', () => console.log(`stand on :${port}`));

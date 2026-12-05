@@ -47,9 +47,11 @@ enum Events {
   /// simulator's app reports its interface orientation as portrait, so a record made with it put such a point where
   /// it would be upright and the touch missed: the point is turned here from the device's orientation instead, when
   /// the app's frame turned with the device (an app that stays portrait keeps upright points).
-  private static func upright(_ p: CGPoint, in app: XCUIApplication) -> CGPoint {
+  private static func upright(_ p: CGPoint, in app: XCUIApplication, frame: CGRect?) -> CGPoint {
     #if os(iOS)
-    let f = app.frame
+    // The app's frame from its last tree when there is one: asking the app snapshots all of it, which fails on a
+    // tree too deep for one snapshot.
+    let f = frame ?? app.frame
     let wide = f.width > f.height
     switch XCUIDevice.shared.orientation {
     case .landscapeLeft where wide: return CGPoint(x: f.height - p.y, y: p.x)
@@ -64,7 +66,7 @@ enum Events {
 
   /// `count` taps at a point of the app's screen (two: a double tap), each held `hold` seconds (a long press). False
   /// when this XCUITest cannot synthesize them: the caller taps through `XCUICoordinate`.
-  static func tap(_ point: CGPoint, count: Int = 1, hold: TimeInterval = 0, in app: XCUIApplication) -> Bool {
+  static func tap(_ point: CGPoint, count: Int = 1, hold: TimeInterval = 0, in app: XCUIApplication, frame: CGRect? = nil) -> Bool {
     guard available else { return false }
     typealias Make = @convention(c) (NSObject, Selector, NSString, Int) -> NSObject
     typealias Add = @convention(c) (NSObject, Selector, NSObject) -> Void
@@ -76,7 +78,7 @@ enum Events {
     // Synthesis costs about 200 ms plus the touch's length: a tap is down for one frame. A double tap's second touch
     // comes well inside UIKit's double-tap interval.
     let down = max(hold, 0.02)
-    let point = upright(point, in: app)
+    let point = upright(point, in: app, frame: frame)
     for i in 0..<count { add(record, addSel, touch(point, at: Double(i) * (down + 0.1), hold: down)) }
     let (synthesize, synthesizeSel) = method(record, "synthesizeWithError:", as: Synthesize.self)
     return synthesize(record, synthesizeSel, nil)

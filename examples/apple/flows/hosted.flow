@@ -1,0 +1,12 @@
+# What one snapshot of the app does not reach: views nested deeper than it reads, and an in-app browser that
+# iOS 26 draws in another process.
+open!
+wait id=title 30
+press id=deep
+press id=deep_end
+expect text="Deep pressed"
+key back
+press id=web_page
+wait text="Stand page" 20
+press text="Press in the page"
+expect text="Pressed in the page"
