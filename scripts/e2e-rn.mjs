@@ -122,6 +122,15 @@ export const rnChecks = ({rn, device, rnDir, platform}) => {
   head(hits.out, 4);
   check('logpoint sees a local', lp.code === 0 && /"Logpoint"/.test(hits.out));
   rn(['js', 'clear']);
+  // A comment line the bundle maps but the runtime cannot stop at: the logpoint takes the next line it can.
+  const commentLine = appSource.split('\n').findIndex(l => l.startsWith('// Slow on purpose')) + 1;
+  const onComment = rn(['js', 'log', `App.tsx:${commentLine}`]);
+  head(onComment.out, 2);
+  check('logpoint on a comment line lands on the next statement', onComment.code === 0 && /^lp\d+ at App\.tsx:\d+ \(no code at line \d+\)/.test(onComment.out));
+  // A file the bundle does not hold fails before any reload: the app is not restarted for it.
+  const nowhere = rn(['js', 'log', 'Nowhere.tsx:1']);
+  check('logpoint on a missing file fails with no reload', nowhere.code !== 0 && /not in the bundle/.test(nowhere.out) && !/reloaded/.test(nowhere.out));
+  rn(['js', 'clear']);
 
   // The trace of the last action: the app stamped its request with a traceparent, the stand logged its id.
   // The flow's answer is shown: a trace that misses is told apart from a flow that never pressed.

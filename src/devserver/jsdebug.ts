@@ -12,7 +12,7 @@ import path from 'node:path';
 import type {CdpEvent, CdpPage} from './cdp.ts';
 import {CdpSession, listPages, pageMatches, pickPage} from './cdp.ts';
 import type {DevProxy} from './proxy.ts';
-import {bundlePosition, indexMap, sourceOf, type BundlePos, type MapIndex, type RawSourceMap} from './sourcemap.ts';
+import {bundleCandidates, indexMap, sourceOf, type BundlePos, type MapIndex, type RawSourceMap} from './sourcemap.ts';
 import {isHostFn, summarizeProfile, type CpuProfile, type ProfiledFn} from './jsprofile.ts';
 import {pitboxFmt} from './valuefmt.ts';
 
@@ -142,6 +142,8 @@ export const mergeByFunction = (list: {at: string; ms: number}[]): {at: string; 
 export type EvalResult = {value?: string; error?: string; app: string; apps: number; picked?: boolean; ms: number};
 
 const KEEP_HITS = 50;
+/** How many of a line's mapped positions a logpoint tries, per bundle, before it gives up on the line. */
+const MAX_SPOTS = 40;
 
 /** `file:line` → parts; the file may contain a drive letter's colon. */
 export const parseAt = (at: string): {file: string; line: number} => {
@@ -397,37 +399,59 @@ export class JsDebugger {
     return map;
   }
 
-  /** Sets the logpoint's breakpoint in whichever parsed bundle holds its file (the main one first). */
+  /**
+   * Where the logpoint's line runs in the parsed bundles: each bundle that holds its file (the main one first), with
+   * the positions its line and the next lines with code map to. Read from the source maps alone, so a file or a line
+   * that cannot take a logpoint fails before anything changes in the app.
+   */
+  async #locate(lp: Placed): Promise<{scriptId: string; source: string; spots: {line: number; at: BundlePos}[]}[]> {
+    const scripts = [...this.#scripts.entries()].sort((a, b) => Number(isMain(b[1].url)) - Number(isMain(a[1].url)));
+    if (!scripts.length) throw new Error('the app has no bundle loaded yet');
+    const out: {scriptId: string; source: string; spots: {line: number; at: BundlePos}[]}[] = [];
+    let lastError: Error | undefined;
+    for (const [scriptId, {url}] of scripts) {
+      try {
+        out.push({scriptId, ...bundleCandidates(await this.#map(url), lp.file, lp.line)});
+      } catch (e) {
+        lastError = e as Error;
+        if (!/is not in the bundle/.test(lastError.message)) throw lastError;
+      }
+    }
+    if (!out.length) throw lastError ?? new Error(`${lp.file} is not in the running bundle`);
+    return out;
+  }
+
+  /**
+   * Sets the logpoint's breakpoint in whichever parsed bundle holds its file (the main one first), at the first of
+   * its line's positions the runtime takes: Hermes refuses one with no code ("Breakpoint creation failed"), and a dev
+   * bundle maps comments and closing braces too.
+   */
   async #place(s: CdpSession, lp: Placed) {
     // Placed again in the same session (a reload): the old breakpoint goes first, or a line could run it twice.
     for (const bp of lp.bps) await s.send('Debugger.removeBreakpoint', {breakpointId: bp}).catch(() => undefined);
     lp.bps = [];
-    const scripts = [...this.#scripts.entries()].sort((a, b) => Number(isMain(b[1].url)) - Number(isMain(a[1].url)));
-    if (!scripts.length) throw new Error('the app has no bundle loaded yet');
-    let lastError: Error | undefined;
-    for (const [scriptId, {url}] of scripts) {
-      let hit;
-      try {
-        hit = bundlePosition(await this.#map(url), lp.file, lp.line);
-      } catch (e) {
-        lastError = e as Error;
-        if (/is not in the bundle/.test(lastError.message)) continue;
-        throw lastError;
+    let refused: {n: number; error?: string; last?: number} = {n: 0};
+    for (const {scriptId, source, spots} of await this.#locate(lp)) {
+      for (const spot of spots.slice(0, MAX_SPOTS)) {
+        let r: {breakpointId: string; actualLocation?: {lineNumber: number; columnNumber?: number}};
+        try {
+          r = await s.send('Debugger.setBreakpoint', {location: {scriptId, lineNumber: spot.at.line, columnNumber: spot.at.column}, condition: conditionFor(lp.id, lp.exprs)});
+        } catch (e) {
+          if (s.closed) throw e;
+          refused = {n: refused.n + 1, error: (e as Error).message, last: spot.line};
+          continue;
+        }
+        lp.bps.push(r.breakpointId);
+        lp.source = this.#rel(source);
+        lp.codeLine = spot.line;
+        // The runtime may move the breakpoint to the next statement it can stop at.
+        lp.at = r.actualLocation ? {line: r.actualLocation.lineNumber, column: r.actualLocation.columnNumber ?? 0} : spot.at;
+        lp.error = undefined;
+        lp.placedAt = Date.now();
+        return;
       }
-      const r = await s.send<{breakpointId: string; actualLocation?: {lineNumber: number; columnNumber?: number}}>('Debugger.setBreakpoint', {
-        location: {scriptId, lineNumber: hit.at.line, columnNumber: hit.at.column},
-        condition: conditionFor(lp.id, lp.exprs),
-      });
-      lp.bps.push(r.breakpointId);
-      lp.source = this.#rel(hit.source);
-      lp.codeLine = hit.line;
-      // The runtime may move the breakpoint to the next statement it can stop at.
-      lp.at = r.actualLocation ? {line: r.actualLocation.lineNumber, column: r.actualLocation.columnNumber ?? 0} : hit.at;
-      lp.error = undefined;
-      lp.placedAt = Date.now();
-      return;
     }
-    throw lastError ?? new Error(`${lp.file} is not in the running bundle`);
+    throw new Error(`the app's runtime takes no breakpoint at ${lp.file}:${lp.line}${refused.last !== undefined && refused.last > lp.line ? ` or the lines after it up to ${refused.last}` : ''}: it refused all ${refused.n} places there ("${refused.error}") — put the logpoint on a line with a statement`);
   }
 
   async #placeAll(restarted = false) {
@@ -518,11 +542,15 @@ export class JsDebugger {
   async log(at: string, exprs: string[], device?: string): Promise<{logpoint: Logpoint; reloaded: boolean}> {
     const {file, line} = parseAt(at);
     checkExprs(exprs);
+    const lp: Placed = {id: `lp${++this.#seq}`, file, line, exprs, count: 0, hits: [], bps: [], restarts: 0};
+    // A file the bundle does not hold, or a line with no code near it, fails here: before a reload to source,
+    // which would restart the app for a logpoint that cannot be set.
+    await this.#enableDebugger(await this.#open(device));
+    await this.#locate(lp);
     const reloaded = await this.#ensureSource(device);
     const s = await this.#open(device);
     await this.#enableDebugger(s);
     await this.#value(s, `${HELPER}, 0`);
-    const lp: Placed = {id: `lp${++this.#seq}`, file, line, exprs, count: 0, hits: [], bps: [], restarts: 0};
     try {
       await this.#place(s, lp);
     } catch (e) {

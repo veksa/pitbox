@@ -175,7 +175,10 @@ Many explorations at once, each finding proven before it is reported:
   promises are awaited, and `await` works at the top. `js action=log at=src/Home.tsx:42 exprs=["user.id","items.length"]` → interact →
   `js action=hits` — what the line saw each time it ran, without editing code or a rebuild; one failing
   expression does not hide the others. `js action=clear` when done. The first logpoint reloads an app that runs
-  bytecode (the runtime needs source to read locals), so set it before reaching the screen you care about.
+  bytecode (the runtime needs source to read locals), so set it before reaching the screen you care about; a
+  file the bundle does not hold, or a line with no code within five lines, fails before that reload. A line the
+  runtime cannot stop at (a comment, a closing brace) takes the next place it can, within five lines, and the
+  answer names the line it landed on.
   A logpoint lives in the running JS runtime: after a reload or a cold start (a notification tap that starts the
   app, a crash) pitbox places it again in the new runtime, on the device it was set for, but code that ran during
   start-up before that is not seen — `js action=hits` says so, and with 0 hits it says whether the line simply has

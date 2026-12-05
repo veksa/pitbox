@@ -12,7 +12,6 @@ export type RawSourceMap = {
 /** A generated position (0-based line and column, as the debugger protocol counts). */
 export type BundlePos = {line: number; column: number};
 
-export type SourceHit = {source: string; line: number; at: BundlePos};
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const DIGIT = new Int8Array(128).fill(-1);
@@ -110,24 +109,27 @@ const positionsOf = (map: RawSourceMap, source: string, lines: Set<number>): Map
 };
 
 /**
- * Where `file:line` runs: the first bundle position of that line, or of the next line with code within `ahead`
- * lines (a blank line, a comment or a closing brace has none). Throws with the candidates when the file name is
- * ambiguous, and when the file is not in this map.
+ * Where `file:line` may run: every bundle position of that line, then of each next line with code within `ahead`
+ * lines (a blank line, a comment or a closing brace has none), in that order, each line's earliest first. Not every
+ * mapped position is one a runtime can stop at — a dev bundle keeps comments and closing braces, mapped — so a
+ * breakpoint goes at the first one the runtime takes. Throws with the candidates when the file name is ambiguous,
+ * and when the file is not in this map.
  */
-export const bundlePosition = (map: RawSourceMap, file: string, line: number, ahead = 5): SourceHit => {
+export const bundleCandidates = (map: RawSourceMap, file: string, line: number, ahead = 5): {source: string; spots: {line: number; at: BundlePos}[]} => {
   const sources = sourcesMatching(map, file);
   if (!sources.length) throw new Error(`${file} is not in the bundle`);
   if (sources.length > 1) throw new Error(`${file} matches ${sources.length} files: ${sources.slice(0, 5).map(displayPath).join(', ')} — give more of the path`);
   const source = sources[0]!;
   const want = new Set(Array.from({length: ahead + 1}, (_, i) => line + i));
   const found = positionsOf(map, source, want);
+  const spots: {line: number; at: BundlePos}[] = [];
   for (let l = line; l <= line + ahead; l++) {
-    const list = found.get(l);
-    if (!list?.length) continue;
-    const at = list.reduce((a, b) => (b.line < a.line || (b.line === a.line && b.column < a.column) ? b : a));
-    return {source: displayPath(source), line: l, at};
+    const list = [...new Map((found.get(l) ?? []).map(p => [`${p.line}:${p.column}`, p])).values()];
+    list.sort((a, b) => a.line - b.line || a.column - b.column);
+    for (const at of list) spots.push({line: l, at});
   }
-  throw new Error(`no code at ${file}:${line} or in the ${ahead} lines after it`);
+  if (!spots.length) throw new Error(`no code at ${file}:${line} or in the ${ahead} lines after it`);
+  return {source: displayPath(source), spots};
 };
 
 /** Generated line → its mapped segments `[column, source, line (1-based)]`, sorted by column. */

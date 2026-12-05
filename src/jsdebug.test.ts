@@ -9,7 +9,7 @@ import {pickPage, type CdpPage} from './devserver/cdp.ts';
 import {checkExprs, conditionFor, JsDebugger, mapPathOf, parseAt} from './devserver/jsdebug.ts';
 import type {DevProxy} from './devserver/proxy.ts';
 import {summarizeProfile, type CpuProfile} from './devserver/jsprofile.ts';
-import {bundlePosition, decodeSegment, displayPath, indexMap, sourceOf, type RawSourceMap} from './devserver/sourcemap.ts';
+import {bundleCandidates, decodeSegment, displayPath, indexMap, sourceOf, type RawSourceMap} from './devserver/sourcemap.ts';
 import {freePort} from './util/net.ts';
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -68,18 +68,25 @@ describe('source maps', () => {
     expect(decodeSegment(vlq(-5) + vlq(1234))).toEqual([-5, 1234]);
   });
 
-  it('finds the first bundle position of a source line in an indexed map', () => {
-    expect(bundlePosition(map, 'src/screens/Home.tsx', 3)).toEqual({source: 'src/screens/Home.tsx', line: 3, at: {line: 10, column: 4}});
+  it('lists the bundle positions of a source line in an indexed map, earliest first, then the next lines with code', () => {
+    expect(bundleCandidates(map, 'src/screens/Home.tsx', 3)).toEqual({
+      source: 'src/screens/Home.tsx',
+      spots: [
+        {line: 3, at: {line: 10, column: 4}},
+        {line: 3, at: {line: 10, column: 12}},
+        {line: 6, at: {line: 12, column: 2}},
+      ],
+    });
   });
 
   it('moves to the next line with code, and says when there is none', () => {
-    expect(bundlePosition(map, 'screens/Home.tsx', 4)).toMatchObject({line: 6, at: {line: 12, column: 2}});
-    expect(() => bundlePosition(map, 'screens/Home.tsx', 40)).toThrow(/no code at screens\/Home.tsx:40/);
+    expect(bundleCandidates(map, 'screens/Home.tsx', 4).spots[0]).toEqual({line: 6, at: {line: 12, column: 2}});
+    expect(() => bundleCandidates(map, 'screens/Home.tsx', 40)).toThrow(/no code at screens\/Home.tsx:40/);
   });
 
   it('asks for more of the path when a file name is ambiguous, and names a missing file', () => {
-    expect(() => bundlePosition(map, 'Home.tsx', 3)).toThrow(/matches 2 files: src\/screens\/Home.tsx, src\/other\/Home.tsx/);
-    expect(() => bundlePosition(map, 'Nope.tsx', 1)).toThrow(/is not in the bundle/);
+    expect(() => bundleCandidates(map, 'Home.tsx', 3)).toThrow(/matches 2 files: src\/screens\/Home.tsx, src\/other\/Home.tsx/);
+    expect(() => bundleCandidates(map, 'Nope.tsx', 1)).toThrow(/is not in the bundle/);
   });
 
   it('maps a bundle position back to its source line, a function start before the first mapped token included', () => {
@@ -183,7 +190,7 @@ type Fake = {port: number; origins: string[]; app: vm.Context; watch: vm.Context
  * `allow`: which origins the inspector takes (a refused one gets 401, as React Native's verifyClient answers).
  * `watch`: a second debuggable app on another device (a watch next to the phone), with a runtime of its own.
  */
-const fakeInspector = async (allow?: (origin: string) => boolean, opts: {watch?: boolean} = {}): Promise<Fake> => {
+const fakeInspector = async (allow?: (origin: string) => boolean, opts: {watch?: boolean; refuse?: (line: number, column: number) => boolean} = {}): Promise<Fake> => {
   const port = await freePort();
   const app = vm.createContext({console});
   const watch = vm.createContext({console});
@@ -229,6 +236,9 @@ const fakeInspector = async (allow?: (origin: string) => boolean, opts: {watch?:
       } else if (method === 'Debugger.enable') {
         ws.send(JSON.stringify({method: 'Debugger.scriptParsed', params: {scriptId: '3', url: bundle}}));
         reply({});
+      } else if (method === 'Debugger.setBreakpoint' && opts.refuse?.(params.location.lineNumber, params.location.columnNumber)) {
+        // Hermes at a mapped position with no code to stop at (a comment or a closing brace a dev bundle keeps).
+        ws.send(JSON.stringify({id, error: {code: -32000, message: 'Breakpoint creation failed'}}));
       } else if (method === 'Debugger.setBreakpoint') {
         const breakpointId = String(++seq);
         breakpoints.set(breakpointId, {...params.location, condition: params.condition});
@@ -448,6 +458,53 @@ describe('the app runtime', () => {
     vm.runInContext(`globalThis.__pitboxJs = {hits: [], hit: function (id, fs) { this.hits.push([id, fs.length]); return false; }}`, ctx);
     expect(vm.runInContext(conditionFor('lp9', []), ctx)).toBe(false);
     expect(vm.runInContext('globalThis.__pitboxJs.hits', ctx)).toEqual([['lp9', 0]]);
+  });
+});
+
+describe('a logpoint at a line the runtime cannot stop at', () => {
+  it('goes to the next mapped place the runtime takes, and says where it landed', async () => {
+    // Line 3 maps to 10:4 and 10:12; the runtime refuses 10:4.
+    const fake = await fakeInspector(undefined, {refuse: (line, column) => line === 10 && column === 4});
+    const js = new JsDebugger(fakeProxy(false) as unknown as DevProxy, fake.port, async () => undefined);
+    try {
+      const {logpoint} = await js.log('screens/Home.tsx:3', ['user.name']);
+      expect(logpoint).toMatchObject({codeLine: 3, at: {line: 10, column: 12}});
+      expect(fake.breakpoints.size).toBe(1);
+    } finally {
+      js.stop();
+      await fake.close();
+    }
+  });
+
+  it('fails naming the lines it tried, with no logpoint left and the app back on bytecode', async () => {
+    const fake = await fakeInspector(undefined, {refuse: () => true});
+    const proxy = fakeProxy(true);
+    const js = new JsDebugger(proxy as unknown as DevProxy, fake.port, async () => undefined);
+    try {
+      await expect(js.log('screens/Home.tsx:4', [])).rejects.toThrow(
+        /^the app's runtime takes no breakpoint at screens\/Home.tsx:4 or the lines after it up to 6: it refused all 1 places there \("Breakpoint creation failed"\) — put the logpoint on a line with a statement/,
+      );
+      expect((await js.hits()).logpoints).toEqual([]);
+      expect(proxy.source).toBe(false);
+    } finally {
+      js.stop();
+      await fake.close();
+    }
+  });
+
+  it('does not reload an app on bytecode for a file or a line no logpoint can take', async () => {
+    const fake = await fakeInspector();
+    vm.runInContext('globalThis.__pitbox = {fromSource: false}', fake.app);
+    let reloads = 0;
+    const js = new JsDebugger(fakeProxy(true) as unknown as DevProxy, fake.port, async () => void reloads++);
+    try {
+      await expect(js.log('Nope.tsx:1', [])).rejects.toThrow(/Nope.tsx is not in the bundle/);
+      await expect(js.log('screens/Home.tsx:40', [])).rejects.toThrow(/no code at screens\/Home.tsx:40/);
+      expect(reloads).toBe(0);
+    } finally {
+      js.stop();
+      await fake.close();
+    }
   });
 });
 
