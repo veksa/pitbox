@@ -607,6 +607,8 @@ export const formatResult = (method: string, r: unknown): string => {
     }
     case 'install':
       return `installed${x.bundleId ? ` ${x.bundleId}` : ''} on ${x.serial ?? x.udid} in ${seconds(x.ms as number)}${x.replaced ? ' (uninstalled the old build first)' : ''}${x.note ? `\nnote: ${x.note}` : ''}`;
+    case 'uninstall':
+      return x.absent ? `${x.uninstalled} was not installed on ${x.serial ?? x.udid}` : `uninstalled ${x.uninstalled} from ${x.serial ?? x.udid}`;
     case 'open':
     {
       const b = x.bundle as {kind: string; kb: number; ms: number; note?: string} | undefined;

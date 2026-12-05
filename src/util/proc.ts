@@ -49,7 +49,20 @@ export const quoteArg = (value: string, kind: ShellKind): string => {
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 };
 
-export type RunResult = {code: number | null; stdout: string; stderr: string; timedOut: boolean; ms: number};
+export type RunResult = {code: number | null; stdout: string; stderr: string; timedOut: boolean; ms: number; signal?: NodeJS.Signals | null};
+
+/**
+ * Why a command failed, in one line: the last lines it wrote (stderr first, stdout when stderr is blank), or — when it
+ * wrote nothing — how it ended: stopped on the timeout, killed by a signal (a crash, the Mac sleeping under it), or a
+ * bare exit code. Never empty: a tool that dies silently still says so.
+ */
+export const failureText = (r: Pick<RunResult, 'code' | 'stdout' | 'stderr' | 'timedOut' | 'ms' | 'signal'>, lines = 2): string => {
+  const said = (r.stderr.trim() || r.stdout.trim()).split('\n').map(l => l.trim()).filter(Boolean).slice(-lines).join(' ');
+  if (said) return said;
+  if (r.timedOut) return `no answer in ${Math.round(r.ms / 1000)}s, stopped`;
+  if (r.signal) return `killed by ${r.signal}, no output`;
+  return `exit ${r.code ?? '?'}, no output`;
+};
 
 /** Runs an executable directly (no shell) and collects its output. */
 export const run = (file: string, args: string[], opts: {cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; encoding?: BufferEncoding | 'buffer'} = {}): Promise<RunResult & {buffer?: Buffer}> =>
@@ -70,11 +83,12 @@ export const run = (file: string, args: string[], opts: {cwd?: string; env?: Nod
     child.on('error', e => err.push(Buffer.from(String(e))));
     if (opts.input !== undefined) child.stdin?.end(opts.input);
     else child.stdin?.end();
-    child.on('close', code => {
+    child.on('close', (code, signal) => {
       if (timer) clearTimeout(timer);
       const buffer = Buffer.concat(out);
       resolve({
         code,
+        signal,
         stdout: opts.encoding === 'buffer' ? '' : buffer.toString(opts.encoding ?? 'utf8'),
         stderr: Buffer.concat(err).toString('utf8'),
         timedOut,

@@ -73,7 +73,8 @@ export class RemoteApple implements AppleDevices {
   appStateSave = async (udid: string, bundleId: string, name: string) => ({wasRunning: !!(await this.call<{wasRunning?: boolean} | undefined>('appStateSave', {udid, bundleId, name}, 120_000))?.wasRunning});
   appStateRestore = async (udid: string, bundleId: string, name: string) => void (await this.call('appStateRestore', {udid, bundleId, name}, 120_000));
   appStateDelete = async (udid: string, bundleId: string, name: string) => void (await this.call('appStateDelete', {udid, bundleId, name}));
-  uninstall = async (udid: string, bundleId: string) => void (await this.call('uninstall', {udid, bundleId}));
+  // An older device host answers nothing: whether there was an app is then unknown.
+  uninstall = async (udid: string, bundleId: string) => (await this.call<{wasInstalled?: boolean} | undefined>('uninstall', {udid, bundleId})) ?? {};
   packages = (udid: string, filter?: string) => this.call<string[]>('packages', {udid, filter});
   logs = (udid: string, opts: Parameters<AppleDriver['logs']>[1] = {}) => this.call<string[]>('logs', {udid, opts});
   settings = (udid: string, settings: Parameters<AppleDriver['settings']>[1]) => this.call<string[]>('settings', {udid, settings});

@@ -6,10 +6,11 @@ import {describe, expect, it, vi} from 'vitest';
 import {AppleRunner, runnerNotice} from './drivers/apple/runner.ts';
 import {sourceHash} from './drivers/apple/tools.ts';
 import {AppleCrashWatcher, keptReports, parseIps} from './drivers/apple/crashes.ts';
-import {fmtDevices} from './format.ts';
+import {fmtDevices, formatResult} from './format.ts';
+import {failureText} from './util/proc.ts';
 import {defaultsArgs, simPrefs, writeSimPrefs} from './drivers/apple/simPrefs.ts';
 import {buildSnapshot, menuOutside, onlyClosedKeyboard, swipeArea} from './ui/snapshot.ts';
-import {AppleDriver, appProcess, contentSize, foldState, isAppleBundle, parseDisplays, parseSimulatorBoots, parseSimulators, pickSimulator, runtimeName, simKind, simulatorWindowApp, listFailure} from './drivers/apple/driver.ts';
+import {AppleDriver, appProcess, contentSize, foldState, isAppleBundle, parseDisplays, parseSimulatorBoots, parseSimulators, pickSimulator, runtimeName, simKind, simulatorWindowApp, listFailure, transientInstallFailure} from './drivers/apple/driver.ts';
 
 vi.mock('./drivers/apple/fold.ts', () => ({foldTool: async () => '/tmp/fold'}));
 
@@ -689,5 +690,70 @@ describe('preferences of a simulator pitbox creates', () => {
     } finally {
       fs.rmSync(data, {recursive: true, force: true});
     }
+  });
+});
+
+describe('simulator install and uninstall', () => {
+  const ok = {stdout: '', stderr: '', code: 0, timedOut: false, ms: 5};
+  const app = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-app-'));
+    fs.mkdirSync(path.join(dir, 'MyApp.app'));
+    return path.join(dir, 'MyApp.app');
+  };
+
+  it('says how a command ended when it wrote nothing', () => {
+    expect(failureText({...ok, code: 1, stderr: '  \n', stdout: ''})).toBe('exit 1, no output');
+    expect(failureText({...ok, code: null, signal: 'SIGKILL'})).toBe('killed by SIGKILL, no output');
+    expect(failureText({...ok, code: null, timedOut: true, ms: 600_000})).toBe('no answer in 600s, stopped');
+    // Blank stderr does not hide what stdout said.
+    expect(failureText({...ok, code: 1, stderr: '\n', stdout: 'Invalid device: AAA\n'})).toBe('Invalid device: AAA');
+    expect(failureText({...ok, code: 1, stderr: 'An error was encountered (domain=X, code=1):\n\nThis app could not be installed.\nUnderlying error: no space\n'})).toBe('This app could not be installed. Underlying error: no space');
+  });
+
+  it('retries a silent or dropped-connection install once, never a refusal or a timeout', () => {
+    expect(transientInstallFailure({stdout: '', stderr: '', timedOut: false})).toBe(true);
+    expect(transientInstallFailure({stdout: '', stderr: 'Connection invalid', timedOut: false})).toBe(true);
+    expect(transientInstallFailure({stdout: '', stderr: 'Missing bundle ID.', timedOut: false})).toBe(false);
+    expect(transientInstallFailure({stdout: '', stderr: '', timedOut: true})).toBe(false);
+  });
+
+  it('installs again after simctl dies without a word, and names the failure when it does so twice', async () => {
+    const calls: string[][] = [];
+    let fails = 1;
+    const d = Object.assign(Object.create(AppleDriver.prototype) as AppleDriver, {
+      simctl: async (args: string[]) => {
+        calls.push(args);
+        return fails-- > 0 ? {...ok, code: null, signal: 'SIGTERM'} : ok;
+      },
+    });
+    const bundle = app();
+    expect(await d.install('AAA', bundle)).toMatchObject({replaced: false});
+    expect(calls).toEqual([['install', 'AAA', bundle], ['install', 'AAA', bundle]]);
+    fails = 2;
+    const e = await d.install('AAA', bundle).catch((x: Error) => x);
+    expect((e as Error).message).toMatch(/^install failed: killed by SIGTERM, no output\nhint: simctl ended without saying why/);
+    // A refusal fails at once, with simctl's own words.
+    calls.length = 0;
+    const refuse = Object.assign(Object.create(AppleDriver.prototype) as AppleDriver, {
+      simctl: async (args: string[]) => (calls.push(args), {...ok, code: 1, stderr: 'An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=28):\nNo space left on device\n'}),
+    });
+    await expect(refuse.install('AAA', bundle)).rejects.toThrow(/No space left on device\nhint: the disk is full/);
+    expect(calls).toHaveLength(1);
+    fs.rmSync(path.dirname(bundle), {recursive: true, force: true});
+  });
+
+  it('says whether an uninstall removed an app or found none', async () => {
+    let installed = true;
+    const d = Object.assign(Object.create(AppleDriver.prototype) as AppleDriver, {
+      appBundle: async () => (installed ? '/x/MyApp.app' : undefined),
+      simctl: async (args: string[]) => {
+        if (args[0] === 'uninstall') installed = false;
+        return ok;
+      },
+    });
+    expect(await d.uninstall('AAA', 'com.example.app')).toEqual({wasInstalled: true});
+    expect(await d.uninstall('AAA', 'com.example.app')).toEqual({wasInstalled: false});
+    expect(formatResult('uninstall', {udid: 'AAA', uninstalled: 'com.example.app'})).toBe('uninstalled com.example.app from AAA');
+    expect(formatResult('uninstall', {udid: 'AAA', uninstalled: 'com.example.app', absent: true})).toBe('com.example.app was not installed on AAA');
   });
 });

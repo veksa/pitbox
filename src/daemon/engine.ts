@@ -2799,11 +2799,13 @@ export class Engine {
       const t = await this.#target(str(p, 'device'));
       if (t.platform === 'apple') {
         this.#pointedApple.clear();
-        await t.s.uninstall(t.id, this.#bundleId(p, t.id));
-        return {udid: t.id};
+        const bundleId = this.#bundleId(p, t.id);
+        const {wasInstalled} = await t.s.uninstall(t.id, bundleId);
+        return {udid: t.id, uninstalled: bundleId, ...(wasInstalled === false ? {absent: true} : {})};
       }
-      await t.a.uninstall(t.id, this.#pkg(p, t.id));
-      return {serial: t.id};
+      const pkg = this.#pkg(p, t.id);
+      await t.a.uninstall(t.id, pkg);
+      return {serial: t.id, uninstalled: pkg};
     },
 
     apps: async (p: Params) => {

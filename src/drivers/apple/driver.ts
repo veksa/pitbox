@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {parseStartDate} from '../../lease/lease.ts';
-import {run, which, type RunResult} from '../../util/proc.ts';
+import {failureText, run, which, type RunResult} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
 
 import {AppleError} from './error.ts';
@@ -245,7 +245,7 @@ export class AppleDriver {
 
   async #ok(args: string[], what: string, timeoutMs = 30_000): Promise<string> {
     const r = await this.simctl(args, {timeoutMs});
-    if (r.code !== 0) throw new AppleError(`${what} failed: ${(r.stderr || r.stdout).trim().split('\n').slice(-2).join(' ')}`);
+    if (r.code !== 0) throw new AppleError(`${what} failed: ${failureText(r)}`);
     return r.stdout;
   }
 
@@ -453,7 +453,7 @@ export class AppleDriver {
   /** Removes a pair; a pair already gone is no error. */
   async unpair(id: string): Promise<void> {
     const r = await this.simctl(['unpair', id]);
-    if (r.code !== 0 && !/Invalid device pair/i.test(r.stderr)) throw new AppleError(`unpair failed: ${r.stderr.trim()}`);
+    if (r.code !== 0 && !/Invalid device pair/i.test(r.stderr)) throw new AppleError(`unpair failed: ${failureText(r)}`);
   }
 
   /** Deletes a simulator (one pitbox created for a session); it must be shut down. */
@@ -475,7 +475,7 @@ export class AppleDriver {
     this.forgetList();
     const t0 = Date.now();
     const r = await this.simctl(['shutdown', udid], {timeoutMs: 60_000});
-    if (r.code !== 0 && !/current state: Shutdown/i.test(r.stderr)) throw new AppleError(`shutdown failed: ${r.stderr.trim()}`);
+    if (r.code !== 0 && !/current state: Shutdown/i.test(r.stderr)) throw new AppleError(`shutdown failed: ${failureText(r)}`);
     this.forgetList();
     return {ms: Date.now() - t0, gone: true};
   }
@@ -485,7 +485,14 @@ export class AppleDriver {
     if (!fs.existsSync(bundle)) throw new AppleError(`no such file: ${bundle}`);
     if (/\.ipa$/i.test(bundle)) throw new AppleError('an .ipa is a device build', 'simulators take the .app from a simulator build (Products/Debug-iphonesimulator/MyApp.app)');
     const t0 = Date.now();
-    await this.#ok(['install', udid, bundle], 'install', 600_000);
+    for (let attempt = 1; ; attempt++) {
+      const r = await this.simctl(['install', udid, bundle], {timeoutMs: 600_000});
+      if (r.code === 0) break;
+      // A simctl that dies without a word or loses CoreSimulator midway (the Mac sleeping under it, the service
+      // restarting) has usually left nothing broken: the same install run again goes through.
+      if (attempt === 1 && transientInstallFailure(r)) continue;
+      throw new AppleError(`install failed: ${failureText(r)}`, installHint(r, udid, bundle));
+    }
     return {ms: Date.now() - t0, replaced: false, bundleId: await bundleIdOf(bundle)};
   }
 
@@ -501,8 +508,7 @@ export class AppleDriver {
     const args = ['launch', ...(opts.relaunch ? ['--terminate-running-process'] : []), udid, target, ...(opts.args ?? [])];
     const r = await this.simctl(args, {timeoutMs: 60_000});
     if (r.code !== 0) {
-      const why = r.stderr.trim().split('\n').pop() ?? '';
-      throw new AppleError(`launch failed: ${why}`, /not installed|FBSOpenApplicationErrorDomain.*4/i.test(r.stderr) ? 'is the app installed? `apps` lists bundle ids' : undefined);
+      throw new AppleError(`launch failed: ${failureText(r, 1)}`, /not installed|FBSOpenApplicationErrorDomain.*4/i.test(r.stderr) ? 'is the app installed? `apps` lists bundle ids' : undefined);
     }
     const pid = /:\s*(\d+)/.exec(r.stdout)?.[1];
     return {totalMs: Date.now() - t0, pid: pid ? Number(pid) : undefined};
@@ -512,7 +518,7 @@ export class AppleDriver {
     if (physicalUdid(udid)) return this.physical.stop(udid, bundleId);
     const r = await this.simctl(['terminate', udid, bundleId]);
     // Terminating an app that does not run is fine.
-    if (r.code !== 0 && !/found nothing to terminate|not running/i.test(r.stderr)) throw new AppleError(`terminate failed: ${r.stderr.trim()}`);
+    if (r.code !== 0 && !/found nothing to terminate|not running/i.test(r.stderr)) throw new AppleError(`terminate failed: ${failureText(r)}`);
   }
 
   /** Wipes the app's data container (Documents, Library, tmp) — simctl has no `pm clear`; on a device, through devicectl. */
@@ -595,9 +601,20 @@ export class AppleDriver {
     for (const [k, v] of Object.entries(values)) await this.#ok(['spawn', udid, 'defaults', 'write', domain, k, '-string', v], `defaults write ${k}`);
   }
 
-  async uninstall(udid: string, bundleId: string) {
-    if (physicalUdid(udid)) return this.physical.uninstall(udid, bundleId);
-    await this.#ok(['uninstall', udid, bundleId], 'uninstall', 60_000);
+  /**
+   * Removes the app; `wasInstalled` says whether there was one — simctl answers an uninstall of an app that is not
+   * there with silence and exit 0, the same as a done one. An app still there afterwards is an error.
+   */
+  async uninstall(udid: string, bundleId: string): Promise<{wasInstalled?: boolean}> {
+    if (physicalUdid(udid)) {
+      await this.physical.uninstall(udid, bundleId);
+      return {};
+    }
+    const wasInstalled = (await this.appBundle(udid, bundleId)) !== undefined;
+    const r = await this.simctl(['uninstall', udid, bundleId], {timeoutMs: 60_000});
+    if (r.code !== 0) throw new AppleError(`uninstall failed: ${failureText(r)}`);
+    if (wasInstalled && (await this.appBundle(udid, bundleId))) throw new AppleError(`uninstall failed: ${bundleId} is still installed on ${udid}`);
+    return {wasInstalled};
   }
 
   /** The app's data container on this Mac (its Documents, Library, tmp); throws when the app is not installed. */
@@ -663,7 +680,7 @@ export class AppleDriver {
     const list = await this.#ok(['listapps', udid], 'listapps');
     // simctl prints an old-style plist; plutil turns it into JSON.
     const r = await run('plutil', ['-convert', 'json', '-o', '-', '-'], {input: list, timeoutMs: 10_000});
-    if (r.code !== 0) throw new AppleError(`could not read the app list: ${r.stderr.trim()}`);
+    if (r.code !== 0) throw new AppleError(`could not read the app list: ${failureText(r)}`);
     return JSON.parse(r.stdout);
   }
 
@@ -876,6 +893,26 @@ export const foldState = (displays: Display[]): string | undefined => {
 };
 
 /** CFBundleIdentifier of a built .app, read from its Info.plist (binary or XML). */
+/**
+ * A failed `simctl install` worth one more try: no output at all and not the timeout (killed under it, a crash), or
+ * CoreSimulator's connection dropping on the way. A real refusal (a bad bundle, no space, a wrong platform) says so
+ * and fails the same way twice.
+ */
+export const transientInstallFailure = (r: Pick<RunResult, 'stdout' | 'stderr' | 'timedOut'>): boolean =>
+  !r.timedOut && (!`${r.stderr}${r.stdout}`.trim() || /connection (was )?(invalid|interrupted)|CoreSimulatorService|NSMachErrorDomain|Mach error|XPC/i.test(r.stderr));
+
+/** What to do about a failed simulator install, from what simctl said. */
+export const installHint = (r: Pick<RunResult, 'stdout' | 'stderr' | 'timedOut'>, udid: string, bundle: string): string | undefined => {
+  const said = `${r.stderr}\n${r.stdout}`;
+  if (r.timedOut) return 'CoreSimulator did not finish the install in 10 minutes: is the simulator still booting or the Mac overloaded (`uptime`)?';
+  if (!said.trim()) return `simctl ended without saying why (twice): run \`xcrun simctl install ${udid} '${bundle}'\` for CoreSimulator's own error`;
+  if (/No space left|ENOSPC|insufficient/i.test(said)) return 'the disk is full: free space on the Mac';
+  if (/Invalid device|Unable to lookup|state: Shutdown/i.test(said)) return 'the simulator is not booted: `device action=boot`';
+  if (/MinimumOSVersion|requires a newer version|incompatible/i.test(said)) return 'the build targets a newer iOS than this simulator runs';
+  if (/Missing bundle ID|Info\.plist|not a valid/i.test(said)) return 'the .app is incomplete: take Products/Debug-iphonesimulator/MyApp.app from a finished simulator build';
+  return undefined;
+};
+
 export const bundleIdOf = async (app: string): Promise<string | undefined> => {
   const plist = path.join(app, 'Info.plist');
   if (!fs.existsSync(plist)) return undefined;
