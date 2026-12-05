@@ -45,6 +45,10 @@ const ALERT_STILL_MS = 2000;
 /** The same lines, each with its node where it was: a screen that has stopped moving. */
 const sameScreen = (a: Snapshot, b: Snapshot) =>
   a.lines.join('\n') === b.lines.join('\n') && [...a.refs].every(([ref, i]) => a.nodes[i]?.b.join() === b.nodes[b.refs.get(ref) ?? -1]?.b.join());
+/** How a node's size moved off its baseline's, when by more than a tenth on a side (a grid of its own hides it). */
+export const visualResize = (base: {width: number; height: number}, cur: {width: number; height: number}): string | undefined =>
+  Math.abs(cur.width - base.width) > base.width / 10 || Math.abs(cur.height - base.height) > base.height / 10 ? `${base.width}×${base.height} → ${cur.width}×${cur.height}` : undefined;
+
 /** A screen whose short side is below this (in press coordinates) is a watch's: its screenshot is not downscaled. */
 const SMALL_SCREEN = 500;
 
@@ -76,7 +80,7 @@ const tally = (t: Tally, name: string, ms: number) => {
 
 export type FocusMap = {start: string; reached: number; focusable: number; unreached: string[]; traps: string[]; asymmetric: string[]; presses: number; complete: boolean; ms: number};
 
-export type VisualResult = {name: string; status: 'saved' | 'match' | 'changed'; score?: number; changedShare?: number; regions?: Region[]; baseline: string; current?: string};
+export type VisualResult = {name: string; status: 'saved' | 'match' | 'changed'; /** The node compared alone, when one was named. */ target?: string; score?: number; changedShare?: number; regions?: Region[]; /** The node's size moved off the baseline's. */ resized?: string; baseline: string; current?: string};
 
 export type MediaResult = {target?: string; moving: boolean; black: boolean; playing: boolean; motion: number; luma: number};
 
@@ -1370,31 +1374,54 @@ export class DeviceUi {
 
   /**
    * Compares the screen with a stored baseline (`dir/name.json` plus a JPEG to look at), or stores it when there
-   * is none or `update` is set. Masked targets (a video, a clock) are blanked on both sides.
+   * is none or `update` is set. Masked targets (a video, a clock) are blanked on both sides. With `target` only that
+   * node is compared, as a grid of its own: wherever it is on the screen, and with the rest of the screen free to
+   * change (a list that scrolled, a clock).
    */
-  async visual(name: string, dir: string, opts: {update?: boolean; masks?: string[]} = {}): Promise<VisualResult> {
+  async visual(name: string, dir: string, opts: {update?: boolean; masks?: string[]; target?: string} = {}): Promise<VisualResult> {
     const snap = await this.snapshot();
     const masks = (opts.masks ?? []).map(m => {
       const t = resolveTarget(snap, m);
       if (!t.node) throw new Error(`mask "${m}" must be a node`);
       return t.node.b;
     });
-    const fp = await this.#call<Fingerprint>('fingerprint', {cols: 54, masks}, 20_000);
+    let node: UiNode | undefined;
+    if (opts.target) {
+      const t = resolveTarget(snap, opts.target);
+      if (!t.node) throw new Error(`"${opts.target}" must be a node, not a point`);
+      node = t.node;
+    }
+    const fp = node ? await this.#nodeFingerprint(node.b) : await this.#call<Fingerprint>('fingerprint', {cols: 54, masks}, 20_000);
+    // Masks over the node are taken into its own coordinates.
+    const own = node ? masks.map(m => [m[0] - node.b[0], m[1] - node.b[1], m[2] - node.b[0], m[3] - node.b[1]] as Region) : masks;
+    const step = `visual ${name}${opts.target ? ` of ${opts.target}` : ''}${(opts.masks ?? []).map(m => ` mask ${m}`).join('')}`;
+    const target = node ? opts.target : undefined;
     const base = path.join(dir, `${name}.json`);
     fs.mkdirSync(dir, {recursive: true});
     if (opts.update || !fs.existsSync(base)) {
-      fs.writeFileSync(base, JSON.stringify({cols: fp.cols, rows: fp.rows, width: fp.width, height: fp.height, grid: fp.grid, masks}));
+      fs.writeFileSync(base, JSON.stringify({cols: fp.cols, rows: fp.rows, width: fp.width, height: fp.height, grid: fp.grid, masks: own, ...(target ? {target} : {})}));
       await this.screenshot(path.join(dir, `${name}.jpg`), 0.5, 75);
-      this.record(`visual ${name}${(opts.masks ?? []).map(m => ` mask ${m}`).join('')}`);
-      return {name, status: 'saved', baseline: base};
+      this.record(step);
+      return {name, status: 'saved', target, baseline: base};
     }
-    const stored = JSON.parse(fs.readFileSync(base, 'utf8')) as Fingerprint & {masks?: Region[]};
-    const diff = compareFingerprints(stored, fp, [...masks, ...(stored.masks ?? [])]);
-    this.record(`visual ${name}${(opts.masks ?? []).map(m => ` mask ${m}`).join('')}`);
-    if (diff.same) return {name, status: 'match', score: diff.score, changedShare: diff.changedShare, baseline: base};
+    const stored = JSON.parse(fs.readFileSync(base, 'utf8')) as Fingerprint & {masks?: Region[]; target?: string};
+    if (!!stored.target !== !!target) throw new Error(stored.target ? `baseline ${name} is of ${stored.target} alone: name the node (of <selector>), or update the baseline` : `baseline ${name} is of the whole screen: compare it without a node, or update the baseline`);
+    const diff = compareFingerprints(stored, fp, [...own, ...(stored.masks ?? [])]);
+    this.record(step);
+    const resized = node ? visualResize(stored, fp) : undefined;
+    // A node's regions are given on the screen, where it is now.
+    const regions = node ? diff.regions.map(r => [r[0] + node.b[0], r[1] + node.b[1], r[2] + node.b[0], r[3] + node.b[1]] as Region) : diff.regions;
+    if (diff.same && !resized) return {name, status: 'match', target, score: diff.score, changedShare: diff.changedShare, baseline: base};
     const current = path.join(dir, `${name}.current.jpg`);
     await this.screenshot(current, 0.5, 75);
-    return {name, status: 'changed', score: diff.score, changedShare: diff.changedShare, regions: diff.regions, baseline: base, current};
+    return {name, status: 'changed', target, score: diff.score, changedShare: diff.changedShare, regions, ...(resized ? {resized} : {}), baseline: base, current};
+  }
+
+  /** A node's own brightness grid, 32 cells across, from one frame of the region (`frames`). */
+  async #nodeFingerprint(b: Bounds): Promise<Fingerprint> {
+    const r = await this.#call<{cols?: number; rows?: number; grids?: number[][]}>('frames', {bounds: b, count: 1, interval: 0, size: 32}, 20_000);
+    if (!r.grids?.[0] || !r.cols || !r.rows) throw new Error('this runner cannot read a region of the screen: update pitbox on the device');
+    return {cols: r.cols, rows: r.rows, width: b[2] - b[0], height: b[3] - b[1], grid: r.grids[0]};
   }
 
   async focus(): Promise<{input?: UiNode; accessibility?: UiNode}> {

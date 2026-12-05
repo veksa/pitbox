@@ -62,7 +62,7 @@ ui (through the on-device runner; every action waits for the UI to settle and pr
   touch down <target> · touch move <target> · touch up   a finger held between calls (inspect mid-drag)
   wait [gone] <selector> [--timeout s] · wait <n>s (a plain pause) · focus · shot [name] [--scale 0.4]
   focusmap [--max 150]           walk the screen with the D-pad: unreachable nodes, focus traps, moves that do not reverse
-  visual <name> [--update] [--mask <selector>]   compare the screen with a baseline (stored on first use)
+  visual <name> [--of <selector>] [--update] [--mask <selector>]   compare the screen (or one node) with a baseline
   media [selector]              is it playing? motion and brightness of a region, compared on the device
 
 media (Android emulators boot with --audio for sound; iOS simulators: screen capture, the photo library, permissions)
@@ -303,7 +303,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'focusmap':
       return {method: 'focusMap', params: {device, max: flags.max}};
     case 'visual':
-      return {method: 'visual', params: {device, name: rest[0], update: flags.update, masks: flags.mask}};
+      return {method: 'visual', params: {device, name: rest[0], update: flags.update, masks: flags.mask, target: flags.of}};
     case 'media':
       return {method: 'media', params: {device, target: rest.join(' ') || undefined, count: flags.count, interval: flags.interval}};
     case 'shot':

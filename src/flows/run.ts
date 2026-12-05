@@ -20,7 +20,7 @@ export type FlowHost = {
   state: (name: string) => Promise<void>;
   /** Moves the following steps to another device (serial, AVD name or model). */
   setDevice: (name: string) => Promise<void>;
-  visual: (name: string, masks: string[]) => Promise<{status: string; score?: number; regions?: number[][]; current?: string}>;
+  visual: (name: string, masks: string[], target?: string) => Promise<{status: string; score?: number; regions?: number[][]; resized?: string; current?: string}>;
   screenshot: (name?: string, full?: boolean) => Promise<string>;
   /** Where an image taken during a step goes (a held swipe's). */
   shotFile: (name: string) => string;
@@ -398,11 +398,15 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       return;
     }
     case 'visual': {
-      // visual <name> [mask <selector>]…
+      // visual <name> [of <selector>] [mask <selector>]…
       const masks: string[] = [];
-      for (let i = 1; i < a.length; i++) if (a[i] === 'mask' && a[i + 1]) masks.push(a[++i]!);
-      const r = await host.visual(unquote(a[0]!), masks);
-      if (r.status === 'changed') throw new Error(`screen differs from baseline ${a[0]} (score ${r.score}; regions ${(r.regions ?? []).map(x => `[${x.join(',')}]`).join(' ')}); current: ${r.current}`);
+      let of: string | undefined;
+      for (let i = 1; i < a.length; i++) {
+        if (a[i] === 'mask' && a[i + 1]) masks.push(a[++i]!);
+        else if (a[i] === 'of' && a[i + 1]) of = a[++i]!;
+      }
+      const r = await host.visual(unquote(a[0]!), masks, of);
+      if (r.status === 'changed') throw new Error(`${of ?? 'screen'} differs from baseline ${a[0]} (score ${r.score}${r.resized ? `; size ${r.resized}` : ''}; regions ${(r.regions ?? []).map(x => `[${x.join(',')}]`).join(' ')}); current: ${r.current}`);
       if (r.status === 'saved') notes.push(`baseline saved: ${a[0]}`);
       return;
     }

@@ -183,6 +183,15 @@ describe('a web app as a device', () => {
     const v = await ui.visual('end', path.join(dir, 'visual'));
     expect(v.status).toBe('saved');
     expect((await ui.visual('end', path.join(dir, 'visual'))).status).toBe('match');
+    // One node alone: matched wherever it is after a scroll, told apart when its own pixels change.
+    expect((await ui.visual('row', path.join(dir, 'visual'), {target: 'text=Row 20'})).status).toBe('saved');
+    await ui.scrollUntil('down', 'text=Row 19');
+    expect((await ui.visual('row', path.join(dir, 'visual'), {target: 'text=Row 20'})).status).toBe('match');
+    await runner.evaluate('[...document.querySelectorAll(".row")].find(r => r.textContent === "Row 20").style.background = "#000"');
+    const changed = await ui.visual('row', path.join(dir, 'visual'), {target: 'text=Row 20'});
+    expect(changed).toMatchObject({status: 'changed', target: 'text=Row 20'});
+    await expect(ui.visual('row', path.join(dir, 'visual'))).rejects.toThrow(/is of text=Row 20 alone/);
+    await runner.evaluate('[...document.querySelectorAll(".row")].find(r => r.textContent === "Row 20").style.background = ""');
     const shot = await ui.screenshot(path.join(dir, 'shot.jpg'));
     // Downscaled as on a phone: 0.4 of the 800 px window.
     expect(shot.width).toBe(320);

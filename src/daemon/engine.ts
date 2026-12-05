@@ -537,7 +537,7 @@ export class Engine {
       tool: (name, params) => this.methods.tool({name, params}) as Promise<{code: number | null; output: string}>,
       loadFlow: name => this.#loadFlow(name),
       shotFile: name => this.#shotFile(name),
-      visual: async (name, masks) => (await this.ui(device)).visual(variant ? `${name}@${variant}` : name, this.#visualDir(), {masks}),
+      visual: async (name, masks, target) => (await this.ui(device)).visual(variant ? `${name}@${variant}` : name, this.#visualDir(), {masks, target}),
       state: async name => {
         await this.methods.stateRestore({name, device});
       },
@@ -3182,7 +3182,7 @@ export class Engine {
 
     focusMap: async (p: Params) => (await this.ui(str(p, 'device'))).focusMap(num(p, 'max') ?? 150),
 
-    visual: async (p: Params) => (await this.ui(str(p, 'device'))).visual(req(p, 'name'), this.#visualDir(), {update: bool(p, 'update'), masks: list(p, 'masks')}),
+    visual: async (p: Params) => (await this.ui(str(p, 'device'))).visual(req(p, 'name'), this.#visualDir(), {update: bool(p, 'update'), masks: list(p, 'masks'), target: str(p, 'target')}),
 
     media: async (p: Params) => (await this.ui(str(p, 'device'))).media(str(p, 'target'), {count: num(p, 'count'), intervalMs: num(p, 'interval')}),
 

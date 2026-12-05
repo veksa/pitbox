@@ -576,6 +576,12 @@ describe('a permission request over the app', () => {
 });
 
 describe('visual diff', () => {
+  it("says a node's size moved off its baseline's only past a tenth on a side", async () => {
+    const {visualResize} = await import('./ui/device.ts');
+    expect(visualResize({width: 100, height: 40}, {width: 105, height: 42})).toBeUndefined();
+    expect(visualResize({width: 100, height: 40}, {width: 100, height: 60})).toBe('100×40 → 100×60');
+  });
+
   it('matches the same grid and boxes the changed area in screen pixels', async () => {
     const {compareFingerprints} = await import('./ui/visual.ts');
     const grid = Array.from({length: 10 * 20}, () => 100);
