@@ -459,14 +459,113 @@ export const controlAt = (snap: Snapshot, x: number, y: number): {line: string} 
 };
 
 /**
+ * The screen a tap can reach: its size, less the bands the system keeps (iOS's home indicator at the bottom, the
+ * status bar at the top), in the tree's units.
+ */
+export type TapArea = {width: number; height: number; top?: number; bottom?: number};
+
+/**
+ * The bands of an iOS screen where the system, not the app, takes a touch: the home indicator's strip at the bottom
+ * of a screen without a home button (34 pt on a phone held upright, 21 pt turned, 20 pt on a tablet) and the status
+ * bar's at the top. A phone with a home button (a screen under 2:1) has no strip at the bottom.
+ */
+export const iosTapArea = (width: number, height: number): TapArea => {
+  const long = Math.max(width, height);
+  const short = Math.min(width, height);
+  const phone = short < 600;
+  const homeButton = phone && long / short < 2;
+  const bottom = homeButton ? 0 : !phone ? 20 : height > width ? 34 : 21;
+  // A tap on the status bar scrolls the list under it to the top: 44 pt clears it on every phone without a home button.
+  return {width, height, top: phone && height > width ? (homeButton ? 20 : 44) : 0, bottom};
+};
+
+const within = (b: Bounds, x: number, y: number) => x >= b[0] && x < b[2] && y >= b[1] && y < b[3];
+const meet = (a: Bounds, b: Bounds): Bounds | undefined => {
+  const r: Bounds = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+  return r[0] < r[2] && r[1] < r[3] ? r : undefined;
+};
+
+/**
+ * What of a node can be seen: its bounds cut to every scroller around it (an Apple runner gives a row's whole frame,
+ * also the part its list has scrolled under the tab bar below it or off the screen) and to the reachable screen.
+ * `limit` is the box it is cut to; `seen` is undefined when nothing of the node is left.
+ */
+export const seenPart = (snap: Snapshot, index: number, area?: TapArea): {limit: Bounds; seen?: Bounds; by: 'scroller' | 'screen'} => {
+  const n = snap.nodes[index]!;
+  const big = 1e9;
+  let limit: Bounds = [-big, -big, big, big];
+  let scrolled = false;
+  for (let k = n.p, guard = 0; k >= 0 && snap.nodes[k] && guard < 500; k = snap.nodes[k]!.p, guard++) {
+    const m = snap.nodes[k]!;
+    if (!has(m, 's')) continue;
+    limit = meet(limit, m.b) ?? m.b;
+    scrolled = true;
+  }
+  let by: 'scroller' | 'screen' = 'scroller';
+  if (area) {
+    // The system's bands cut only what scrolls: content scrolled under them. A control the app placed there on
+    // purpose (a full-screen player's close button) takes the tap.
+    const screen: Bounds = [0, scrolled ? (area.top ?? 0) : 0, area.width, area.height - (scrolled ? (area.bottom ?? 0) : 0)];
+    // Named by what cuts the node on the side its centre went out, so the answer says "the home indicator" for a
+    // list that runs to the bottom of the screen, and "its scroll view" for one that ends above a tab bar.
+    const c = centre(n.b);
+    const cut = meet(limit, screen) ?? screen;
+    if (!within(cut, c.x, c.y)) {
+      const side = c.y >= cut[3] ? 3 : c.y < cut[1] ? 1 : c.x >= cut[2] ? 2 : 0;
+      if (cut[side] === screen[side]) by = 'screen';
+    }
+    limit = cut;
+  }
+  return {limit, seen: meet(n.b, limit), by};
+};
+
+/**
  * Where a tap reaches a node: its centre, or the point of it nearest the centre that nothing covers when something
  * painted over it (a floating button, an overlay, a window above) owns the centre. `coveredBy` names the cover.
  * Within a window the painting order (`z`) decides; without it only windows above count, and a control listed later
- * is a guess (`guess`): the tree's order is not its painting order there.
+ * is a guess (`guess`): the tree's order is not its painting order there. A centre its scroller has scrolled out of
+ * sight (under a tab bar below the list), off the screen or in a band the system keeps (`area`) is not reached
+ * either: `edge` says so, with the region past that edge as the cover, and the point is the nearest one in sight.
  */
-export const tapPoint = (snap: Snapshot, index: number): {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true} => {
+export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true; edge?: true} => {
   const n = snap.nodes[index]!;
   const c = centre(n.b);
+  const {limit, seen, by} = seenPart(snap, index, area);
+  const grid = () => {
+    const pts: {x: number; y: number}[] = [];
+    for (let i = 0; i < 9; i++) {
+      for (let k = 0; k < 9; k++) pts.push({x: Math.round(n.b[0] + ((n.b[2] - n.b[0]) * (i + 0.5)) / 9), y: Math.round(n.b[1] + ((n.b[3] - n.b[1]) * (k + 0.5)) / 9)});
+    }
+    return pts.sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
+  };
+  if (!within(limit, c.x, c.y)) {
+    const big = 1e9;
+    const below = c.y >= limit[3];
+    const above = c.y < limit[1];
+    // Past a vertical edge the cover is the band beyond it, which a drag of the scroller can bring the node out of.
+    const cover: Bounds | undefined = below ? [limit[0], limit[3], limit[2], big] : above ? [limit[0], -big, limit[2], limit[1]] : undefined;
+    const mine = new Set<number>();
+    for (let k = index; k >= 0 && !mine.has(k); k = snap.nodes[k]?.p ?? -1) mine.add(k);
+    // The control drawn where the centre is (a tab of the bar below the list) names the cover when there is one.
+    let there: number | undefined;
+    snap.nodes.forEach((m, j) => {
+      if (mine.has(j) || !interactive(m) || has(m, 's') || !within(m.b, c.x, c.y)) return;
+      let k = m.p;
+      while (k >= 0 && snap.nodes[k] && k !== index) k = snap.nodes[k]!.p;
+      if (k === index) return;
+      if (there === undefined || (m.b[2] - m.b[0]) * (m.b[3] - m.b[1]) < (snap.nodes[there]!.b[2] - snap.nodes[there]!.b[0]) * (snap.nodes[there]!.b[3] - snap.nodes[there]!.b[1])) there = j;
+    });
+    const ref = there === undefined ? undefined : snap.refOf.get(there);
+    const named = there === undefined ? undefined : (ref && snap.lines.find(l => l.startsWith(`${ref} `))) || `${snap.nodes[there]!.c}${snap.nodes[there]!.t || snap.nodes[there]!.d ? ` "${snap.nodes[there]!.t ?? snap.nodes[there]!.d}"` : ''}`;
+    const band = area && below && (area.bottom ?? 0) > 0 && c.y < area.height ? 'the home indicator' : area && above && (area.top ?? 0) > 0 && c.y >= 0 ? 'the status bar' : 'the edge of the screen';
+    const coveredBy = named ?? (by === 'screen' ? band : 'the edge of its scroll view');
+    // A sliver of a few points is no place for a tap: a point counts only clear of the edge by a quarter of the
+    // node (8 at most), as a person's finger would be.
+    const pad = Math.min(8, Math.round((n.b[3] - n.b[1]) / 4), Math.round((n.b[2] - n.b[0]) / 4));
+    const inner: Bounds | undefined = seen && [seen[0] + (seen[0] > n.b[0] ? pad : 0), seen[1] + (seen[1] > n.b[1] ? pad : 0), seen[2] - (seen[2] < n.b[2] ? pad : 0), seen[3] - (seen[3] < n.b[3] ? pad : 0)];
+    const free = inner && inner[0] < inner[2] && inner[1] < inner[3] ? grid().find(p => within(inner, p.x, p.y)) : undefined;
+    return {...(free ?? c), coveredBy, ...(cover ? {cover} : {}), edge: true as const};
+  }
   const chain = (j: number) => {
     const out = new Set<number>();
     for (let k = j; k >= 0 && !out.has(k); k = snap.nodes[k]?.p ?? -1) out.add(k);
@@ -497,12 +596,7 @@ export const tapPoint = (snap: Snapshot, index: number): {x: number; y: number; 
   if (!cover) return c;
   const ref = snap.refOf.get(cover.j);
   const coveredBy = (ref && snap.lines.find(l => l.startsWith(`${ref} `))) || `${cover.m.c}${cover.m.t || cover.m.d ? ` "${cover.m.t ?? cover.m.d}"` : ''}`;
-  const pts: {x: number; y: number}[] = [];
-  for (let i = 0; i < 9; i++) {
-    for (let k = 0; k < 9; k++) pts.push({x: Math.round(n.b[0] + ((n.b[2] - n.b[0]) * (i + 0.5)) / 9), y: Math.round(n.b[1] + ((n.b[3] - n.b[1]) * (k + 0.5)) / 9)});
-  }
-  pts.sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
-  const free = pts.find(p => !inside(p.x, p.y));
+  const free = grid().find(p => !inside(p.x, p.y) && within(limit, p.x, p.y));
   return {...(free ?? c), coveredBy, cover: cover.m.b, ...(above(cover.m) ? {} : {guess: true as const})};
 };
 
@@ -529,6 +623,21 @@ export const outFromUnder = (snap: Snapshot, index: number, cover: Bounds): {x1:
   const y1 = Math.max(sy1, cover[3]) + 10;
   const y2 = Math.min(sy2 - 10, y1 + (cover[3] - n.b[1]) + margin);
   return y2 - y1 > 10 ? {x1: x, y1, x2: x, y2} : undefined;
+};
+
+/**
+ * Whether a selector's target can take a tap where it is: it matches, and its centre is in sight — not scrolled
+ * under a bar or off the screen, not in a band the system keeps, not under a control drawn over it. A target that
+ * only peeks in at an edge is not in sight yet.
+ */
+export const inSight = (snap: Snapshot, selector: string, area?: TapArea): boolean => {
+  let t: Target;
+  try {
+    t = resolveTarget(snap, selector);
+  } catch {
+    return false;
+  }
+  return t.index === undefined || !tapPoint(snap, t.index, area).coveredBy;
 };
 
 /** Whether a selector currently matches anything. */

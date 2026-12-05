@@ -9,7 +9,7 @@ import {keyOf} from '../drivers/android/formfactor.ts';
 import type {AppEvent} from '../drivers/android/events.ts';
 import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
-import {backButton, buildSnapshot, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, buildSnapshot, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** How long a press that only closed the keyboard waits for a late effect before it presses again. */
 const LATE_EFFECT_MS = 600;
@@ -28,6 +28,12 @@ const QUIET_MS = 120;
 const FOLLOW_MS = 1200;
 /** Between two looks at the screen while it is watched for a late effect or followed until it stands still. */
 const LOOK_MS = 80;
+/** Between two looks while a scrolled list is watched for gliding on: longer than a frame, so a slow glide shows. */
+const STILL_LOOK_MS = 150;
+/** How long a scrolled list is watched for gliding on before it counts as still anyway. */
+const STILL_MS = 2500;
+/** How long after a scroll a press first makes sure the content has stopped moving. */
+const SCROLLED_MS = 4000;
 /** How long a button of the shell's alert that was pressed may stay on screen (its alert closing) before the press counts as dropped. */
 const ALERT_GONE_MS = 1000;
 /** Between two looks at a system alert's button before it is tapped, and how long it may take to stand still. */
@@ -130,6 +136,10 @@ export class DeviceUi {
   readonly #runner: UiRunner;
   last?: Snapshot;
   #size?: {width: number; height: number};
+  /** When the content was last scrolled (a swipe, a scroll until, a press that scrolled its target in). */
+  #scrolledAt = 0;
+  /** The runner's platform (`ios`, `tvos`…), from its info; empty when it names none. */
+  #platform?: string;
   /** Flow lines recorded since `record start`, or undefined when not recording. */
   #recording?: string[];
 
@@ -212,10 +222,37 @@ export class DeviceUi {
 
   async size() {
     if (!this.#size) {
-      const info = await this.#call<{width: number; height: number}>('info');
+      const info = await this.#call<{width: number; height: number; platform?: string}>('info');
       this.#size = {width: info.width, height: info.height};
+      this.#platform = info.platform ?? '';
     }
     return this.#size;
+  }
+
+  /**
+   * The screen once nothing on it moves: looked at every STILL_LOOK_MS until two looks running have every node
+   * where the one before had it (STILL_MS at most). A list flung by a swipe glides on after the runner calls the
+   * UI quiet, by a pixel or less per frame at the end, and a scroller still gliding spends a touch on stopping:
+   * React Native's ScrollView and UIScrollView both take the tap for themselves, and the control under it never
+   * gets it.
+   */
+  async #untilStill(snap: Snapshot): Promise<Snapshot> {
+    const end = Date.now() + STILL_MS;
+    let still = 0;
+    while (still < 2 && Date.now() < end) {
+      await new Promise(res => setTimeout(res, STILL_LOOK_MS));
+      const next = await this.snapshot();
+      still = sameScreen(next, snap) ? still + 1 : 0;
+      snap = next;
+    }
+    return snap;
+  }
+
+  /** The part of the screen a tap reaches, for where a press lands and for when a scroll has brought a target in. */
+  async #tapArea(): Promise<TapArea> {
+    const {width, height} = await this.size();
+    if (this.#platform === undefined) this.#platform = (await this.#call<{platform?: string}>('info').catch(() => ({}) as {platform?: string})).platform ?? '';
+    return this.#platform === 'ios' ? iosTapArea(width, height) : {width, height};
   }
 
   /**
@@ -590,33 +627,47 @@ export class DeviceUi {
     const t0 = this.#begin();
     // Before the target is looked up: a window still moving puts its nodes where it is on the way.
     await this.#hooks.beforePointer?.();
+    // Right after a scroll the list may still glide (a fling's momentum): the press waits for it to stop, so the
+    // tap goes to the control and is not spent on stopping the scroll.
+    if (Date.now() - this.#scrolledAt < SCROLLED_MS && !/^@e\d+$/.test(selector.trim())) {
+      this.#scrolledAt = 0;
+      await this.#untilStill(this.last ?? (await this.snapshot()));
+    }
     let {snap, target} = await this.#target(selector);
-    let at: {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true} = target.index !== undefined ? tapPoint(snap, target.index) : target;
+    const area = await this.#tapArea();
+    let at: {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true; edge?: true} = target.index !== undefined ? tapPoint(snap, target.index, area) : target;
     const hidden = () => !!at.coveredBy && at.x === target.x && at.y === target.y;
     // Covered all over, nothing of it left to tap: a cover on its way out (an overlay the last step hid, a sheet
     // closing) is waited for once, as the tap would go to it; a guessed cover (below) is not.
     if (hidden() && !at.guess && !/^@e\d+$/.test(selector.trim())) {
       await this.#call('idle', {quiet: 200, timeout: 1000}, 6000);
       ({snap, target} = await this.#target(selector));
-      at = target.index !== undefined ? tapPoint(snap, target.index) : target;
+      at = target.index !== undefined ? tapPoint(snap, target.index, area) : target;
     }
     // Still covered: a target in a scroller is scrolled out from under the cover (a floating tab bar over a list's
     // last row); one that cannot be is refused, as the tap would press the cover instead — silently a wrong control.
     // A cover known only from the tree's order (iOS, which lists in reading order: a sheet's button before the step's
     // button it is drawn over) is a guess, and the tap goes ahead with a note: neither the tree nor the accessibility
     // hit test tells what is drawn on top there.
+    // A target its list has scrolled under a bar or off the screen (its centre out of sight) is scrolled in too,
+    // also when a sliver of it shows: a tap on a sliver at the edge is a tap on whatever the edge is.
     let unhid: string | undefined;
-    if (hidden() && target.index !== undefined && at.cover) {
+    let dragged = false;
+    if ((hidden() || at.edge) && target.index !== undefined && at.cover) {
       const drag = outFromUnder(snap, target.index, at.cover);
       if (drag) {
+        dragged = true;
         const covered = at.coveredBy;
         await this.#call('swipe', {...drag, duration: 600}, 12_000);
         await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
+        await this.#untilStill(await this.snapshot());
         ({snap, target} = await this.#target(selector.trim().startsWith('@') ? selectorFor(snap, target.index) : selector));
-        at = target.index !== undefined ? tapPoint(snap, target.index) : target;
+        at = target.index !== undefined ? tapPoint(snap, target.index, area) : target;
         unhid = `scrolled the target out from under ${covered}`;
       }
-      if (hidden() && !at.guess) throw new Error(`"${selector}" is under ${at.coveredBy}: a tap there would press it instead${drag ? ', and scrolling did not bring the target out' : ''}\nhint: scroll the target into view (swipe), or close what covers it`);
+    }
+    if (hidden() && !at.guess && target.index !== undefined && (at.cover || at.edge)) {
+      throw new Error(`"${selector}" is under ${at.coveredBy}: a tap there would ${at.edge && /^the /.test(at.coveredBy!) ? 'miss it' : 'press it instead'}${dragged ? ', and scrolling did not bring the target out' : ''}\nhint: scroll the target into view (swipe), or close what covers it`);
     }
     // A button of a system alert is tapped once the alert stands still: one still sliding in has its buttons where
     // they are on the way, and a tap there can land on the button that gets there next (Don't allow, under Allow),
@@ -987,7 +1038,17 @@ export class DeviceUi {
     else await this.#call('swipe', {x1, y1, x2, y2, duration: durationMs}, durationMs + 10_000);
     this.record(`swipe ${spec}${durationMs !== 300 || hold ? ` ${durationMs}` : ''}${hold ? ` hold=${hold}` : ''}`);
     const note = hold && !shot && opts.shot ? 'no image of the held finger: the screen could not be taken while the runner held it' : undefined;
-    return {action: 'swipe', target: spec, ...(await this.#settle(before)), ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(shot ? {shot} : {}), ...(await this.#end(t0, note))};
+    let settled = await this.#settle(before);
+    // A list flung by the swipe glides on past the quiet the runner reports: the answer is the screen where it
+    // stops, and a press next waits for that too.
+    if (settled.diff.changed && this.last) {
+      const t = Date.now();
+      const still = await this.#untilStill(this.last);
+      if (!sameScreen(still, this.last)) settled = {...settled, diff: diffSnapshots(before, still)};
+      this.#phase('glide', t);
+    }
+    this.#scrolledAt = Date.now();
+    return {action: 'swipe', target: spec, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(shot ? {shot} : {}), ...(await this.#end(t0, note))};
   }
 
   /**
@@ -1049,7 +1110,10 @@ export class DeviceUi {
     let snap = await this.snapshot();
     this.#front(snap);
     const swipeDir = {down: 'up', up: 'down', left: 'right', right: 'left'}[direction] ?? direction;
-    for (let i = 0; i < max && !matches(snap, selector); i++) {
+    // On until the target can take a tap: one whose top edge peeks above the home indicator or out from under a
+    // tab bar is on the screen, but a press of its centre would land off it or on the bar.
+    const area = await this.#tapArea();
+    for (let i = 0; i < max && !inSight(snap, selector, area); i++) {
       const prev = snap.lines.join('\n');
       await this.#call('swipe', await this.#dirCoords(swipeDir, snap), 12_000);
       await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
@@ -1060,17 +1124,14 @@ export class DeviceUi {
     // Quiet for 200 ms is not still: a flung list shows the target while it still glides. Followed until two looks
     // have every node where it was, so a press next lands on the target and not on a moving list (which spends the
     // tap on stopping the scroll: Android fires the press-in, never the press).
-    const end = Date.now() + FOLLOW_MS * 2;
-    for (;;) {
-      await new Promise(res => setTimeout(res, LOOK_MS));
-      const next = await this.snapshot();
-      const still = sameScreen(next, snap);
-      snap = next;
-      if (still || Date.now() > end) break;
-    }
+    snap = await this.#untilStill(snap);
+    this.#scrolledAt = Date.now();
     if (!matches(snap, selector)) throw new Error(`scrolled ${direction} but "${selector}" went past and off the screen`);
     this.record(`scroll ${direction} until ${selector}`);
-    return {action: 'scroll', target: selector, diff: diffSnapshots(start, snap), idle: true, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0))};
+    // The end of the content with the target still partly out of sight (the last row under a floating tab bar): a
+    // press scrolls it out or says why it cannot.
+    const note = inSight(snap, selector, area) ? undefined : `"${selector}" is only partly in sight: the content stopped moving`;
+    return {action: 'scroll', target: selector, diff: diffSnapshots(start, snap), idle: true, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
   }
 
   async #dirCoords(dir: string, snap?: Snapshot) {

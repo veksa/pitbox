@@ -1900,3 +1900,130 @@ describe('an app the runner does not find in front', () => {
     await expect(ui.type('hello')).rejects.toThrow(/^no focused text field to type into$/);
   });
 });
+
+describe('a target its list has scrolled out of sight (an Apple runner gives whole frames)', () => {
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+  // A list that ends above a tab bar, which is not drawn over it: the row's lower part is clipped by the list.
+  const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 400, 700], f: 's'};
+  const tab: UiNode = {p: -1, w: 0, c: 'Button', b: [0, 700, 240, 800], t: 'Home', f: 'cS'};
+  const row = (top: number): UiNode => ({p: 0, w: 0, c: 'Button', b: [20, top, 380, top + 80], t: 'Compare plans', f: 'c'});
+
+  it('reaches the centre only inside the list and the screen, and names what is at the centre otherwise', async () => {
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    expect(tapPoint(buildSnapshot(app, [list, tab, row(400)]), 2)).toEqual({x: 200, y: 440});
+    // Centre at 720, under the tab: the nearest point inside the list, clear of its edge.
+    const under = tapPoint(buildSnapshot(app, [list, tab, row(680)]), 2);
+    expect(under).toMatchObject({edge: true, coveredBy: expect.stringMatching(/Home/), cover: [0, 700, 400, 1e9]});
+    expect(under.y).toBeLessThan(700 - 4);
+    // Only its top edge peeks in: no point is left to tap.
+    const peek = tapPoint(buildSnapshot(app, [list, tab, row(696)]), 2);
+    expect(peek).toMatchObject({edge: true, x: 200, y: 736});
+  });
+
+  it('keeps iOS taps out of the home indicator and the status bar for content that scrolls', async () => {
+    const {tapPoint, iosTapArea} = await import('./ui/snapshot.ts');
+    expect(iosTapArea(402, 874)).toEqual({width: 402, height: 874, top: 44, bottom: 34});
+    expect(iosTapArea(874, 402)).toMatchObject({top: 0, bottom: 21});
+    expect(iosTapArea(375, 667)).toMatchObject({top: 20, bottom: 0});
+    expect(iosTapArea(1032, 1376)).toMatchObject({top: 0, bottom: 20});
+    const full: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 402, 874], f: 's'};
+    const item: UiNode = {p: 0, w: 0, c: 'Button', b: [20, 826, 382, 896], t: 'Collect', f: 'c'};
+    const r = tapPoint(buildSnapshot(app, [full, item]), 1, iosTapArea(402, 874));
+    expect(r).toMatchObject({edge: true, coveredBy: 'the home indicator'});
+    // A fixed control the app put low on the screen is the app's to take.
+    const fixed: UiNode = {p: -1, w: 0, c: 'Button', b: [20, 830, 382, 870], t: 'Close', f: 'c'};
+    expect(tapPoint(buildSnapshot(app, [fixed]), 0, iosTapArea(402, 874))).toEqual({x: 201, y: 850});
+  });
+
+  it('counts as in sight for a scroll until only once its centre is', async () => {
+    const {inSight} = await import('./ui/snapshot.ts');
+    expect(inSight(buildSnapshot(app, [list, tab, row(696)]), 'Compare plans')).toBe(false);
+    expect(inSight(buildSnapshot(app, [list, tab, row(500)]), 'Compare plans')).toBe(true);
+    expect(inSight(buildSnapshot(app, [list, tab]), 'Compare plans')).toBe(false);
+  });
+
+  const device = (scrolls: boolean, ios = false) => {
+    const calls: string[] = [];
+    let top = 680;
+    return {
+      calls,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap' || cmd === 'swipe') calls.push(`${cmd} ${args.x ?? args.x1},${args.y ?? args.y1}${cmd === 'swipe' ? `→${args.y2}` : ''}`);
+        if (cmd === 'swipe' && scrolls) top -= Number(args.y1) - Number(args.y2);
+        if (cmd === 'tree') return {windows: app, nodes: scrolls ? [list, tab, row(top)] : [{...list, f: undefined}, tab, {...row(top), p: -1}, {...list, c: 'Other', f: undefined, b: [0, 0, 400, 700]}]};
+        if (cmd === 'info') return {width: 400, height: 800, ...(ios ? {platform: 'ios'} : {})};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+  };
+
+  it('is scrolled into the list before the press, so the tab under it is not pressed', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const r = device(true);
+    const res = await new DeviceUi(r as never).press('text=Compare plans');
+    expect(r.calls[0]).toMatch(/^swipe 200,690→/);
+    const y = Number(r.calls.at(-1)!.split(',')[1]);
+    expect(r.calls.at(-1)).toMatch(/^tap /);
+    expect(y).toBeLessThan(700);
+    expect(res.note).toMatch(/scrolled the target out from under .*Home/);
+  });
+
+  it('scrolls on until the target is in sight, not when its top edge peeks in', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    let top = 900;
+    const calls: string[] = [];
+    const r = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'swipe') {
+          calls.push('swipe');
+          // The first swipe leaves only the top edge in sight, above the bar.
+          top = calls.length === 1 ? 696 : 400;
+        }
+        if (cmd === 'tree') return {windows: app, nodes: [list, tab, ...(top < 800 ? [row(top)] : [])]};
+        if (cmd === 'info') return {width: 400, height: 800};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const res = await new DeviceUi(r as never).scrollUntil('down', 'text=Compare plans');
+    expect(calls).toEqual(['swipe', 'swipe']);
+    expect(res.note).toBeUndefined();
+  });
+});
+
+describe('a press right after a scroll', () => {
+  it('waits for the list to stop gliding before it taps', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 400, 800], f: 's'};
+    let top = 600;
+    // After the swipe the list glides on for a few looks, a little less each time.
+    let glide = [0];
+    const log: string[] = [];
+    const r = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'swipe') {
+          top = 300;
+          glide = [40, 20, 8, 3, 1];
+        }
+        if (cmd === 'tap') log.push(`tap ${args.y} while ${glide.length ? 'gliding' : 'still'}`);
+        if (cmd === 'tree') {
+          top -= glide.shift() ?? 0;
+          return {windows: app, nodes: [list, {p: 0, w: 0, c: 'Button', b: [20, top, 380, top + 60], t: 'Buy', f: 'c'}, {p: 0, w: 0, c: 'Text', b: [20, top - 100, 380, top - 60], t: 'Header'}]};
+        }
+        if (cmd === 'info') return {width: 400, height: 800};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(r as never);
+    await ui.snapshot();
+    // The swipe's own answer may stop watching early (a runner that calls the screen quiet); the press looks again.
+    await ui.swipe('up');
+    glide = [6, 2];
+    await ui.press('text=Buy');
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatch(/while still$/);
+  }, 20_000);
+});
