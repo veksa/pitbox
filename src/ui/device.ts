@@ -567,6 +567,24 @@ export class DeviceUi {
       }
       covered = await coveredIn(snap, target);
     }
+    // Still under it: a target in a scroller is scrolled up above the keyboard, as a person would, before the
+    // keyboard is closed — on iOS only return closes it, and from a single-line field return submits its form.
+    if (covered && target?.index !== undefined) {
+      const {width, height} = await this.size();
+      const drag = outFromUnder(snap, target.index, [0, keyboardTop(snap, height) ?? 0, width, height]);
+      if (drag) {
+        await this.#call('swipe', {...drag, duration: 600}, 12_000);
+        await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
+        snap = await this.#untilStill(await this.snapshot());
+        still = false;
+        try {
+          target = resolveTarget(snap, selector);
+        } catch {
+          target = undefined;
+        }
+        covered = await coveredIn(snap, target);
+      }
+    }
     if (covered || !target) {
       snap = await this.#hideKeyboard(selector, still ? snap : undefined);
       target = resolveTarget(snap, selector);
@@ -595,8 +613,10 @@ export class DeviceUi {
   }
 
   /**
-   * Hides the on-screen keyboard (back, or return where there is no back) and returns the screen once the app is there again: a fullscreen
-   * keyboard (landscape on a small screen) hides the app's window from the list until a moment after it goes.
+   * Hides the on-screen keyboard with back and returns the screen once the app is there again: a fullscreen keyboard
+   * (landscape on a small screen) hides the app's window from the list until a moment after it goes. Never with
+   * return: from a single-line field it submits the field's form (a sign-in sent with the password half typed), from
+   * a multi-line one it types a new line. Where there is no back (iOS) the action fails with a hint instead.
    */
   async #hideKeyboard(selector?: string, still?: Snapshot): Promise<Snapshot> {
     // A keyboard that is still coming up does not take back yet: the app does, and closes. Back goes once the
@@ -604,17 +624,14 @@ export class DeviceUi {
     if (!still) await this.#call('idle', {quiet: 300, timeout: 1500}, 6000);
     const now = still ?? (await this.snapshot());
     if (!now.windows.some(w => w.type === 'ime')) return now;
-    // Back on Android. iOS has no back: return ends the editing there, as a person does (a single-line field gives
-    // up focus on submit), and the keyboard goes with it.
     await this.#call('key', {code: 4}).catch(async (e: Error) => {
       if (!/no equivalent/.test(e.message)) throw e;
-      // In a multi-line field return is a new line in the text (or, where the app sends on return, the text sent)
-      // and the keyboard stays: never pressed there.
       const focused = (await this.#call<{input?: UiNode}>('focus').catch(() => ({}) as {input?: UiNode})).input;
+      const what = selector ? `"${selector}"` : 'the target';
       if (focused?.c === 'TextView') {
-        throw new Error(`${selector ? `"${selector}"` : 'the target'} is under the keyboard of a multi-line field, where return would type a new line: close the keyboard first with a control of the app (or a swipe down a list that closes it)`);
+        throw new Error(`${what} is under the keyboard of a multi-line field, where return would type a new line: close the keyboard first with a control of the app (or a swipe down a list that closes it)`);
       }
-      await this.#call('key', {code: 66});
+      throw new Error(`${what} is under the keyboard, and this device closes it only with return, which would submit the focused field's form: close the keyboard first with a control of the app (or a swipe down a list that closes it), or send \`key enter\` where return is meant`);
     });
     await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
     const end = Date.now() + 2500;

@@ -95,8 +95,9 @@ compact text.
   tree lists in reading order, not painting order, a cover is only a guess: the tap goes ahead with a note, so a
   button of a sheet over a step is pressed — except a system bar listed after the target, a tab bar, toolbar or
   navigation bar, which the system always draws over its screen's content); a
-  keyboard over the target is closed first, once it stands still (on iOS never with return from a multi-line field, where
-  it would type a new line); system sheets that cover the app (permission requests, the save
+  keyboard over the target, once it stands still, is scrolled out from under when the target is in a list, else closed
+  with back (never with return, which submits a single-line field's form or types a new line in a multi-line one: on
+  iOS, which has no back, the action fails with a hint instead); system sheets that cover the app (permission requests, the save
   password offer) are named in snapshots and failed waits; a button of an iOS permission request is tapped once
   its alert stops animating in (the system drops a tap before, and the alert then outlives even a relaunch of the
   app), and one that stays on screen after the press is pressed again and said, or the press fails; a field a

@@ -1448,9 +1448,56 @@ describe('a keyboard over the target', () => {
     expect(calls).toEqual(['key {"code":4}', 'tap {"x":200,"y":425}']);
   });
 
-  it('is closed with return where the device has no back (iOS), and the target pressed after', async () => {
+  it('is scrolled out from under on iOS, never closed with return, which submits the focused field', async () => {
+    // A secure field typed key by key brings the keyboard up a moment after the fill; return to close it sent the
+    // sign-in form with whatever the field held, and the press then found no button.
     const {DeviceUi} = await import('./ui/device.ts');
-    let keyboard = true;
+    let scrolled = false;
+    const calls: string[] = [];
+    const list = (): UiNode => ({p: -1, w: 0, c: 'ScrollView', b: [0, 0, 400, 500], f: 's'});
+    const submit = (): UiNode => ({p: 0, w: 0, c: 'Button', b: scrolled ? [0, 200, 400, 250] : [0, 400, 400, 450], id: 'submit', t: 'Sign in', f: 'c'});
+    const keys: UiNode = {p: -1, w: 1, c: 'Keyboard', b: [0, 300, 400, 500]};
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'key' || cmd === 'tap' || cmd === 'swipe') calls.push(`${cmd} ${JSON.stringify(cmd === 'tap' ? {x: args.x, y: args.y} : cmd === 'key' ? args : {})}`);
+        if (cmd === 'key' && args.code === 4) throw new Error('key code 4 has no equivalent on this device (home, enter and del do)');
+        if (cmd === 'swipe') scrolled = true;
+        if (cmd === 'tree') return {windows: [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'ime', title: 'keyboard', pkg: 'com.apple.keyboard'}], nodes: [list(), submit(), keys]};
+        if (cmd === 'info') return {width: 400, height: 500};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).press('id=submit');
+    expect(calls).toEqual(['swipe {}', 'tap {"x":200,"y":225}']);
+  });
+
+  it('is scrolled out from under on iOS for a fill, never closed with return from the field that has the focus', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    let scrolled = false;
+    const calls: string[] = [];
+    const list = (): UiNode => ({p: -1, w: 0, c: 'ScrollView', b: [0, 0, 400, 500], f: 's'});
+    const field = (): UiNode => ({p: 0, w: 0, c: 'SecureTextField', b: scrolled ? [0, 200, 400, 250] : [0, 400, 400, 450], id: 'password', f: 'ep'});
+    const keys: UiNode = {p: -1, w: 1, c: 'Keyboard', b: [0, 300, 400, 500]};
+    const runner = {
+      waitsForFocus: true,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (['key', 'tap', 'swipe', 'text'].includes(cmd)) calls.push(cmd === 'tap' ? `tap ${args.y}` : cmd === 'key' ? `key ${args.code}` : cmd);
+        if (cmd === 'key' && args.code === 4) throw new Error('key code 4 has no equivalent on this device (home, enter and del do)');
+        if (cmd === 'swipe') scrolled = true;
+        if (cmd === 'text') return {set: true};
+        if (cmd === 'tree') return {windows: [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'ime', title: 'keyboard', pkg: 'com.apple.keyboard'}], nodes: [list(), field(), keys]};
+        if (cmd === 'info') return {width: 400, height: 500};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).fill('id=password', 'Secret-1');
+    expect(calls).toEqual(['swipe', 'tap 225', 'text']);
+  });
+
+  it('fails where the device has no back (iOS) and the target is in no scroller, never pressing return', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
     const calls: string[] = [];
     const submit: UiNode = {p: -1, w: 0, c: 'Button', b: [0, 400, 400, 450], id: 'submit', t: 'Sign in', f: 'c'};
     const keys: UiNode = {p: -1, w: 1, c: 'Keyboard', b: [0, 300, 400, 500]};
@@ -1458,18 +1505,15 @@ describe('a keyboard over the target', () => {
       call: async (cmd: string, args: Record<string, unknown> = {}) => {
         if (cmd === 'key' || cmd === 'tap') calls.push(`${cmd} ${JSON.stringify(cmd === 'tap' ? {x: args.x, y: args.y} : args)}`);
         if (cmd === 'key' && args.code === 4) throw new Error('key code 4 has no equivalent on this device (home, enter and del do)');
-        if (cmd === 'key' && args.code === 66) keyboard = false;
-        if (cmd === 'tree') {
-          const app = {type: 'app', title: '', pkg: 'com.example.app'};
-          return keyboard ? {windows: [app, {type: 'ime', title: 'Keyboard', pkg: 'com.apple.keyboard'}], nodes: [submit, keys]} : {windows: [app], nodes: [submit]};
-        }
+        if (cmd === 'focus') return {input: {c: 'SecureTextField', b: [0, 200, 400, 250], id: 'password'}};
+        if (cmd === 'tree') return {windows: [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'ime', title: 'keyboard', pkg: 'com.apple.keyboard'}], nodes: [submit, keys]};
         if (cmd === 'info') return {width: 400, height: 500};
         return {idle: true};
       },
       stop: async () => undefined,
     };
-    await new DeviceUi(runner as never).press('id=submit');
-    expect(calls).toEqual(['key {"code":4}', 'key {"code":66}', 'tap {"x":200,"y":425}']);
+    await expect(new DeviceUi(runner as never).press('id=submit')).rejects.toThrow(/only with return.*key enter/);
+    expect(calls).toEqual(['key {"code":4}']);
   });
 
   it('is hidden at once after it was seen standing still, without waiting for a quiet screen again', async () => {
@@ -1481,11 +1525,10 @@ describe('a keyboard over the target', () => {
     const runner = {
       call: async (cmd: string, args: Record<string, unknown> = {}) => {
         if (cmd === 'key' || cmd === 'tap' || cmd === 'idle') calls.push(cmd === 'key' ? `key ${args.code}` : cmd);
-        if (cmd === 'key' && args.code === 4) throw new Error('key code 4 has no equivalent on this device (home, enter and del do)');
-        if (cmd === 'key' && args.code === 66) keyboard = false;
+        if (cmd === 'key' && args.code === 4) keyboard = false;
         if (cmd === 'tree') {
           const app = {type: 'app', title: '', pkg: 'com.example.app'};
-          return keyboard ? {windows: [app, {type: 'ime', title: 'Keyboard', pkg: 'com.apple.keyboard'}], nodes: [submit, keys]} : {windows: [app], nodes: [submit]};
+          return keyboard ? {windows: [app, {type: 'ime', title: 'Keyboard', pkg: 'com.example.ime'}], nodes: [submit, keys]} : {windows: [app], nodes: [submit]};
         }
         if (cmd === 'info') return {width: 400, height: 500};
         return {idle: true};
@@ -1493,8 +1536,8 @@ describe('a keyboard over the target', () => {
       stop: async () => undefined,
     };
     await new DeviceUi(runner as never).press('id=submit');
-    // One wait for the keyboard to stand still, none between that and return.
-    expect(calls.slice(0, calls.indexOf('tap'))).toEqual(['idle', 'key 4', 'key 66', 'idle']);
+    // One wait for the keyboard to stand still, none between that and back.
+    expect(calls.slice(0, calls.indexOf('tap'))).toEqual(['idle', 'key 4', 'idle']);
   });
 
   it('is never closed with return from a multi-line field, where return types a new line', async () => {
