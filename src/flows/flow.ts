@@ -11,7 +11,7 @@
 //   key back | key down down center
 //   swipe up [ms] | swipe 540,1800,540,600 [ms]
 //   touch down id=seek | touch move 900,1500 | touch up    (a finger held across steps)
-//   scroll down until text="Popular items"
+//   scroll down until text="Popular items" | scroll right in id=carousel until text="Lamp" | swipe left in id=carousel
 //   wait text="Home" [seconds] | wait gone id=spinner [seconds] | wait 5s (a plain pause)
 //   expect text="Welcome" | expect gone id=error | expect focus id=play
 //   expect playing id=player | expect paused id=player   (frames compared on the device; black is not playing)
@@ -228,7 +228,7 @@ export const validateFlow = (steps: Step[]): string[] => {
         need(2);
         break;
       case 'scroll':
-        if (s.args.length < 3 || s.args[1] !== 'until') errors.push(`line ${s.line}: scroll <direction> until <selector>`);
+        if (s.args.length < 3 || !(s.args[1] === 'until' || (s.args[1] === 'in' && s.args.indexOf('until') > 2 && s.args.indexOf('until') < s.args.length - 1))) errors.push(`line ${s.line}: scroll <direction> [in <selector>] until <selector>`);
         break;
       case 'wait':
       case 'expect':

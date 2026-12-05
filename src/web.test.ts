@@ -25,6 +25,7 @@ body{font-family:sans-serif;margin:0} .row{height:120px;border-bottom:1px solid 
 <p data-testid="status"></p>
 <label>Country <select data-testid="country"><option value="ca">Canada</option><option value="de">Germany</option><option value="dk">Denmark</option></select></label>
 <button data-testid="later" onclick="fetch('/later').then(r => r.text()).then(t => { document.querySelector('[data-testid=status]').textContent = t; })">Load later</button>
+<div data-testid="carousel" style="display:flex;overflow-x:auto;width:600px">${Array.from({length: 8}, (_, i) => `<div style="flex:0 0 250px;height:60px">Card ${i + 1}</div>`).join('')}</div>
 <a href="/second" data-testid="next">Next page</a>
 <a href="/second" data-testid="tab" target="_blank">Second in a tab</a>
 ${Array.from({length: 20}, (_, i) => `<div class="row">Row ${i + 1}</div>`).join('')}
@@ -160,6 +161,14 @@ describe('a web app as a device', () => {
     const back = await ui.press('text=Close tab');
     expect(back.note).toMatch(/the tab closed: back on/);
     await ui.wait('id=submit', {timeoutMs: 5000});
+  });
+
+  it('scrolls and swipes inside the list a selector names, not the page', {timeout: 30_000}, async () => {
+    const r = await ui.scrollUntil('right', 'text=Card 8', 25, 'id=carousel');
+    expect(r.diff.lines.some(l => /Card 8/.test(l))).toBe(true);
+    const back = await ui.swipe('right', 300, {within: 'text=Card 8'});
+    expect(back.diff.lines.some(l => /\+ .*Card [1-5]/.test(l))).toBe(true);
+    await expect(ui.swipe('left', 300, {within: '10,10'})).rejects.toThrow(/is a point/);
   });
 
   it('scrolls to a target and reads the screen as a grid for visual checks', {timeout: 60_000}, async () => {

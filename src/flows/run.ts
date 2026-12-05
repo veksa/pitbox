@@ -278,17 +278,23 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       return;
     case 'swipe': {
       // `hold=<ms>`: the finger stays down at the end and the screen is taken meanwhile (saved with the run's shots).
+      // `in <selector>`: inside the list it names, not the screen's main one.
       const held = a.find(x => /^hold=\d+$/.test(x));
-      const b = a.filter(x => x !== held);
+      let b = a.filter(x => x !== held);
       const ms = b.length > 1 && /^\d+$/.test(b[b.length - 1]!) ? Number(b[b.length - 1]) : 300;
+      if (b.length > 1 && /^\d+$/.test(b[b.length - 1]!)) b = b.slice(0, -1);
+      const within = b[1] === 'in' ? b.slice(2).join(' ') : undefined;
       const hold = held ? Number(held.slice(5)) : 0;
-      const r = await (await host.ui()).swipe(b[0]!, ms, hold ? {hold, shot: host.shotFile(`held-line-${s.line}`)} : {});
+      const r = await (await host.ui()).swipe(b[0]!, ms, {...(hold ? {hold, shot: host.shotFile(`held-line-${s.line}`)} : {}), ...(within ? {within} : {})});
       if (r.shot) notes.push(`line ${s.line} (${s.text}): shot while held: ${r.shot}`);
       return;
     }
-    case 'scroll':
-      await (await host.ui()).scrollUntil(a[0]!, a.slice(2).join(' '));
+    case 'scroll': {
+      // `scroll <direction> [in <selector>] until <selector>`
+      const until = a.indexOf('until');
+      await (await host.ui()).scrollUntil(a[0]!, a.slice(until + 1).join(' '), 25, a[1] === 'in' ? a.slice(2, until).join(' ') : undefined);
       return;
+    }
     case 'wait': {
       // `wait 5s`: a plain pause (a bare number stays a text selector).
       if (a.length === 1 && /^\d+(\.\d+)?s$/.test(a[0]!)) {

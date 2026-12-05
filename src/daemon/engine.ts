@@ -3107,9 +3107,13 @@ export class Engine {
     touch: async (p: Params) => (await this.ui(str(p, 'device'))).touch(req(p, 'phase') as 'down' | 'move' | 'up', str(p, 'target')),
     swipe: async (p: Params) => {
       const hold = num(p, 'hold');
-      return (await this.ui(str(p, 'device'))).swipe(req(p, 'direction'), num(p, 'duration') ?? 300, hold ? {hold, shot: this.#shotFile(str(p, 'name') ?? `held-${new Date().toISOString().replace(/[:.]/g, '-')}`)} : {});
+      const within = str(p, 'target');
+      return (await this.ui(str(p, 'device'))).swipe(req(p, 'direction'), num(p, 'duration') ?? 300, {
+        ...(hold ? {hold, shot: this.#shotFile(str(p, 'name') ?? `held-${new Date().toISOString().replace(/[:.]/g, '-')}`)} : {}),
+        ...(within ? {within} : {}),
+      });
     },
-    scroll: async (p: Params) => (await this.ui(str(p, 'device'))).scrollUntil(str(p, 'direction') ?? 'down', req(p, 'until'), num(p, 'max') ?? 25),
+    scroll: async (p: Params) => (await this.ui(str(p, 'device'))).scrollUntil(str(p, 'direction') ?? 'down', req(p, 'until'), num(p, 'max') ?? 25, str(p, 'target')),
 
     wait: async (p: Params) => {
       // No target: a plain pause of `seconds` (a countdown, a timer in the app), no device needed.

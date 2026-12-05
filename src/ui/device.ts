@@ -1045,12 +1045,12 @@ export class DeviceUi {
     this.last = undefined;
   }
 
-  async swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string} = {}): Promise<ActResult> {
+  async swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string} = {}): Promise<ActResult> {
     const t0 = this.#begin();
-    const before = this.last ?? (await this.snapshot());
+    const before = opts.within ? await this.snapshot() : (this.last ?? (await this.snapshot()));
     this.#front(before);
     const {width, height} = await this.size();
-    const [ax, ay, ax2, ay2] = swipeArea(before, width, height);
+    const [ax, ay, ax2, ay2] = this.#area(before, width, height, opts.within);
     const w = ax2 - ax;
     const h = ay2 - ay;
     const dirs: Record<string, [number, number, number, number]> = {
@@ -1066,7 +1066,7 @@ export class DeviceUi {
     let shot: string | undefined;
     if (hold > 0) shot = await this.#heldSwipe(x1, y1, x2, y2, durationMs, hold, opts.shot);
     else await this.#call('swipe', {x1, y1, x2, y2, duration: durationMs}, durationMs + 10_000);
-    this.record(`swipe ${spec}${durationMs !== 300 || hold ? ` ${durationMs}` : ''}${hold ? ` hold=${hold}` : ''}`);
+    this.record(`swipe ${spec}${opts.within ? ` in ${opts.within}` : ''}${durationMs !== 300 || hold ? ` ${durationMs}` : ''}${hold ? ` hold=${hold}` : ''}`);
     const note = hold && !shot && opts.shot ? 'no image of the held finger: the screen could not be taken while the runner held it' : undefined;
     let settled = await this.#settle(before);
     // A list flung by the swipe glides on past the quiet the runner reports: the answer is the screen where it
@@ -1169,7 +1169,24 @@ export class DeviceUi {
   }
 
   /** Swipes in `direction` until `selector` is on screen or the content stops moving. */
-  async scrollUntil(direction: string, selector: string, max = 25): Promise<ActResult> {
+  /**
+   * Where a directional swipe runs: inside the scroller a selector names (the nearest one around its target, or the
+   * target itself), cut to the screen and above the keyboard; the screen's main scroller without one.
+   */
+  #area(snap: Snapshot, width: number, height: number, within?: string): Bounds {
+    if (!within) return swipeArea(snap, width, height);
+    const t = resolveTarget(snap, within);
+    if (t.index === undefined) throw new Error(`"${within}" is a point: name a list or an element in it`);
+    let k = t.index;
+    for (let guard = 0; k >= 0 && !(snap.nodes[k]!.f ?? '').includes('s') && guard < 200; guard++) k = snap.nodes[k]!.p;
+    const b = snap.nodes[k >= 0 ? k : t.index]!.b;
+    const imeTop = keyboardTop(snap, height) ?? height;
+    const area: Bounds = [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(width, b[2]), Math.min(height, imeTop, b[3])];
+    if (area[2] - area[0] < 10 || area[3] - area[1] < 10) throw new Error(`"${within}" has no room in sight to swipe in`);
+    return area;
+  }
+
+  async scrollUntil(direction: string, selector: string, max = 25, within?: string): Promise<ActResult> {
     const t0 = Date.now();
     const start = this.last;
     let snap = await this.snapshot();
@@ -1180,7 +1197,7 @@ export class DeviceUi {
     const area = await this.#tapArea();
     for (let i = 0; i < max && !inSight(snap, selector, area); i++) {
       const prev = snap.lines.join('\n');
-      await this.#call('swipe', await this.#dirCoords(swipeDir, snap), 12_000);
+      await this.#call('swipe', await this.#dirCoords(swipeDir, snap, within), 12_000);
       await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
       snap = await this.snapshot();
       if (snap.lines.join('\n') === prev) break;
@@ -1192,16 +1209,16 @@ export class DeviceUi {
     snap = await this.#untilStill(snap);
     this.#scrolledAt = Date.now();
     if (!matches(snap, selector)) throw new Error(`scrolled ${direction} but "${selector}" went past and off the screen`);
-    this.record(`scroll ${direction} until ${selector}`);
+    this.record(`scroll ${direction}${within ? ` in ${within}` : ''} until ${selector}`);
     // The end of the content with the target still partly out of sight (the last row under a floating tab bar): a
     // press scrolls it out or says why it cannot.
     const note = inSight(snap, selector, area) ? undefined : `"${selector}" is only partly in sight: the content stopped moving`;
     return {action: 'scroll', target: selector, diff: diffSnapshots(start, snap), idle: true, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
   }
 
-  async #dirCoords(dir: string, snap?: Snapshot) {
+  async #dirCoords(dir: string, snap?: Snapshot, within?: string) {
     const {width, height} = await this.size();
-    const [ax, ay, ax2, ay2] = swipeArea(snap, width, height);
+    const [ax, ay, ax2, ay2] = snap ? this.#area(snap, width, height, within) : swipeArea(snap, width, height);
     const w = ax2 - ax;
     const h = ay2 - ay;
     // Shorter than a page: content that moved stays recognisable between snapshots.
