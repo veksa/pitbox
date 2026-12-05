@@ -140,6 +140,14 @@ export const hasApsEnvironment = async (app: string): Promise<boolean | undefine
 export const pointsBeforeLink = (o: {relaunch: boolean; running: boolean | undefined; pointedBefore: boolean}): boolean =>
   o.relaunch || o.running === false || (o.running === undefined && !o.pointedBefore);
 
+/**
+ * How `open` starts an iOS app by its bundle id: an app already running comes to the front as it is (`front`: its
+ * process, screen and state stay); `relaunch` or an app not running starts it, pointed at the dev server first when
+ * there is one (`pointed`), else as it is (`start`). Whether it runs unknown (a remote Mac) counts as not running.
+ */
+export const appleOpenMode = (o: {relaunch: boolean; running: boolean | undefined; byBundleId: boolean; dev: boolean}): 'front' | 'pointed' | 'start' =>
+  o.byBundleId && !o.relaunch && o.running ? 'front' : o.byBundleId && o.dev ? 'pointed' : 'start';
+
 /** Who listens on the bundler's port (util/net.ts `portListeners`); tests stand in for it. */
 export const bundlerProbe = {listeners: portListeners};
 
@@ -2662,14 +2670,26 @@ export class Engine {
           return {key: `${t.id}|${bundleId}|${host}`, values: {RCT_jsLocation: host, 'pitbox.devserver': host}};
         };
         let pointed = false;
-        if (this.#dev && bundleId && target === bundleId) {
+        let fronted = false;
+        // An app already running is brought to the front as it is, the way a person switching to it would find
+        // it: its screen, its state and its process stay. Only `relaunch` starts it again.
+        const byBundleId = !!bundleId && target === bundleId;
+        const running = !relaunch && byBundleId && t.s instanceof AppleDriver ? await t.s.appRunning(t.id, bundleId!).catch(() => undefined) : undefined;
+        const mode = appleOpenMode({relaunch: !!relaunch, running, byBundleId, dev: !!this.#dev});
+        if (mode === 'front' && this.#dev && bundleId) {
+          // Saved for its next start; the running app keeps the dev server it started with.
+          const {key, values} = await pointer();
+          if (!this.#pointedApple.has(key) && (await t.s.setDefaults(t.id, bundleId, values).then(() => true, () => false))) this.#pointedApple.add(key);
+          fronted = true;
+        } else if (mode === 'pointed' && bundleId) {
           const {key, values} = await pointer();
           await t.s.stop(t.id, bundleId);
           await t.s.setDefaults(t.id, bundleId, values).catch(() => undefined);
           this.#pointedApple.add(key);
           args = Object.entries(values).flatMap(([k, v]) => [`-${k}`, v]);
           relaunch = true;
-        } else if (this.#dev && bundleId && isAppLink(target, this.config.app, this.config.routes)) {
+        } else if (mode === 'front') fronted = true;
+        else if (this.#dev && bundleId && isAppLink(target, this.config.app, this.config.routes)) {
           // A link that starts the app cold carries no launch arguments, and a build whose data is new (installed,
           // cleared, also by a tool outside pitbox) has no saved dev server: it would ask the bundler address it was
           // built with. The defaults are saved before every link that starts the app; a running app keeps the dev
@@ -2704,7 +2724,7 @@ export class Engine {
         }
         const lanHost = this.config.devserver?.host;
         const unreachable = t.s instanceof RemoteApple && this.#dev && (!lanHost || lanHost === '127.0.0.1' || lanHost === 'localhost');
-        return {udid: t.id, target, ...r, ...(pointed ? {pointed: 'dev server saved before the link'} : {}), ...(confirmed ? {confirmed: 'the open-in-app question'} : {}), ...(unreachable ? {note: "the dev server listens on loopback only, out of the Mac's reach: set devserver.host: '0.0.0.0' (or this machine's VPN address)"} : {})};
+        return {udid: t.id, target, ...r, ...(fronted ? {fronted: true} : {}), ...(pointed ? {pointed: 'dev server saved before the link'} : {}), ...(confirmed ? {confirmed: 'the open-in-app question'} : {}), ...(unreachable ? {note: "the dev server listens on loopback only, out of the Mac's reach: set devserver.host: '0.0.0.0' (or this machine's VPN address)"} : {})};
       }
       const {a, id: serial} = t;
       // Without a target, open the app through its connect link when there is one: it then always talks to this

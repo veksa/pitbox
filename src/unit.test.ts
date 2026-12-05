@@ -448,6 +448,18 @@ describe('mcp tools', () => {
     expect(tools.length).toBeLessThanOrEqual(30);
   });
 
+  it('bring a running iOS app to the front on open, and start it again only on relaunch', async () => {
+    const {appleOpenMode} = await import('./daemon/engine.ts');
+    expect(appleOpenMode({relaunch: false, running: true, byBundleId: true, dev: true})).toBe('front');
+    expect(appleOpenMode({relaunch: false, running: true, byBundleId: true, dev: false})).toBe('front');
+    expect(appleOpenMode({relaunch: true, running: true, byBundleId: true, dev: true})).toBe('pointed');
+    expect(appleOpenMode({relaunch: false, running: false, byBundleId: true, dev: true})).toBe('pointed');
+    expect(appleOpenMode({relaunch: false, running: undefined, byBundleId: true, dev: true})).toBe('pointed');
+    expect(appleOpenMode({relaunch: false, running: false, byBundleId: true, dev: false})).toBe('start');
+    // A link is never started over: the system hands it to the app.
+    expect(appleOpenMode({relaunch: false, running: true, byBundleId: false, dev: true})).toBe('start');
+  });
+
   it('save the dev server in an iOS app before a link that starts it, also after an install outside pitbox', async () => {
     const {pointsBeforeLink} = await import('./daemon/engine.ts');
     // Not running: the link starts it, whatever was saved before (a project tool may have reinstalled it since).
