@@ -72,7 +72,7 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
     "action" -> JSONObject().put("done", action(req.getJSONArray("bounds"), req.getString("action")))
     "node-actions" -> JSONObject().put("actions", nodeActions(req.getInt("window"), req.getJSONArray("bounds")))
     "node-action" -> JSONObject().put("done", nodeAction(req.getInt("window"), req.getJSONArray("bounds"), req.getInt("action"), req.optJSONObject("args")))
-    "screenshot" -> screenshot(req.optDouble("scale", 0.5), req.optInt("quality", 70))
+    "screenshot" -> screenshot(req.optDouble("scale", 0.5), req.optInt("quality", 70), req.optJSONArray("marks"))
     "relay" -> Relay.start(req.getJSONArray("ports"), req.optString("target", "10.0.2.2"))
     "relays" -> Relay.list()
     "unrelay" -> Relay.stopAll()
@@ -637,17 +637,43 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
 
 
   /** A downscaled JPEG, base64 — small enough to hand to a model only when it is really needed. */
-  private fun screenshot(scale: Double, quality: Int): JSONObject {
+  private fun screenshot(scale: Double, quality: Int, marks: JSONArray?): JSONObject {
     val full = ui.takeScreenshot() ?: throw IllegalStateException("screenshot failed")
     val w = (full.width * scale).toInt().coerceAtLeast(1)
     val h = (full.height * scale).toInt().coerceAtLeast(1)
-    val bmp = if (scale < 1.0) Bitmap.createScaledBitmap(full, w, h, true) else full
+    var bmp = if (scale < 1.0) Bitmap.createScaledBitmap(full, w, h, true) else full
+    if (marks != null) bmp = mark(bmp.copy(Bitmap.Config.ARGB_8888, true), marks, scale)
     val out = ByteArrayOutputStream()
     bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
-    return JSONObject().put("width", w).put("height", h).put("jpeg", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+    val r = JSONObject().put("width", w).put("height", h).put("jpeg", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+    if (marks != null) r.put("marked", marks.length())
+    return r
+  }
+
+  /** Each mark (`b`: a box in screen pixels, `t`: its ref) framed and labelled on the image (set-of-marks). */
+  private fun mark(bmp: Bitmap, marks: JSONArray, scale: Double): Bitmap {
+    val canvas = android.graphics.Canvas(bmp)
+    val colours = intArrayOf(0xffe6007e.toInt(), 0xff0063dc.toInt(), 0xff00875a.toInt(), 0xffc25100.toInt())
+    val size = maxOf(11f, bmp.width / 32f)
+    val box = android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = maxOf(2f, bmp.width / 360f) }
+    val fill = android.graphics.Paint()
+    val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textSize = size; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+    for (i in 0 until marks.length()) {
+      val m = marks.getJSONObject(i)
+      val b = m.getJSONArray("b")
+      val l = (b.getDouble(0) * scale).toFloat()
+      val t = (b.getDouble(1) * scale).toFloat()
+      val label = m.optString("t")
+      box.color = colours[i % colours.size]
+      fill.color = box.color
+      canvas.drawRect(l, t, (b.getDouble(2) * scale).toFloat(), (b.getDouble(3) * scale).toFloat(), box)
+      canvas.drawRect(l, t, l + text.measureText(label) + 4f, t + size + 2f, fill)
+      canvas.drawText(label, l + 2f, t + size - text.descent() / 2f, text)
+    }
+    return bmp
   }
 }
 
 object BuildInfo {
-  const val VERSION = 23
+  const val VERSION = 24
 }

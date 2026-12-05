@@ -9,7 +9,7 @@ import {keyOf} from '../drivers/android/formfactor.ts';
 import type {AppEvent} from '../drivers/android/events.ts';
 import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
-import {backButton, buildSnapshot, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** How long a press that only closed the keyboard waits for a late effect before it presses again. */
 const LATE_EFFECT_MS = 600;
@@ -1433,15 +1433,18 @@ export class DeviceUi {
    * the factor from image to those coordinates: they differ (the scale, and points against pixels on Apple
    * devices). With no scale given, a small screen (a watch) is not downscaled: its image would be a thumbnail.
    */
-  async screenshot(file: string, scale?: number, quality = 70): Promise<{file: string; width: number; height: number; kb: number; screen?: {width: number; height: number}; toScreen?: number}> {
+  async screenshot(file: string, scale?: number, quality = 70, opts: {marks?: boolean} = {}): Promise<{file: string; width: number; height: number; kb: number; screen?: {width: number; height: number}; toScreen?: number; marks?: number}> {
     const size = await this.size().catch(() => undefined);
     const s = scale ?? (size && Math.min(size.width, size.height) < SMALL_SCREEN ? 1 : 0.4);
-    const r = await this.#call<{jpeg: string; width: number; height: number}>('screenshot', {scale: s, quality}, 20_000);
+    // With marks, each ref of the snapshot is framed and labelled on the image by the runner (set-of-marks).
+    const marks = opts.marks ? marksFor(await this.snapshot(), size?.width ?? Infinity, size?.height ?? Infinity) : undefined;
+    const r = await this.#call<{jpeg: string; width: number; height: number; marked?: number}>('screenshot', {scale: s, quality, ...(marks ? {marks} : {})}, 20_000);
+    if (marks && r.marked === undefined) throw new Error('this runner draws no refs on a screenshot: update pitbox on the device');
     const buf = Buffer.from(r.jpeg, 'base64');
     fs.mkdirSync(path.dirname(file), {recursive: true});
     fs.writeFileSync(file, buf);
     const toScreen = size && r.width ? Math.round((size.width / r.width) * 1000) / 1000 : undefined;
-    return {file, width: r.width, height: r.height, kb: Math.round(buf.length / 1024), ...(size && {screen: size, toScreen})};
+    return {file, width: r.width, height: r.height, kb: Math.round(buf.length / 1024), ...(size && {screen: size, toScreen}), ...(marks ? {marks: r.marked} : {})};
   }
 
   async stop() {

@@ -3,13 +3,14 @@
 // in it. Rectangles come in points from the window's top left.
 
 import AppKit
+import CoreText
 import ImageIO
 
 enum Shots {
   static func run(_ cmd: String, _ req: [String: Any], window: CGWindowID, points: CGSize) throws -> [String: Any] {
     let num = { (k: String, d: Double) in (req[k] as? NSNumber)?.doubleValue ?? d }
     switch cmd {
-    case "screenshot": return try jpeg(capture(window), scale: num("scale", 0.5), quality: num("quality", 70) / 100)
+    case "screenshot": return try jpeg(capture(window), scale: num("scale", 0.5), quality: num("quality", 70) / 100, marks: marks(req["marks"]), points: points)
     case "png":
       let out = NSMutableData()
       guard let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { throw RunnerError("no png encoder") }
@@ -72,17 +73,54 @@ enum Shots {
     CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale)
   }
 
-  static func jpeg(_ cg: CGImage, scale: Double, quality: Double) throws -> [String: Any] {
+  /// With `marks` (boxes in window points and their refs) each is framed and labelled on the image (set-of-marks).
+  static func jpeg(_ cg: CGImage, scale: Double, quality: Double, marks: [(box: CGRect, label: String)]? = nil, points: CGSize = .zero) throws -> [String: Any] {
     let w = max(1, Int(Double(cg.width) * scale)), h = max(1, Int(Double(cg.height) * scale))
     guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw RunnerError("no bitmap context") }
     ctx.interpolationQuality = .medium
     ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+    if let marks { draw(marks, in: ctx, width: w, height: h, perPoint: CGFloat(w) / max(1, points.width)) }
     guard let small = ctx.makeImage() else { throw RunnerError("downscale failed") }
     let out = NSMutableData()
     guard let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { throw RunnerError("no jpeg encoder") }
     CGImageDestinationAddImage(dest, small, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
     if !CGImageDestinationFinalize(dest) { throw RunnerError("jpeg encoding failed") }
-    return ["width": w, "height": h, "jpeg": (out as Data).base64EncodedString()]
+    var r: [String: Any] = ["width": w, "height": h, "jpeg": (out as Data).base64EncodedString()]
+    if let marks { r["marked"] = marks.count }
+    return r
+  }
+
+  /// Marks as the host sends them: `[{b: [minX, minY, maxX, maxY], t: ref}]`.
+  static func marks(_ any: Any?) -> [(box: CGRect, label: String)]? {
+    guard let list = any as? [[String: Any]] else { return nil }
+    return list.compactMap { m in
+      guard let b = m["b"] as? [Double], b.count == 4 else { return nil }
+      return (CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1]), m["t"] as? String ?? "")
+    }
+  }
+
+  /// A frame round each box and its label in the top-left corner, in one of four colours so neighbours tell apart
+  /// (the device runner's drawing).
+  static func draw(_ marks: [(box: CGRect, label: String)], in ctx: CGContext, width: Int, height: Int, perPoint: CGFloat) {
+    let colours: [CGColor] = [CGColor(red: 0.9, green: 0, blue: 0.49, alpha: 1), CGColor(red: 0, green: 0.39, blue: 0.86, alpha: 1), CGColor(red: 0, green: 0.53, blue: 0.35, alpha: 1), CGColor(red: 0.76, green: 0.32, blue: 0, alpha: 1)]
+    let size = max(11, CGFloat(width) / 32)
+    let font = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
+    let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+    ctx.setLineWidth(max(2, CGFloat(width) / 360))
+    for (i, m) in marks.enumerated() {
+      let colour = colours[i % colours.count]
+      // CoreGraphics counts y from the bottom.
+      let r = CGRect(x: m.box.minX * perPoint, y: CGFloat(height) - m.box.maxY * perPoint, width: m.box.width * perPoint, height: m.box.height * perPoint)
+      ctx.setStrokeColor(colour)
+      ctx.stroke(r)
+      let line = CTLineCreateWithAttributedString(NSAttributedString(string: m.label, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): white]))
+      let textWidth = CTLineGetTypographicBounds(line, nil, nil, nil)
+      let tag = CGRect(x: r.minX, y: r.maxY - size - 2, width: textWidth + 4, height: size + 2)
+      ctx.setFillColor(colour)
+      ctx.fill(tag)
+      ctx.textPosition = CGPoint(x: tag.minX + 2, y: tag.minY + CTFontGetDescent(font) + 1)
+      CTLineDraw(line, ctx)
+    }
   }
 
   static func fingerprint(_ window: CGWindowID, points: CGSize, cols: Int, masks: [CGRect]) throws -> [String: Any] {

@@ -60,7 +60,7 @@ ui (through the on-device runner; every action waits for the UI to settle and pr
   car day|night|auto | drive [m/s] | park | rotary cw|ccw [n]    cars (driving blocks apps not made for it)
   xr look yaw[,pitch[,roll]] | move dx,dy,dz | spin yaw,pitch,roll[,ms] | drift dx,dy,dz[,ms] | recenter | env day|night | passthrough 0…1 | options | panel minimize|close|menu|info|spatial-audio|tidy|close-app    XR headsets
   touch down <target> · touch move <target> · touch up   a finger held between calls (inspect mid-drag)
-  wait [gone] <selector> [--timeout s] · wait <n>s (a plain pause) · focus · shot [name] [--scale 0.4]
+  wait [gone] <selector> [--timeout s] · wait <n>s (a plain pause) · focus · shot [name] [--scale 0.4] [--marks]
   focusmap [--max 150]           walk the screen with the D-pad: unreachable nodes, focus traps, moves that do not reverse
   visual <name> [--of <selector>] [--update] [--mask <selector>]   compare the screen (or one node) with a baseline
   media [selector]              is it playing? motion and brightness of a region, compared on the device
@@ -130,7 +130,7 @@ export const parseArgs = (argv: string[]): Args => {
     } else if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=', 2) as [string, string | undefined];
       if (v !== undefined) flags[k] = v;
-      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'force', 'dry-run', 'keep', 'keep-daemon'].includes(k)) flags[k] = argv[++i]!;
+      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon'].includes(k)) flags[k] = argv[++i]!;
       else flags[k] = true;
     } else {
       positional.push(a);
@@ -307,7 +307,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'media':
       return {method: 'media', params: {device, target: rest.join(' ') || undefined, count: flags.count, interval: flags.interval}};
     case 'shot':
-      return {method: 'uiShot', params: {device, name: rest[0], scale: flags.scale}};
+      return {method: 'uiShot', params: {device, name: rest[0], scale: flags.scale, marks: flags.marks}};
     case 'run':
       return {method: 'run', params: {device, flow: rest[0], steps: flags.steps, from: flags.from, params: kv(rest.slice(1))}};
     case 'suite': {

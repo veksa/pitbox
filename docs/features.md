@@ -79,6 +79,9 @@ compact text.
   On iOS the app actually in front is read when it is not the project's (Safari after a link, Settings), an in-app
   browser or photo picker that iOS 26 draws in another process is read with the app, and a view tree too deep for
   one XCUITest snapshot is read in pieces.
+- **Screenshots with the refs drawn on** (`shot --marks`, MCP `check screenshot marks=true`): each node of the
+  snapshot framed and labelled `e3` for `@e3`, drawn on the device by every runner, for matching what is seen to
+  what can be pressed.
 - **Actions that wait for the UI to settle** and answer with what changed: quiet for 120 ms, then followed until
   two reads agree with every node where it was (a sheet still sliding in is waited for). A screen that did not
   change is watched for 0.6 s after the input — from the end of the requests the action started, for apps on the

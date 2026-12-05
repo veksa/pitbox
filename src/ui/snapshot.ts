@@ -1059,3 +1059,24 @@ export const onlyClosedKeyboard = (before: Snapshot, after: Snapshot): boolean =
   }
   return [...left.values()].every(c => c === 0);
 };
+
+/** A ref drawn on a screenshot: the node's box in press coordinates and its ref without the `@`. */
+export type Mark = {b: Bounds; t: string};
+
+/**
+ * The refs worth drawing on a screenshot of a `width`×`height` screen (set-of-marks): every node that got a line and
+ * shows on the screen, except containers over half of it (a list, a page) whose box would frame everything else.
+ */
+export const marksFor = (snap: Snapshot, width: number, height: number, max = 150): Mark[] => {
+  const out: Mark[] = [];
+  for (const [i, ref] of snap.refOf) {
+    const b = snap.nodes[i]?.b;
+    if (!b) continue;
+    const l = Math.max(0, b[0]), t = Math.max(0, b[1]), r = Math.min(width, b[2]), btm = Math.min(height, b[3]);
+    if (r - l < 2 || btm - t < 2) continue;
+    if ((r - l) * (btm - t) > (width * height) / 2) continue;
+    out.push({b: [l, t, r, btm], t: ref.slice(1)});
+    if (out.length >= max) break;
+  }
+  return out;
+};

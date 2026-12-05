@@ -3186,7 +3186,7 @@ export class Engine {
 
     media: async (p: Params) => (await this.ui(str(p, 'device'))).media(str(p, 'target'), {count: num(p, 'count'), intervalMs: num(p, 'interval')}),
 
-    uiShot: async (p: Params) => (await this.ui(str(p, 'device'))).screenshot(this.#shotFile(str(p, 'name')), num(p, 'scale')),
+    uiShot: async (p: Params) => (await this.ui(str(p, 'device'))).screenshot(this.#shotFile(str(p, 'name')), num(p, 'scale'), undefined, {marks: bool(p, 'marks')}),
 
     run: async (p: Params) => {
       const device = str(p, 'device');

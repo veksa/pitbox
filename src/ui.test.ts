@@ -575,6 +575,20 @@ describe('a permission request over the app', () => {
   });
 });
 
+describe('set-of-marks', () => {
+  it('draws the refs of nodes on the screen, not containers over half of it, clipped to the screen', async () => {
+    const {buildSnapshot, marksFor} = await import('./ui/snapshot.ts');
+    const snap = buildSnapshot([{type: 'app', pkg: 'com.example.app'}], [
+      {p: -1, w: 0, c: 'android.widget.ScrollView', id: 'list', b: [0, 0, 1080, 2000], f: 's'},
+      {p: 0, w: 0, c: 'android.widget.Button', t: 'Save', b: [40, 100, 400, 200], f: 'c'},
+      {p: 0, w: 0, c: 'android.widget.Button', t: 'Below', b: [40, 1900, 400, 2100], f: 'c'},
+    ], {height: 2000});
+    const marks = marksFor(snap, 1080, 2000);
+    expect(marks.map(m => m.t)).toEqual(['e2', 'e3']);
+    expect(marks[1]!.b).toEqual([40, 1900, 400, 2000]);
+  });
+});
+
 describe('visual diff', () => {
   it("says a node's size moved off its baseline's only past a tenth on a side", async () => {
     const {visualResize} = await import('./ui/device.ts');

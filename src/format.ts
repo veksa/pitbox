@@ -399,7 +399,7 @@ export const formatResult = (method: string, r: unknown): string => {
       const scr = x.screen as {width: number; height: number} | undefined;
       const k = x.toScreen as number | undefined;
       const coords = scr ? (k && Math.abs(k - 1) > 0.01 ? `\npress takes x,y on the ${scr.width}×${scr.height} screen: image x,y × ${k}` : `\npress takes x,y as on the image (${scr.width}×${scr.height})`) : '';
-      return `${x.file} (${x.width}×${x.height}, ${x.kb} KB)${coords}`;
+      return `${x.file} (${x.width}×${x.height}, ${x.kb} KB${x.marks !== undefined ? `, ${x.marks} refs drawn` : ''})${coords}`;
     }
     case 'wait':
       return x.paused ? `waited ${seconds(x.ms as number)}` : `${x.gone ? 'gone' : 'appeared'} in ${x.ms} ms`;

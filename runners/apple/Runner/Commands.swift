@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 2
+let runnerVersion = 3
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -950,7 +950,7 @@ final class Commands {
   /// A screen image: a downscaled JPEG, a brightness grid, or frames of a region.
   private func image(_ cmd: String, _ req: [String: Any]) throws -> [String: Any] {
     switch cmd {
-    case "screenshot": return try Images.jpeg(scale: double(req, "scale", 0.5), quality: double(req, "quality", 70) / 100)
+    case "screenshot": return try Images.jpeg(scale: double(req, "scale", 0.5), quality: double(req, "quality", 70) / 100, marks: Marks.parse(req["marks"]))
     case "fingerprint": return try Images.fingerprint(cols: Int(double(req, "cols", 54)), masks: rects(req["masks"]))
     default: return try Images.frames(bounds: rects(req["bounds"].map { [$0] }).first, count: Int(double(req, "count", 4)), interval: double(req, "interval", 400) / 1000, size: Int(double(req, "size", 32)))
     }

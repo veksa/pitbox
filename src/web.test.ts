@@ -192,7 +192,10 @@ describe('a web app as a device', () => {
     expect(changed).toMatchObject({status: 'changed', target: 'text=Row 20'});
     await expect(ui.visual('row', path.join(dir, 'visual'))).rejects.toThrow(/is of text=Row 20 alone/);
     await runner.evaluate('[...document.querySelectorAll(".row")].find(r => r.textContent === "Row 20").style.background = ""');
+    const marked = await ui.screenshot(path.join(dir, 'marked.jpg'), undefined, 70, {marks: true});
+    expect(marked.marks).toBeGreaterThan(0);
     const shot = await ui.screenshot(path.join(dir, 'shot.jpg'));
+    expect(fs.readFileSync(path.join(dir, 'marked.jpg')).equals(fs.readFileSync(path.join(dir, 'shot.jpg')))).toBe(false);
     // Downscaled as on a phone: 0.4 of the 800 px window.
     expect(shot.width).toBe(320);
   });

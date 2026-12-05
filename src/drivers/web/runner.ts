@@ -472,8 +472,11 @@ function labFingerprint(args: {src: string; cols: number; masks: number[][]; sca
   });
 }
 
-/** Runs in a blank page: an image downscaled to a JPEG data URL. */
-function labJpeg(args: {src: string; scale: number; quality: number}): Promise<{data: string; width: number; height: number}> {
+/**
+ * Runs in a blank page: an image downscaled to a JPEG data URL, with `marks` (boxes in the image's own pixels before
+ * the downscale) framed and labelled — the same drawing as the device runners'.
+ */
+function labJpeg(args: {src: string; scale: number; quality: number; marks?: {b: number[]; t: string}[]}): Promise<{data: string; width: number; height: number}> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onerror = () => reject(new Error('the screenshot did not decode'));
@@ -481,7 +484,23 @@ function labJpeg(args: {src: string; scale: number; quality: number}): Promise<{
       const c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(img.width * args.scale));
       c.height = Math.max(1, Math.round(img.height * args.scale));
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+      const g = c.getContext('2d')!;
+      g.drawImage(img, 0, 0, c.width, c.height);
+      const colours = ['#e6007e', '#0063dc', '#00875a', '#c25100'];
+      const stroke = Math.max(2, c.width / 360);
+      const size = Math.max(11, Math.round(c.width / 32));
+      g.font = `bold ${size}px sans-serif`;
+      g.textBaseline = 'top';
+      (args.marks ?? []).forEach((m, i) => {
+        const [l, t, r, b] = m.b.map(v => v * args.scale) as [number, number, number, number];
+        g.strokeStyle = g.fillStyle = colours[i % colours.length]!;
+        g.lineWidth = stroke;
+        g.strokeRect(l, t, r - l, b - t);
+        const w = g.measureText(m.t).width + 4;
+        g.fillRect(l, t, w, size + 2);
+        g.fillStyle = '#fff';
+        g.fillText(m.t, l + 2, t + 1);
+      });
       resolve({data: c.toDataURL('image/jpeg', args.quality / 100).split(',')[1]!, width: c.width, height: c.height});
     };
     img.src = args.src;
@@ -1092,8 +1111,9 @@ export class WebRunner {
       case 'screenshot': {
         const png = (await page.screenshot({type: 'png', timeout: timeoutMs, scale: 'css'})) as Buffer;
         const lab = await this.#labPage();
-        const r = await lab.evaluate(labJpeg, {src: `data:image/png;base64,${png.toString('base64')}`, scale: Number(args.scale ?? 0.5), quality: Number(args.quality ?? 70)});
-        return {jpeg: r.data, width: r.width, height: r.height};
+        const marks = args.marks as {b: number[]; t: string}[] | undefined;
+        const r = await lab.evaluate(labJpeg, {src: `data:image/png;base64,${png.toString('base64')}`, scale: Number(args.scale ?? 0.5), quality: Number(args.quality ?? 70), marks});
+        return {jpeg: r.data, width: r.width, height: r.height, ...(marks ? {marked: marks.length} : {})};
       }
       case 'png': {
         const png = (await page.screenshot({type: 'png', timeout: timeoutMs, fullPage: !!args.full})) as Buffer;
