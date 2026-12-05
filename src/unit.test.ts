@@ -766,7 +766,8 @@ describe('the npm package', () => {
   it('ships every Apple runner source directory that pitbox builds on the Mac', () => {
     const files: string[] = JSON.parse(fs.readFileSync('package.json', 'utf8')).files;
     const shipped = (p: string) => files.some(f => f === p || f.startsWith(`${p}/`) || p.startsWith(`${f}/`));
-    const missing = fs.readdirSync('runners/apple').filter(e => !e.startsWith('.')).map(e => `runners/apple/${e}`).filter(p => !shipped(p));
+    // sources.sha256 is the record of the runner version test, not built.
+    const missing = fs.readdirSync('runners/apple').filter(e => !e.startsWith('.') && e !== 'sources.sha256').map(e => `runners/apple/${e}`).filter(p => !shipped(p));
     expect(missing).toEqual([]);
   });
 });
