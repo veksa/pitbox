@@ -1,6 +1,7 @@
 // The engine the daemon serves: config, stand, Android driver, doctor and docs behind one method table.
 // The CLI and the MCP server call these methods over the daemon's RPC.
 
+import {flowTags, junitReport, pickFlows, runShards, type SuiteFlow} from '../flows/suite.ts';
 import {parseLocation, routeSummary, RouteMover, type LatLon} from '../drivers/location.ts';
 import {simPrefs} from '../drivers/apple/simPrefs.ts';
 import {WebRunner, type WebDialogs} from '../drivers/web/runner.ts';
@@ -3234,6 +3235,35 @@ export class Engine {
         await apply(d, {fontScale: m.fontScale ? 1 : undefined, dark: m.dark ? false : undefined, locale: m.locale ? '""' : undefined}, true).catch(() => undefined);
       }
       return {results, shots: path.join(this.#loaded.stateDir, 'shots')};
+    },
+
+    suite: async (p: Params) => {
+      // Every flow of a folder (the flows folder by default), picked by tags, split over the devices given.
+      const dir = path.resolve(this.#flowsDir(), str(p, 'dir') ?? '.');
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`no folder of flows at ${dir}`);
+      const list = (p.tags as string[] | undefined) ?? [];
+      const signIn = this.config.signIn?.replace(/\.flow$/, '');
+      const flows: SuiteFlow[] = (fs.readdirSync(dir, {recursive: true}) as string[])
+        .filter(f => f.endsWith('.flow'))
+        .map(f => {
+          const name = f.split(path.sep).join('/').replace(/\.flow$/, '');
+          const source = fs.readFileSync(path.join(dir, f), 'utf8');
+          return {name, source, tags: flowTags(source)};
+        })
+        .filter(f => f.name !== signIn);
+      const picked = pickFlows(flows, list, (p.exclude as string[] | undefined) ?? []);
+      if (!picked.length) throw new Error(`no flows to run in ${dir}${list.length ? ` with tags ${list.join(', ')}` : ''}`);
+      const params = Object.fromEntries(Object.entries((p.params as Params) ?? {}).map(([k, v]) => [k, String(v)]));
+      const devices = (p.devices as string[] | undefined) ?? (str(p, 'device') ? [str(p, 'device')!] : []);
+      const t0 = Date.now();
+      const results = await runShards(picked, devices, (f, device) => runFlow(this.#flowHost(device), f.source, params));
+      const junit = str(p, 'junit');
+      if (junit) {
+        const file = path.resolve(this.#loaded.root, junit);
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, junitReport(path.basename(dir), results));
+      }
+      return {results, ms: Date.now() - t0, ...(junit ? {junit: path.resolve(this.#loaded.root, junit)} : {})};
     },
 
     goto: async (p: Params) => {

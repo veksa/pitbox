@@ -176,6 +176,21 @@ after a request) does not hold the flow up: the next step that needs what it bri
 | `copy <selector> as <name>` | the target's text (its label when it has none) becomes `${name}` for the steps after it; with a regex selector that has a group (`copy text~=/Order #(\d+)/ as order`), the group. Waits up to 5 s for the target. The value is in the run's notes |
 | `screenshot [name] [full]` | always passes; saves a downscaled JPEG, or a full-resolution PNG with `full` (store screenshots). Under `matrix` the file goes into the variant's folder |
 
+## Suites
+
+`pitbox suite [folder]` (the MCP tool: `run suite=<folder>`, `.` for the flows folder) runs every flow of a folder
+and its subfolders in one call:
+
+- A flow names its tags in a comment near its top: `# tags: smoke, checkout`. `--tags smoke` runs the flows with
+  any of those tags, `--exclude slow` leaves out the ones with any of these.
+- Files whose name starts with `_` are sub-flows (`run _sign-in`) and the config's `signIn` flow is not run on its
+  own either.
+- `--devices a,b` splits the flows over those devices: each takes the next flow as soon as it is free, so a slow
+  flow does not hold the others back. Without it the flows run one after another on the current device.
+- `--junit report.xml` writes a JUnit report (a test case per flow, its failure with the step and error) for CI.
+- The answer is one line of the flows that passed and a line per failure: `✗ checkout on Pixel_8 · 12.3s — line 7
+  (press id=pay): nothing matches "id=pay"`. Run the failed one alone for its screen and its suggested fix.
+
 ## Recording
 
 ```sh

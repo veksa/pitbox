@@ -553,6 +553,16 @@ export const formatResult = (method: string, r: unknown): string => {
       const rs = x.results as {variant: string; ok: boolean; ms: number; failed?: string}[];
       return [`${rs.filter(r => r.ok).length}/${rs.length} variants passed · screenshots under ${x.shots}`, ...rs.map(r => `${r.ok ? '✓' : '✗'} ${r.variant} · ${seconds(r.ms)}${r.failed ? ` — ${r.failed}` : ''}`)].join('\n');
     }
+    case 'suite': {
+      const rs = x.results as {flow: string; device?: string; ok: boolean; ms: number; failed?: string}[];
+      const failed = rs.filter(r => !r.ok);
+      return [
+        `${rs.length - failed.length}/${rs.length} flows passed in ${seconds(x.ms as number)}${x.junit ? ` · JUnit ${x.junit}` : ''}`,
+        // The passes as one line of names; each failure on its own line with its step and error.
+        ...(rs.length - failed.length ? [`✓ ${rs.filter(r => r.ok).map(r => r.flow).join(', ')}`] : []),
+        ...failed.map(r => `✗ ${r.flow}${r.device ? ` on ${r.device}` : ''} · ${seconds(r.ms)} — ${r.failed}`),
+      ].join('\n');
+    }
     case 'devReload':
       return 'reload sent to connected apps';
     case 'logs':

@@ -87,6 +87,7 @@ push (no credentials: simctl push on simulators, the app's own FCM service on An
 flows
   run <flow> [param=value…] [--from line] | run --steps "press id=a"   run a flow in the daemon, get one verdict
   matrix <flow> [param=value…]  run a flow over the config's variants (devices, font scale, dark, locale)
+  suite [folder] [--tags a,b] [--exclude c] [--devices d1,d2] [--junit report.xml] [param=value…]   every flow of a folder, split over devices
   goto <route> [param=value…] · as <user>
   record start | record stop [name]
   state save|restore|rm <name> · state list   device snapshot + backend dump, back in seconds
@@ -309,6 +310,10 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
       return {method: 'uiShot', params: {device, name: rest[0], scale: flags.scale}};
     case 'run':
       return {method: 'run', params: {device, flow: rest[0], steps: flags.steps, from: flags.from, params: kv(rest.slice(1))}};
+    case 'suite': {
+      const list = (v: unknown) => (typeof v === 'string' ? v.split(',').map(x => x.trim()).filter(Boolean) : undefined);
+      return {method: 'suite', params: {device, dir: rest[0], tags: list(flags.tags), exclude: list(flags.exclude), devices: list(flags.devices), junit: flags.junit, params: kv(rest.slice(1))}};
+    }
     case 'matrix':
       return {method: 'matrix', params: {device, flow: rest[0], steps: flags.steps, params: kv(rest.slice(1))}};
     case 'goto':

@@ -176,7 +176,8 @@ For React Native dev bundles served through pitbox:
 A line-per-step script the daemon runs on its own (`open`, `goto <route>`, `as <user>`, `press`, `fill`,
 `scroll … until`, `wait`, `expect`, `tool … contains`, …): one call, one verdict, and on failure the line, the
 error and the screen. A flow can switch devices; `matrix` runs it over devices × font scales × themes ×
-locales with full-size screenshots per variant (store screenshots). Sessions can be recorded into flows.
+locales with full-size screenshots per variant (store screenshots). Sessions can be recorded into flows. A suite runs every flow of a folder, picked by `# tags:`, split over devices, with a JUnit report
+for CI.
 Reference: [flows.md](flows.md).
 
 ## Doctor and docs
