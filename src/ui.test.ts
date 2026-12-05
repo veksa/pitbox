@@ -988,6 +988,51 @@ describe('a target with something drawn over its centre', () => {
     const child: UiNode = {p: 0, w: 0, c: 'ImageView', b: [940, 140, 1000, 200], d: 'icon', z: 2};
     expect(tapPoint(buildSnapshot(app, [{...profile, p: -1}, child]), 0)).toEqual({x: 980, y: 180});
   });
+
+  // A header above a list, siblings, the list painted after the header. Android reports a row of an inverted list
+  // (scaleY -1) scrolled partly out of its top with bounds that run up past the list into the header, though the
+  // list clips it there.
+  const androidRunner = (nodes: UiNode[], windows: UiWindow[] = app) => {
+    const taps: string[] = [];
+    return {
+      taps,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') taps.push(`${args.x},${args.y}`);
+        if (cmd === 'tree') return {windows, nodes};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+  };
+  const chip: UiNode = {p: -1, w: 0, c: 'ViewGroup', b: [880, 120, 1040, 220], id: 'coins', d: '42 coins', f: 'c', z: 0};
+  const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 300, 1080, 2200], f: 's', z: 1};
+  const bubble: UiNode = {p: 1, w: 0, c: 'ViewGroup', b: [0, 40, 1080, 700], id: 'bubble-7', d: 'Hello there', f: 'c', z: 2};
+
+  it('is pressed in a header over which a list reports a row it clips, scrolled out of its top', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    expect(tapPoint(buildSnapshot(app, [chip, list, bubble]), 0)).toEqual({x: 960, y: 170});
+    const r = androidRunner([chip, list, bubble]);
+    const res = await new DeviceUi(r as never).press('id=coins');
+    expect(r.taps).toEqual(['960,170']);
+    expect(res.note ?? '').not.toMatch(/under/);
+  });
+
+  it('is still covered by such a row where the list shows it', async () => {
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    const inList: UiNode = {p: 1, w: 0, c: 'ViewGroup', b: [880, 400, 1040, 500], id: 'pin', f: 'c', z: 2};
+    expect(tapPoint(buildSnapshot(app, [chip, list, {...bubble, z: 3}, inList]), 3).coveredBy).toMatch(/bubble-7|Hello/);
+  });
+
+  it('is still refused under a dialog drawn over it', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const windows: UiWindow[] = [{type: 'app', title: 'Delete?', pkg: 'com.example.app'}, ...app];
+    const ok: UiNode = {p: -1, w: 0, c: 'Button', b: [700, 60, 1080, 280], t: 'OK', f: 'c'};
+    const r = androidRunner([ok, {...chip, w: 1}, {...list, w: 1, p: -1}], windows);
+    await expect(new DeviceUi(r as never).press('id=coins')).rejects.toThrow(/"id=coins" is under .*OK.*: a tap there would press it instead/);
+    expect(r.taps).toEqual([]);
+  });
 });
 
 describe('a target under a control listed after it, in a tree with no painting order (an Apple runner)', () => {

@@ -800,19 +800,23 @@ export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: num
   // report a frame over the whole screen, and nothing is drawn there. Its controls still count.
   const barLike = (m: UiNode) => NATIVE_BAR.test(m.c) && m.b[3] - m.b[1] <= MAX_BAR_HEIGHT;
   const bar = (m: UiNode, j: number) => !targetInBar && m.w === n.w && m.z === undefined && n.z === undefined && j > index && !has(m, 's') && (interactive(m) || barLike(m)) && inBar(j);
+  // A cover counts only where it is drawn: cut to the scrollers around it, which clip it. Android reports a row of
+  // an inverted list (scaleY -1) scrolled partly out of the list's top with bounds that run on past the list, over
+  // the header above it, where the list paints nothing of it.
   const covers = snap.nodes
-    .map((m, j) => ({m, j, sure: above(m) || bar(m, j)}))
-    .filter(({m, j}) => (above(m) ? drawn(m) : later(m, j) || bar(m, j)) && meets(m.b, n.b) && !mine.has(j) && !chain(j).has(index))
+    .map((m, j) => ({m, j, b: seenPart(snap, j).seen, sure: above(m) || bar(m, j)}))
+    .filter((v): v is typeof v & {b: Bounds} => !!v.b)
+    .filter(({m, j, b}) => (above(m) ? drawn(m) : later(m, j) || bar(m, j)) && meets(b, n.b) && !mine.has(j) && !chain(j).has(index))
     // The smallest first: the tab under the centre names the cover, not the bar around it.
-    .sort((a, b) => (a.m.b[2] - a.m.b[0]) * (a.m.b[3] - a.m.b[1]) - (b.m.b[2] - b.m.b[0]) * (b.m.b[3] - b.m.b[1]));
+    .sort((a, b) => (a.b[2] - a.b[0]) * (a.b[3] - a.b[1]) - (b.b[2] - b.b[0]) * (b.b[3] - b.b[1]));
   if (!covers.length) return c;
-  const inside = (x: number, y: number) => covers.find(({m}) => x >= m.b[0] && x < m.b[2] && y >= m.b[1] && y < m.b[3]);
+  const inside = (x: number, y: number) => covers.find(({b}) => within(b, x, y));
   const cover = inside(c.x, c.y);
   if (!cover) return c;
   const ref = snap.refOf.get(cover.j);
   const coveredBy = (ref && snap.lines.find(l => l.startsWith(`${ref} `))) || `${cover.m.c}${cover.m.t || cover.m.d ? ` "${cover.m.t ?? cover.m.d}"` : ''}`;
   const free = grid().find(p => !inside(p.x, p.y) && within(limit, p.x, p.y));
-  return {...(free ?? c), coveredBy, cover: cover.m.b, ...(cover.sure ? {} : {guess: true as const})};
+  return {...(free ?? c), coveredBy, cover: cover.b, ...(cover.sure ? {} : {guess: true as const})};
 };
 
 /**
