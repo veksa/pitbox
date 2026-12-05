@@ -42,7 +42,7 @@ import {formatResult} from '../format.ts';
 import {fillRoute, isAppLink} from '../flows/flow.ts';
 import {DeviceUi, type UiHooks} from '../ui/device.ts';
 import {parseWidget, widget} from '../ui/widget.ts';
-import {AndroidRunner} from '../drivers/android/runner.ts';
+import {AndroidRunner, RUNNER_PACKAGE as ANDROID_RUNNER_PACKAGE} from '../drivers/android/runner.ts';
 import {CrashWatcher} from '../drivers/android/events.ts';
 import {lanAddress} from '../util/lan.ts';
 import {httpAlive, portAnswers, portListeners, withinFolder} from '../util/net.ts';
@@ -3102,7 +3102,18 @@ export class Engine {
         else await s.simctl(['location', t.id, 'start', `--speed=${want.speed}`, ...want.points.map(x => `${x.lat},${x.lon}`)]);
         return {udid: t.id, location: said};
       }
-      if (!t.id.startsWith('emulator-')) throw new Error('a simulated location needs an emulator: a phone takes it only from a mock location app, which pitbox does not install yet');
+      if (!t.id.startsWith('emulator-')) {
+        // A phone takes a simulated location only from its mock location app: the runner is made that app, and sets
+        // it through test providers.
+        const ui = await this.ui(t.id);
+        const r = await t.a.adb(['shell', 'appops', 'set', ANDROID_RUNNER_PACKAGE, 'android:mock_location', 'allow'], t.id, {timeoutMs: 10_000});
+        if (r.code !== 0) throw new Error(`the phone does not let the runner simulate its location: ${(r.stderr || r.stdout).trim()}\nhint: turn Developer options on`);
+        const put = async (at?: LatLon) => void (await ui.command('location', at ? {lat: at.lat, lon: at.lon} : {}, 10_000));
+        this.#routes.stop(t.id);
+        if (want.kind === 'route') this.#routes.start(t.id, want.points, want.speed, put);
+        else await put(want.kind === 'set' ? want.at : undefined);
+        return {serial: t.id, location: want.kind === 'clear' ? 'cleared: the real location answers again' : said};
+      }
       const a = t.a;
       const fix = (at: LatLon) => a.adb(['emu', 'geo', 'fix', String(at.lon), String(at.lat)], t.id, {timeoutMs: 5000});
       this.#routes.stop(t.id);

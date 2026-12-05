@@ -60,7 +60,7 @@ compact text.
   watch's crown, buttons, tiles, watch face and ambient state; an XR headset's view (turn, move, recenter) and
   panel controls; speech into an emulator's microphone from a WAV (`mic`, on an emulator booted with `--audio`);
   the temple touchpad of AI glasses; a simulated GPS position or a route travelled at a speed (`location`, on emulators,
-  simulators and web apps); a car's day-night mode, driving restrictions and rotary
+  Android phones, simulators and web apps); a car's day-night mode, driving restrictions and rotary
   controller; TV remote and media keys; the app's home-screen widgets added, removed and listed on phones and
   tablets (`widget`: Android 10 to 16 on Launcher3 and Pixel Launcher, iOS and iPadOS simulators).
 - **Watch pairing** — an Apple Watch simulator paired with the session's iPhone simulator in one call (`device

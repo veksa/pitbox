@@ -77,6 +77,7 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
     "relays" -> Relay.list()
     "unrelay" -> Relay.stopAll()
     "fingerprint" -> fingerprint(req.optInt("cols", 54), req.optJSONArray("masks"))
+    "location" -> location(if (req.has("lat")) req.getDouble("lat") else null, req.optDouble("lon", 0.0))
     "frames" -> frames(req.optJSONArray("bounds"), req.optInt("count", 4), req.optLong("interval", 400), req.optInt("size", 32))
     else -> throw IllegalArgumentException("unknown command: $cmd")
   }
@@ -636,6 +637,42 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
   }
 
 
+  /**
+   * The device's location from test providers in the runner's own package (a phone takes a simulated location only
+   * from the app picked as its mock location app: the host allows the runner first with `appops`). `lat` null takes
+   * them away, and the real providers answer again.
+   */
+  private fun location(lat: Double?, lon: Double): JSONObject {
+    val lm = instrumentation.context.getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+    val set = mutableListOf<String>()
+    for (name in listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER, "fused")) {
+      try {
+        if (lat == null) {
+          lm.removeTestProvider(name)
+          set.add(name)
+          continue
+        }
+        @Suppress("DEPRECATION")
+        lm.addTestProvider(name, false, false, false, false, true, true, true, 1, 1)
+        lm.setTestProviderEnabled(name, true)
+        val at = android.location.Location(name).apply {
+          latitude = lat
+          longitude = lon
+          accuracy = 3f
+          time = System.currentTimeMillis()
+          elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        }
+        lm.setTestProviderLocation(name, at)
+        set.add(name)
+      } catch (e: SecurityException) {
+        throw IllegalStateException("the runner is not the mock location app: ${e.message}")
+      } catch (e: IllegalArgumentException) {
+        // A provider this device does not have ("fused" before Android 12), or one already taken away.
+      }
+    }
+    return JSONObject().put("providers", JSONArray(set))
+  }
+
   /** A downscaled JPEG, base64 — small enough to hand to a model only when it is really needed. */
   private fun screenshot(scale: Double, quality: Int, marks: JSONArray?): JSONObject {
     val full = ui.takeScreenshot() ?: throw IllegalStateException("screenshot failed")
@@ -675,5 +712,5 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
 }
 
 object BuildInfo {
-  const val VERSION = 24
+  const val VERSION = 25
 }
