@@ -350,6 +350,15 @@ describe('flows', () => {
     expect(Date.now() - t0).toBeGreaterThanOrEqual(190);
   });
 
+  it('refuses gone after the selector, which would wait for a node named with it to show', () => {
+    expect(validateFlow(parseFlow('wait gone id=sheet 5\nexpect gone id=sheet\nwait "Item gone"\nwait text=gone'))).toEqual([]);
+    expect(validateFlow(parseFlow('wait id=sheet gone\nexpect id=sheet gone\nwait id=sheet gone 5'))).toEqual([
+      'line 1: gone goes before the selector: wait gone id=sheet (a text that ends in "gone" is quoted: wait "… gone")',
+      'line 2: gone goes before the selector: expect gone id=sheet (a text that ends in "gone" is quoted: expect "… gone")',
+      'line 3: gone goes before the selector: wait gone id=sheet 5 (a text that ends in "gone" is quoted: wait "… gone")',
+    ]);
+  });
+
   it("swipes until a target in the finger's direction, as the MCP tool does, and refuses a swipe it does not know", async () => {
     const {host} = fakeHost([['Home']]);
     const calls: string[] = [];

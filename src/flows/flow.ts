@@ -312,6 +312,12 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'wait':
       case 'expect':
         need(1);
+        // `gone` goes first; after a selector it is read as part of it (`wait id=sheet gone` waits for a node with
+        // the id "sheet gone" to show) and the step times out however gone the target is.
+        if (s.args[0] !== 'gone' && s.args.slice(1).includes('gone')) {
+          const rest = s.args.filter(t => t !== 'gone');
+          errors.push(`line ${s.line}: gone goes before the selector: ${s.cmd} gone ${rest.join(' ')} (a text that ends in "gone" is quoted: ${s.cmd} "… gone")`);
+        }
         if (s.cmd === 'expect' && s.args[0] === 'perf') {
           if (s.args.length < 2) errors.push(`line ${s.line}: expect perf needs a budget, like janky<5 or js<300`);
           for (const t of s.args.slice(1)) {
