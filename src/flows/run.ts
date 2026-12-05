@@ -4,8 +4,8 @@
 import type {DeviceUi, Spent, Tally} from '../ui/device.ts';
 import {closest, matches, resolveTarget, type Snapshot} from '../ui/snapshot.ts';
 import {checkBudgets, parseBudget, type PerfData} from './budget.ts';
-import {kvArgs, parseFlow, unquote, validateFlow, type Step} from './flow.ts';
-import {seconds as fmtSeconds} from '../util/text.ts';
+import {fillValues, kvArgs, parseFlow, setsValue, unquote, validateFlow, type Step} from './flow.ts';
+import {clipMiddle, seconds as fmtSeconds} from '../util/text.ts';
 
 export type FlowHost = {
   ui: () => Promise<DeviceUi>;
@@ -180,7 +180,7 @@ const pressNote = (s: Step, r: {diff?: {changed: boolean}; note?: string} | unde
   if (note) notes.push(`line ${s.line} (${s.text}): ${note}`);
 };
 
-const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, cold: ColdStart = {}): Promise<FlowTiming | void> => {
+const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, cold: ColdStart = {}, values: Record<string, string> = {}): Promise<FlowTiming | void> => {
   const a = s.args;
   switch (s.cmd) {
     case 'open':
@@ -348,14 +348,41 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       return;
     }
     case 'tool': {
-      const i = a.indexOf('contains');
-      const params = kvArgs(i >= 0 ? a.slice(1, i) : a.slice(1));
-      const r = await host.tool(unquote(a[0]!), params);
-      if (r.code !== 0) throw new Error(`tool ${a[0]} exited ${r.code}: ${r.output.split('\n').slice(-3).join(' ')}`);
+      // `tool <name> k=v… [contains "text"] [as <name>]`
+      const as = setsValue(s.text) && a[a.length - 2] === 'as' ? a[a.length - 1]! : undefined;
+      const b = as ? a.slice(0, -2) : a;
+      const i = b.indexOf('contains');
+      const params = kvArgs(i >= 0 ? b.slice(1, i) : b.slice(1));
+      const r = await host.tool(unquote(b[0]!), params);
+      if (r.code !== 0) throw new Error(`tool ${b[0]} exited ${r.code}: ${r.output.split('\n').slice(-3).join(' ')}`);
       if (i >= 0) {
-        const want = unquote(a.slice(i + 1).join(' '));
-        if (!r.output.includes(want)) throw new Error(`tool ${a[0]} output does not contain ${JSON.stringify(want)}: ${r.output.slice(0, 300)}`);
+        const want = unquote(b.slice(i + 1).join(' '));
+        if (!r.output.includes(want)) throw new Error(`tool ${b[0]} output does not contain ${JSON.stringify(want)}: ${r.output.slice(0, 300)}`);
       }
+      if (as) {
+        values[as] = r.output.trim();
+        notes.push(`line ${s.line}: ${as} = ${JSON.stringify(clipMiddle(values[as]!, 80))}`);
+      }
+      return;
+    }
+    case 'copy': {
+      // `copy <selector> as <name>`: the target's text (its label when it has none); with a regex selector, its first
+      // group when it has one.
+      const name = a[a.length - 1]!;
+      const sel = a.slice(0, -2).join(' ');
+      const ui = await host.ui();
+      let snap = await ui.snapshot();
+      if (!matches(snap, sel)) {
+        await ui.wait(sel, {timeoutMs: DEFAULT_EXPECT_SECONDS * 1000});
+        snap = await ui.snapshot();
+      }
+      const t = resolveTarget(snap, sel);
+      const text = (t.index !== undefined ? (t.node?.t ?? snap.shown?.get(t.index) ?? t.node?.d) : undefined) ?? '';
+      const re = /^(?:id|text|label)~=\/(.+?)\/(?=\s|$)/s.exec(sel);
+      const group = re ? new RegExp(re[1]!, 'i').exec(text)?.[1] : undefined;
+      values[name] = (group ?? text).replace(/\s+/g, ' ').trim();
+      if (!values[name]) throw new Error(`${sel} has no text to copy`);
+      notes.push(`line ${s.line}: ${name} = ${JSON.stringify(clipMiddle(values[name]!, 80))}`);
       return;
     }
     case 'visual': {
@@ -465,6 +492,8 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
   const cold: ColdStart = {};
   const started: {step: Step; at: number}[] = [];
   const clock = new StepClock(host);
+  // Values `copy` and `tool … as` steps set, for the `${name}`s of the steps after them.
+  const values: Record<string, string> = {};
   for (let i = 0; i < steps.length; i++) {
     let s = steps[i]!;
     // Optional presses in a row are watched for together (pressFirstShown).
@@ -484,7 +513,8 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
         i = j;
         continue;
       }
-      const inner = await runStep(clock.host, s, notes, depth, cold);
+      if (s.text.includes('${')) s = {...s, args: fillValues(s.args, values)};
+      const inner = await runStep(clock.host, s, notes, depth, cold, values);
       clock.stop(s, at, inner ?? undefined);
       done++;
       if (cold.pending && (s.cmd === 'wait' || s.cmd === 'expect') && s.args[0] !== 'gone') {

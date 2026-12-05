@@ -322,6 +322,17 @@ describe('flows', () => {
     return {host, calls};
   };
 
+  it('takes values from the screen and from tools for the steps after them', async () => {
+    const {host, calls} = fakeHost([['Order #1234 placed', 'Next', 'Say "hi"'], ['Home']]);
+    const r = await runFlow(host, 'copy text~=/Order #(\\d+)/ as order\ncopy text~=Say as said\ntool sql query="${order}" as rows\nfill id=q "${said} ${rows}"\ngoto item id=${order}\npress text=Next');
+    expect(r).toMatchObject({ok: true, steps: 6});
+    expect(calls).toEqual(['fill id=q Say "hi" rows: 4', 'goto item {"id":"1234"}', 'press text=Next']);
+    expect(r.notes).toContain('line 1: order = "1234"');
+    // Used before the step that sets it: refused before the run starts.
+    expect(() => parseFlow('goto item id=${order}\ncopy text=Order as order')).toThrow(/line 1: missing flow parameter/);
+    expect(validateFlow(parseFlow('copy text=Order'))).toEqual(['line 1: copy <selector> as <name>']);
+  });
+
   it('runs steps in order and passes', async () => {
     const {host, calls} = fakeHost([['Welcome', 'Next'], ['Home']]);
     const r = await runFlow(host, 'open!\npress text=Next\nexpect text=Home\ntool sql query="abc" contains "rows: 3"\ngoto item id=7\ndevice tv-1');

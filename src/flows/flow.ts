@@ -29,7 +29,10 @@
 //   screenshot [name] [full]     JPEG for a look, or full-resolution PNG (store screenshots)
 //   run sign-in user=viewer      another flow file
 //
-// `${name}` in any step is replaced by a run parameter.
+//   copy text~=/Order #(\d+)/ as order   a value from the screen (a regex group, or the whole text) for later `${order}`
+//   tool sql query="…" as count          a tool's output, trimmed, for later `${count}`
+//
+// `${name}` in any step is replaced by a run parameter, or by a value a `copy` or `tool … as` step set before it.
 
 import {parseBudget} from './budget.ts';
 
@@ -84,11 +87,29 @@ export const kvArgs = (tokens: string[]): Record<string, string> =>
     }),
   );
 
-export const substitute = (s: string, params: Record<string, string>): string =>
-  s.replace(/\$\{(\w+)\}/g, (_, k: string) => {
-    if (params[k] === undefined) throw new Error(`missing flow parameter \${${k}}`);
-    return params[k]!;
+/** `${name}` replaced by its value; names in `later` are left for the run to fill (values a step sets). */
+export const substitute = (s: string, params: Record<string, string>, later?: ReadonlySet<string>): string =>
+  s.replace(/\$\{(\w+)\}/g, (whole, k: string) => {
+    if (params[k] !== undefined) return params[k]!;
+    if (later?.has(k)) return whole;
+    throw new Error(`missing flow parameter \${${k}}`);
   });
+
+/** The name a `copy … as <name>` or `tool … as <name>` step sets, if it is one. */
+export const setsValue = (raw: string): string | undefined => /^(?:copy|tool)\s.*\sas\s+(\w+)\s*$/.exec(raw.trim())?.[1];
+
+/**
+ * A step's tokens with the values set so far: a quoted token takes the value escaped, so a value with quotes or
+ * backslashes stays one token.
+ */
+export const fillValues = (args: string[], values: Record<string, string>): string[] =>
+  args.map(t =>
+    t.replace(/\$\{(\w+)\}/g, (whole, k: string) => {
+      const v = values[k];
+      if (v === undefined) throw new Error(`\${${k}} is not set yet: a copy or tool … as ${k} step before this one sets it`);
+      return t.startsWith('"') ? JSON.stringify(v).slice(1, -1) : v;
+    }),
+  );
 
 /**
  * A route's deep link with its `{param}`s filled in (URL-encoded); a missing parameter is an error. Parameters the
@@ -126,21 +147,26 @@ export const isAppLink = (target: string, app: {scheme?: string} | undefined, ro
   return own.some(s => !!s && s.toLowerCase() === scheme);
 };
 
-export const parseFlow =(source: string, params: Record<string, string> = {}): Step[] =>
-  source
+export const parseFlow = (source: string, params: Record<string, string> = {}): Step[] => {
+  const lines = source
     .split(/\r?\n/)
     .map((raw, i) => ({raw: raw.trim(), line: i + 1}))
-    .filter(({raw}) => raw && !raw.startsWith('#'))
-    .map(({raw, line}) => {
-      try {
-        const [cmd = '', ...args] = tokenize(substitute(raw, params));
-        return {line, cmd, args, text: raw};
-      } catch (e) {
-        throw new Error(`line ${line}: ${(e as Error).message}`);
-      }
-    });
+    .filter(({raw}) => raw && !raw.startsWith('#'));
+  // A value a step sets is filled in when the run gets to a step that uses it, never before the step that sets it.
+  const set = new Set<string>();
+  return lines.map(({raw, line}) => {
+    try {
+      const [cmd = '', ...args] = tokenize(substitute(raw, params, set));
+      const name = setsValue(raw);
+      if (name && params[name] === undefined) set.add(name);
+      return {line, cmd, args, text: raw};
+    } catch (e) {
+      throw new Error(`line ${line}: ${(e as Error).message}`);
+    }
+  });
+};
 
-export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
+export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
 
 /** Static check before running: unknown commands and missing arguments fail with the line, not mid-run. */
 export const validateFlow = (steps: Step[]): string[] => {
@@ -194,6 +220,9 @@ export const validateFlow = (steps: Step[]): string[] => {
         break;
       case 'press?':
         need(1);
+        break;
+      case 'copy':
+        if (s.args.length < 3 || s.args[s.args.length - 2] !== 'as' || !/^\w+$/.test(s.args[s.args.length - 1]!)) errors.push(`line ${s.line}: copy <selector> as <name>`);
         break;
       case 'fill':
         need(2);

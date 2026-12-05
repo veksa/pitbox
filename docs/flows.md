@@ -56,7 +56,9 @@ changed nothing on screen is named in the notes of the run: it may have passed t
 - One step per line; blank lines and lines starting with `#` are ignored.
 - Tokens are separated by spaces. Quotes keep spaces together: `fill id=email "a b@example.test"`. A quote
   inside a selector stays part of it: `press text="Get started"`.
-- `${name}` anywhere is replaced by a run parameter; a missing parameter fails before the first step.
+- `${name}` anywhere is replaced by a run parameter, or by a value a `copy … as name` or `tool … as name` step set
+  earlier in the run (an order number the app shows, a code a tool printed); a name nothing sets before it fails
+  before the first step.
 - The whole file is checked before it runs: an unknown step or a missing argument fails with its line number,
   not half-way through.
 
@@ -164,7 +166,8 @@ after a request) does not hold the flow up: the next step that needs what it bri
 | `visual <name> [mask <selector>]…` | the screen matches the stored baseline `<name>`; the first run stores it. Masked targets (a video, a clock) are blanked on both sides |
 | `perf [trace]` | always passes; starts measuring frames, the JS thread, React commits and the JS heap; `trace` adds the platform's trace (Android) |
 | `expect perf <budget>…` | every budget holds over the window since `perf`, like `janky<5 p90<=20ms js<300 commits<=3 rendering<16 heap<2 allocated<20 renders:Row<=40`, and with `perf trace` `slice<16` (the longest slice on the app's main thread). Units: `%` (janky), ms (`s` converts), MB (memory, heap growth, allocated). A metric this device or app cannot measure fails the step. On failure the step shows the broken budgets and the whole perf report |
-| `tool <name> key=value… [contains "text"]` | the project tool exits with 0 (and its output contains the text) |
+| `tool <name> key=value… [contains "text"] [as <name>]` | the project tool exits with 0 (and its output contains the text); with `as`, its output, trimmed, becomes `${name}` for the steps after it |
+| `copy <selector> as <name>` | the target's text (its label when it has none) becomes `${name}` for the steps after it; with a regex selector that has a group (`copy text~=/Order #(\d+)/ as order`), the group. Waits up to 5 s for the target. The value is in the run's notes |
 | `screenshot [name] [full]` | always passes; saves a downscaled JPEG, or a full-resolution PNG with `full` (store screenshots). Under `matrix` the file goes into the variant's folder |
 
 ## Recording
