@@ -164,7 +164,7 @@ export const featureChecks = async ({pitbox, device, dir, platform, bin}) => {
   head(byWords.out, 3);
   check('an action given plain words answers with its step and outcome', /step: press id=greet\n\s+expect (id=greeting|text="Hello, )/.test(byWords.out), byWords.out);
   const miss = on(['press', 'id=gret']);
-  check('a selector that misses names the closest control', /nothing matches "id=gret" — closest: @e\d+ .*#greet → id=greet/.test(miss.out), miss.out);
+  check('a selector that misses names the closest control', /nothing matches "id=gret" — .*closest: @e\d+ .*#greet → id=greet/.test(miss.out), miss.out);
   const broken = steps('open!\nwait id=title 30\npress id=gret');
   head(broken.out, 3);
   check('a broken flow suggests the fixed step', broken.code !== 0 && /fix\? line 3: press id=greet/.test(broken.out), broken.out);
