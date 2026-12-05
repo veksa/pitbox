@@ -286,7 +286,12 @@ export class ServiceManager {
     // waiting for the probe. Any other exit before the service is healthy is a failure.
     let failedExit: string | undefined;
     let detachedStart = false;
+    let ended = false;
+    let exited!: () => void;
+    const exit = new Promise<void>(r => (exited = r));
     child.on('exit', (code, signal) => {
+      ended = true;
+      exited();
       const how = `exited with ${signal ?? code}`;
       log.write(`--- pitbox: process ${how}\n`);
       this.#children.delete(name);
@@ -320,6 +325,14 @@ export class ServiceManager {
     if (!probe.ok) {
       if (!failedExit && !detachedStart) killTree(child.pid ?? 0);
       return this.#failed(name, probe.detail);
+    }
+    // `docker compose up -d --wait && make-bucket`: the probe passes once the containers run, while the rest of the
+    // command (a bucket, a migration) still works. The stand is up when the whole command has finished, within the
+    // start timeout; one that fails fails the service.
+    if (target && !ended) {
+      const left = Math.max(1000, (svc.startTimeout ?? 120) * 1000 - (Date.now() - t0));
+      await Promise.race([exit, new Promise(r => setTimeout(r, left))]);
+      if (failedExit) return this.#failed(name, failedExit);
     }
     return this.#set(name, {status: 'up', startMs: Date.now() - t0, detail: probe.detail});
   }

@@ -194,7 +194,7 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
   const bin = path.join(dir, 'fake-docker-bin');
   const savedPath = process.env.PATH;
   const long = {restart: 'unless-stopped', healthcheck: {test: ['CMD', 'true']}, ports: [{target: 1}]};
-  const stack = (running: string[], n: number) => {
+  const stack = (running: string[], n: number, then = '') => {
     const root = path.join(dir, `compose-${n}`);
     fs.mkdirSync(root, {recursive: true});
     const file = path.join(root, 'docker.json');
@@ -205,7 +205,7 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     const marker = path.join(root, 'bootstrap-ran');
     // The way a product declares its compose stack: a start that brings it up and makes a bucket, a probe on one container.
     const m = new ServiceManager({root, stateDir: path.join(root, '.pitbox')}, {
-      docker: {start: `docker compose up -d --wait && touch ${JSON.stringify(marker)}`, stop: 'docker compose stop', health: 'docker:shop_postgres', startTimeout: 20},
+      docker: {start: `docker compose up -d --wait && ${then}touch ${JSON.stringify(marker)}`, stop: 'docker compose stop', health: 'docker:shop_postgres', startTimeout: 20},
     });
     managers.push(m);
     return {m, read, bootstrapped: () => fs.existsSync(marker)};
@@ -245,13 +245,21 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
   }, 30_000);
 
   it('starts a stack none of which runs with its start command, and stops it whole', async () => {
-    const {m, read, bootstrapped} = stack([], 3);
+    // The rest of the command takes a moment after the containers run: up waits for it, not only for the probe.
+    const {m, read, bootstrapped} = stack([], 3, 'sleep 1 && ');
     expect((await m.status())[0]?.status).toBe('stopped');
     expect((await m.up())[0]).toMatchObject({status: 'up', own: undefined});
     expect(read().calls).toEqual(['up -d --wait']);
     expect(bootstrapped()).toBe(true);
     expect((await m.down())[0]?.status).toBe('stopped');
     expect(read().calls).toEqual(['up -d --wait', 'stop']);
+  }, 30_000);
+
+  it('fails a start whose command fails after the containers came up', async () => {
+    const {m, bootstrapped} = stack([], 4, 'false && ');
+    expect((await m.up())[0]).toMatchObject({status: 'failed'});
+    expect(bootstrapped()).toBe(false);
+    await m.down();
   }, 30_000);
 });
 
