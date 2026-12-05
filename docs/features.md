@@ -73,7 +73,7 @@ compact text.
 - **Actions that wait for the UI to settle** and answer with what changed: quiet for 120 ms, then followed until
   two reads agree with every node where it was (a sheet still sliding in is waited for). A screen that did not
   change is watched for 0.6 s after the input — from the end of the requests the action started, for apps on the
-  dev server — and a step whose target is not there yet waits a second for it. In an app on pitbox's dev server a
+  dev server and web pages (streams and requests open over 2 s are not waited for) — and a step whose target is not there yet waits a second for it. In an app on pitbox's dev server a
   tap also waits for a round of hot updates to end, and for one that may follow a fresh registration (React
   Native's "Refreshing…" view takes a touch while it shows or goes: up to 1.5 s, right after a launch or an edit). Exact gestures (double tap, swipe
   velocity), D-pad keys and focus for TV, a finger held across calls (inspect a scrubber mid-drag).

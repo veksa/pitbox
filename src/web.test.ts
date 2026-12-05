@@ -22,6 +22,7 @@ body{font-family:sans-serif;margin:0} .row{height:120px;border-bottom:1px solid 
   <button data-testid="submit">Sign in</button>
 </form>
 <p data-testid="status"></p>
+<button data-testid="later" onclick="fetch('/later').then(r => r.text()).then(t => { document.querySelector('[data-testid=status]').textContent = t; })">Load later</button>
 <a href="/second" data-testid="next">Next page</a>
 ${Array.from({length: 20}, (_, i) => `<div class="row">Row ${i + 1}</div>`).join('')}
 <script>
@@ -58,7 +59,8 @@ let dir = '';
 beforeAll(async () => {
   port = await freePort();
   server = http.createServer((req, res) => {
-    if (req.url?.startsWith('/hello')) {
+    if (req.url === '/later') setTimeout(() => res.end('Loaded later'), 1100);
+    else if (req.url?.startsWith('/hello')) {
       const name = new URL(req.url, 'http://x').searchParams.get('name');
       setTimeout(() => res.end(`Signed in as ${name}`), 200);
     } else if (req.url === '/noisy')
@@ -127,6 +129,11 @@ describe('a web app as a device', () => {
     const r = await ui.press('id=submit');
     expect(r.action).toBe('tap');
     await ui.wait('text=Signed in as ann@example.test', {timeoutMs: 5000});
+  });
+
+  it("answers a press with what its request brought, though the request outlasts the watch for a late change", {timeout: 30_000}, async () => {
+    const r = await ui.press('id=later');
+    expect(r.diff.lines.some(l => /Loaded later/.test(l))).toBe(true);
   });
 
   it('scrolls to a target and reads the screen as a grid for visual checks', {timeout: 60_000}, async () => {

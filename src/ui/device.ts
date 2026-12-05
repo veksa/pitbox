@@ -104,6 +104,8 @@ export type UiRunner = {
    * than when the platform's events stop: a change seen right after it needs no second look.
    */
   settlesByTrees?: boolean;
+  /** `inflight` answers how many requests the page has open (a browser): a settle waits for them to end. */
+  countsRequests?: boolean;
   /**
    * The app the runner reads and drives while it is in front, for a runner that reads the system shell in its place
    * otherwise (XCUITest, `front()` in Commands.swift): a tree whose first window is not this app's is the shell's.
@@ -380,6 +382,19 @@ export class DeviceUi {
     return Date.now();
   }
 
+  /** Resolves when the page has no requests open (or after `timeoutMs`): true when it waited for some. */
+  async #requestsEnd(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    let waited = false;
+    while (Date.now() < deadline) {
+      const r = await this.#call<{inflight?: number}>('inflight', {}, 2000).catch(() => ({inflight: 0}));
+      if (!((r.inflight ?? 0) > 0)) return waited;
+      waited = true;
+      await new Promise(res => setTimeout(res, 50));
+    }
+    return waited;
+  }
+
   async #settle(before: Snapshot | undefined, quietMs = QUIET_MS, timeoutMs = 1200, graceMs = GRACE_MS): Promise<{diff: SnapshotDiff; idle: boolean}> {
     const t0 = Date.now();
     let t = t0;
@@ -389,7 +404,7 @@ export class DeviceUi {
     const quietAtOnce = r.idle && Date.now() - t < quietMs;
     t = this.#phase('quiet', t);
     // Requests the action started: what they bring shows after they end, so the watch for a late effect starts then.
-    const waited = this.#hooks.networkIdle ? await this.#hooks.networkIdle(1500) : false;
+    const waited = this.#runner.countsRequests ? await this.#requestsEnd(1500) : this.#hooks.networkIdle ? await this.#hooks.networkIdle(1500) : false;
     t = this.#phase('network', t);
     let snap = await this.snapshot();
     t = this.#phase('snapshot', t);

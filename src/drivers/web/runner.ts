@@ -72,6 +72,10 @@ const CONSOLE_KEEP = 1000;
 const BOOT_WINDOW_MS = 10_000;
 const BOOT_LOAD_MS = 5000;
 const BOOT_NETWORK_MS = 2500;
+// A request older than this is a long poll or a stream, not the result of an action: it no longer holds a settle.
+const LONG_REQUEST_MS = 2000;
+// Requests that stay open by design: never waited for.
+const STREAMS = new Set(['websocket', 'eventsource', 'media']);
 
 /** A downloaded file, saved into the project's state folder. */
 export type WebDownload = {n: number; name: string; url: string; at: number; state: 'saving' | 'done' | 'failed'; file?: string; size?: number; type?: string; ms?: number; error?: string};
@@ -417,7 +421,10 @@ export class WebRunner {
   #dialogs?: WebDialogs;
   #touch?: {x: number; y: number};
   /** When the page's current document was parsed, until the first pointer action waited for it to boot (`settle`). */
+  readonly countsRequests = true;
   #loadedAt = 0;
+  /** Requests of the context's pages in flight, with when each started. */
+  #inflight = new Map<Pw, number>();
   readonly #downloads: WebDownload[] = [];
   /** Downloads an answer has shown: `downloads wait` waits for one that is not. */
   #downloadsSeen = 0;
@@ -513,6 +520,13 @@ export class WebRunner {
     this.#context = await this.#browser.newContext({...opts, acceptDownloads: true, ...(storageState ? {storageState} : {})});
     // Every page of the context, popups and new tabs included, saves its downloads.
     this.#context.on('page', (p: Pw) => p.on('download', (d: Pw) => this.#download(d)));
+    // Requests an action starts: what they bring shows after they end, so a settle waits for them (`inflight`).
+    this.#inflight.clear();
+    this.#context.on('request', (r: Pw) => {
+      if (!STREAMS.has(String(r.resourceType()))) this.#inflight.set(r, Date.now());
+    });
+    this.#context.on('requestfinished', (r: Pw) => this.#inflight.delete(r));
+    this.#context.on('requestfailed', (r: Pw) => this.#inflight.delete(r));
     this.#opts = o;
     return this.#newPage();
   }
@@ -804,6 +818,12 @@ export class WebRunner {
         await page.waitForLoadState('networkidle', {timeout: BOOT_NETWORK_MS}).catch(() => undefined);
         await page.evaluate(pageQuiet, {quiet: 200, timeout: 1500}).catch(() => undefined);
         return {settled: true, ms: Date.now() - t0};
+      }
+      case 'inflight': {
+        // Requests started less than LONG_REQUEST_MS ago and not ended; older ones are forgotten.
+        const now = Date.now();
+        for (const [r, at] of this.#inflight) if (now - at > LONG_REQUEST_MS) this.#inflight.delete(r);
+        return {inflight: this.#inflight.size};
       }
       case 'idle': {
         const quiet = Number(args.quiet ?? 300);
