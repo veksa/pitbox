@@ -9,7 +9,7 @@ import {keyOf} from '../drivers/android/formfactor.ts';
 import type {AppEvent} from '../drivers/android/events.ts';
 import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
-import {backButton, buildSnapshot, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, buildSnapshot, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** How long a press that only closed the keyboard waits for a late effect before it presses again. */
 const LATE_EFFECT_MS = 600;
@@ -672,9 +672,9 @@ export class DeviceUi {
     // A button of a system alert is tapped once the alert stands still: one still sliding in has its buttons where
     // they are on the way, and a tap there can land on the button that gets there next (Don't allow, under Allow),
     // which closes the alert — no press again takes that back.
-    if (kind === 'tap' && target.node && inSystemAlert(snap, target.node) && !/^@e\d+$/.test(selector.trim())) {
+    if (kind === 'tap' && target.node && (inSystemAlert(snap, target.node) || dialogButton(target.node)) && !/^@e\d+$/.test(selector.trim())) {
       ({snap, target} = await this.#alertStill(selector, snap, target));
-      at = target.index !== undefined ? tapPoint(snap, target.index) : target;
+      at = target.index !== undefined ? tapPoint(snap, target.index, area) : target;
     }
     this.#front(snap);
     let t = this.#phase('target', t0);
@@ -707,7 +707,7 @@ export class DeviceUi {
         note = 'the first tap only closed the keyboard or took the focus off the field: pressed again';
       } else note = 'the tap closed the keyboard and nothing else changed: the control may not have got it (a list that spends the first tap on the keyboard; press again)';
     }
-    // A button of a system alert (the shell's, Android's permission request) closes it. One still there a moment after
+    // A button of a system alert (the shell's, Android's permission request, an app's dialog) closes it. One still there a moment after
     // the press did not take the tap (the system drops a touch while its alert animates in): pressed once more, and said, rather than passing a press that
     // left the alert over the app, where it outlives even a relaunch and takes every later tap.
     if (kind === 'tap' && target.node && this.last && shellAlertButtonStays(snap, target.node, this.last)) {
@@ -725,8 +725,11 @@ export class DeviceUi {
         const again = resolveTarget(still, selector);
         await this.#call(kind, {x: again.x, y: again.y, ...aim(again.node, still)});
         settled = await this.#settle(snap);
-        if (await stays()) throw new Error(`"${selector}" is a button of the system alert, and the alert stayed after two presses: it takes no tap there`);
-        note = [note, "the system alert's button did not take the first tap: pressed again"].filter(Boolean).join('; ');
+        const stayed = await stays();
+        // An app's dialog may stay on purpose (a check that failed keeps it open): said, not refused.
+        if (stayed && !dialogButton(target.node)) throw new Error(`"${selector}" is a button of the system alert, and the alert stayed after two presses: it takes no tap there`);
+        const what = dialogButton(target.node) ? "the dialog's button" : "the system alert's button";
+        note = [note, stayed ? `${what} was pressed twice and the dialog stayed: the app keeps it open` : `${what} did not take the first tap: pressed again`].filter(Boolean).join('; ');
       }
     }
     // What the press did, as the check that follows it in a recorded flow and in the step the answer shows.
@@ -761,7 +764,7 @@ export class DeviceUi {
       } catch {
         found = undefined;
       }
-      if (!found?.node || !inSystemAlert(next, found.node)) break;
+      if (!found?.node || !(inSystemAlert(next, found.node) || dialogButton(found.node))) break;
       still = found.node.b.join() === target.node?.b.join() ? still + 1 : 0;
       snap = next;
       target = found;

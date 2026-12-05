@@ -35,13 +35,26 @@ const SCROLL_BAR = /^(Vertical|Horizontal) scroll bar, (\d+) pages?$/;
 
 /**
  * Whether `n`, a node of `before`, is a button of a system alert that `after` still shows: the shell's alert (an Apple
- * runner's permission request, "Open in …?") or Android's runtime permission request (its Allow / Don't allow, not its
- * precise / approximate choice). Every such button closes its alert: one still there did not take the tap.
+ * runner's permission request, "Open in …?"), Android's runtime permission request (its Allow / Don't allow, not its
+ * precise / approximate choice) or an Android dialog's button. Every such button closes its alert: one still there
+ * did not take the tap.
  */
-export const shellAlertButtonStays = (before: Pick<Snapshot, 'windows'>, n: UiNode, after: Pick<Snapshot, 'windows' | 'nodes'>): boolean => {
+export const shellAlertButtonStays = (before: Pick<Snapshot, 'windows' | 'nodes'>, n: UiNode, after: Pick<Snapshot, 'windows' | 'nodes'>): boolean => {
   const alert = (pkg: string) => SHELL_ALERT.test(pkg) || (PERMISSION_APP.test(pkg) && n.c === 'Button');
-  return alert(before.windows[n.w]?.pkg ?? '') && after.nodes.some(m => alert(after.windows[m.w]?.pkg ?? '') && m.c === n.c && m.id === n.id && m.t === n.t && m.d === n.d);
+  if (alert(before.windows[n.w]?.pkg ?? '')) return after.nodes.some(m => alert(after.windows[m.w]?.pkg ?? '') && m.c === n.c && m.id === n.id && m.t === n.t && m.d === n.d);
+  // An Android dialog's button: the same dialog still there, its words and the button where they were. A dialog the
+  // button brought up next (an "Are you sure?" after a first question) says something else and is left alone.
+  if (!dialogButton(n)) return false;
+  const words = (x: Pick<Snapshot, 'nodes'>, w: number) => x.nodes.filter(m => m.w === w && !dialogButton(m)).map(m => m.t ?? '').filter(Boolean).join('\n');
+  const said = words(before, n.w);
+  return after.nodes.some(m => dialogButton(m) && m.id === n.id && m.t === n.t && m.b.join() === n.b.join() && words(after, m.w) === said);
 };
+
+/**
+ * Whether `n` is a button of an Android dialog (`android:id/button1`…`button3` of an AlertDialog, which React
+ * Native's `Alert` shows too): each closes its dialog, which takes a touch only once it has come in.
+ */
+export const dialogButton = (n: UiNode): boolean => /^button[123]$/.test(n.id ?? '');
 
 /**
  * Whether `n`, a node of `snap`, is in a system alert: the shell's (an Apple runner's permission request, "Open in …?")

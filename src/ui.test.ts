@@ -1772,6 +1772,59 @@ describe("a button of Android's permission request", () => {
   });
 });
 
+describe("a button of an app's Android dialog (AlertDialog, React Native's Alert)", () => {
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: '', pkg: 'com.example.app'}];
+  const row: UiNode = {p: -1, w: 0, c: 'ViewGroup', b: [0, 300, 400, 360], t: 'Sign out', f: 'c'};
+  const title: UiNode = {p: -1, w: 1, c: 'TextView', b: [40, 380, 360, 420], id: 'alertTitle', t: 'Sign out?'};
+  const cancel: UiNode = {p: -1, w: 1, c: 'Button', b: [120, 480, 230, 530], id: 'button2', t: 'Cancel', f: 'c'};
+  const ok: UiNode = {p: -1, w: 1, c: 'Button', b: [240, 480, 360, 530], id: 'button1', t: 'Sign out', f: 'c'};
+  /** A dialog that drops the first `drops` taps (still coming in); `again` is the dialog its button brings up next. */
+  const dialog = (drops: number, again?: UiNode) => {
+    let shown: 'first' | 'next' | 'none' = 'first';
+    const taps: number[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') {
+          taps.push(Number(args.x));
+          if (taps.length > drops) shown = again && shown === 'first' ? 'next' : 'none';
+        }
+        if (cmd === 'tree') return shown === 'none' ? {windows: [app[0]!], nodes: [row]} : {windows: [app[1]!, app[0]!], nodes: [{...(shown === 'next' ? again! : title), w: 0}, {...cancel, w: 0}, {...ok, w: 0}, {...row, w: 1}]};
+        if (cmd === 'info') return {width: 400, height: 900};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    return {runner, taps};
+  };
+
+  it('is pressed once more when the dialog stays, as one still coming in drops the tap', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const {runner, taps} = dialog(1);
+    const r = await new DeviceUi(runner as never).press('text=Sign out');
+    // The dialog's button, not the row behind it, both times.
+    expect(taps).toEqual([300, 300]);
+    expect(r.note).toMatch(/dialog's button did not take the first tap: pressed again/);
+  });
+
+  it('is pressed once when it closes the dialog, and never on the next question it brings up', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const plain = dialog(0);
+    expect((await new DeviceUi(plain.runner as never).press('text=Sign out')).note ?? '').not.toMatch(/pressed again/);
+    expect(plain.taps).toHaveLength(1);
+    const sure = dialog(0, {...title, t: 'Are you sure?'});
+    expect((await new DeviceUi(sure.runner as never).press('text=Sign out')).note ?? '').not.toMatch(/pressed again/);
+    expect(sure.taps).toHaveLength(1);
+  });
+
+  it('says so, without failing, when the app keeps its dialog open', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const {runner, taps} = dialog(5);
+    const r = await new DeviceUi(runner as never).press('text=Sign out');
+    expect(taps).toHaveLength(2);
+    expect(r.note).toMatch(/pressed twice and the dialog stayed/);
+  });
+});
+
 describe('a fill the field dropped keys of', () => {
   it('says that the runner typed it again key by key, which a render budget over the fill counts', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
