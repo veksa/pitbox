@@ -154,6 +154,13 @@ describe('a web app as a device', () => {
     await expect(ui.fill('id=country', 'e')).rejects.toThrow(/more than one option says "e"/);
   });
 
+  it("gives the page's geolocation a simulated point", {timeout: 30_000}, async () => {
+    await runner.geolocation({lat: 52.52, lon: 13.405});
+    const r = await runner.evaluate('new Promise(ok => navigator.geolocation.getCurrentPosition(p => ok(p.coords.latitude + "," + p.coords.longitude), e => ok("error " + e.code)))');
+    expect(r.value).toBe('"52.52,13.405"');
+    await runner.geolocation();
+  });
+
   it('follows a tab the page opened, and comes back when it closes', {timeout: 30_000}, async () => {
     const r = await ui.press('id=tab');
     expect(r.note).toMatch(/opened a new tab/);

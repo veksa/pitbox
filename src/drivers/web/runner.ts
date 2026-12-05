@@ -570,6 +570,17 @@ export class WebRunner {
    * `js eval` on a web app: the expression runs in the page, its value formatted as an app's is. Statements and
    * promises are fine; a top-level `await` is retried inside an async function, as in the app.
    */
+  /** The browser's location for the page's geolocation API, its permission granted; none clears it. */
+  async geolocation(at?: {lat: number; lon: number}): Promise<void> {
+    await this.page();
+    if (!at) {
+      await this.#context.setGeolocation(null);
+      return;
+    }
+    await this.#context.grantPermissions(['geolocation']);
+    await this.#context.setGeolocation({latitude: at.lat, longitude: at.lon, accuracy: 5});
+  }
+
   async evaluate(expr: string, timeoutMs = 10_000): Promise<{value?: string; error?: string}> {
     const page = await this.page();
     const run = (src: string) =>

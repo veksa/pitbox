@@ -23,6 +23,7 @@
 //   mic speech.wav [noise=pink snr=10] [bg] | mic tone 440 2s | mic wait | mic stop   (an emulator's microphone, or a simulator's through the Mac's loopback input, once the app records)
 //   capture start [screen|audio] [fps=30] [touches] | capture stop | expect sound min=1s | expect silence | expect said "hi"
 //   camera image card.png | library add photo.jpg | call incoming | call end | audio volume music max
+//   location 52.52,13.405 | location route 52.52,13.405 52.51,13.39 speed=15 | location clear
 //   device Pixel_8               the following steps run on another device (several devices in one flow)
 //   visual home mask id=player   compare with a stored baseline (stored on the first run)
 //   sleep 500
@@ -174,7 +175,7 @@ export const parseFlow = (source: string, params: Record<string, string> = {}): 
   });
 };
 
-export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
+export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'location', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
 
 /** Static check before running: unknown commands and missing arguments fail with the line, not mid-run. */
 export const validateFlow = (steps: Step[]): string[] => {
@@ -215,6 +216,7 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'library':
       case 'call':
       case 'audio':
+      case 'location':
         need(1);
         break;
       case 'capture':

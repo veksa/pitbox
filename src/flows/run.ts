@@ -25,7 +25,7 @@ export type FlowHost = {
   /** Where an image taken during a step goes (a held swipe's). */
   shotFile: (name: string) => string;
   /** Folds, rotates or re-windows the device (Android): posture, rotate, window. */
-  reshape: (op: 'posture' | 'rotate' | 'window' | 'wear' | 'xr' | 'car' | 'widget' | 'mic' | 'camera' | 'library' | 'call' | 'audio', value: string) => Promise<unknown>;
+  reshape: (op: 'posture' | 'rotate' | 'window' | 'wear' | 'xr' | 'car' | 'widget' | 'mic' | 'camera' | 'library' | 'call' | 'audio' | 'location', value: string) => Promise<unknown>;
   /** Records the screen or the sound (`start`, `stop`, `frames`), or checks the last recording's sound (`check`). */
   capture?: (action: string, params: Record<string, string | boolean | undefined>) => Promise<Record<string, unknown>>;
   /** Starts a perf window (`reset`), or ends it with the numbers and their text as `perf` prints it. */
@@ -208,6 +208,7 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
     case 'library':
     case 'call':
     case 'audio':
+    case 'location':
       await host.reshape(s.cmd, words(a));
       return;
     case 'capture': {

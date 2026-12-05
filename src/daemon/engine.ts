@@ -1,6 +1,7 @@
 // The engine the daemon serves: config, stand, Android driver, doctor and docs behind one method table.
 // The CLI and the MCP server call these methods over the daemon's RPC.
 
+import {parseLocation, routeSummary, RouteMover, type LatLon} from '../drivers/location.ts';
 import {simPrefs} from '../drivers/apple/simPrefs.ts';
 import {WebRunner, type WebDialogs} from '../drivers/web/runner.ts';
 import crypto from 'node:crypto';
@@ -162,6 +163,8 @@ export class Engine {
   #mock?: LlmMock;
   #gateway?: PushGateway;
   #pushError?: string;
+  /** Devices moved along a route one point a tick (emulators, browsers); simulators move by themselves. */
+  readonly #routes = new RouteMover();
   readonly #media = new MediaCenter({
     target: device => this.#target(device),
     root: () => this.#loaded.root,
@@ -3075,6 +3078,38 @@ export class Engine {
     },
     camera: async (p: Params) => this.#media.camera(str(p, 'device'), str(p, 'value') ?? 'status'),
     library: async (p: Params) => this.#media.library(str(p, 'device'), req(p, 'value')),
+    location: async (p: Params) => {
+      const want = parseLocation(req(p, 'value'));
+      const said = want.kind === 'clear' ? 'cleared' : want.kind === 'set' ? `at ${want.at.lat},${want.at.lon}` : `moving: ${routeSummary(want.points, want.speed)}`;
+      const web = await this.#webTarget(str(p, 'device'));
+      if (web) {
+        const runner = this.#webRunner(web);
+        const key = `web:${web}`;
+        this.#routes.stop(key);
+        if (want.kind === 'route') this.#routes.start(key, want.points, want.speed, at => runner.geolocation(at));
+        else await runner.geolocation(want.kind === 'set' ? want.at : undefined);
+        return {serial: key, location: said};
+      }
+      if (await this.#macTarget(str(p, 'device'))) throw new Error('a Mac app reads the Mac\'s own location: pitbox does not simulate it');
+      const t = await this.#target(str(p, 'device'));
+      if (t.platform === 'apple') {
+        if (isPhysicalUdid(t.id)) throw new Error('a physical iPhone takes no simulated location from the Mac\nhint: Xcode\'s Debug > Simulate Location, while a debug session runs');
+        if (!(t.s instanceof AppleDriver)) throw new Error('a simulated location through a remote Mac is not supported yet');
+        const s = t.s;
+        if (want.kind === 'clear') await s.simctl(['location', t.id, 'clear']);
+        else if (want.kind === 'set') await s.simctl(['location', t.id, 'set', `${want.at.lat},${want.at.lon}`]);
+        else await s.simctl(['location', t.id, 'start', `--speed=${want.speed}`, ...want.points.map(x => `${x.lat},${x.lon}`)]);
+        return {udid: t.id, location: said};
+      }
+      if (!t.id.startsWith('emulator-')) throw new Error('a simulated location needs an emulator: a phone takes it only from a mock location app, which pitbox does not install yet');
+      const a = t.a;
+      const fix = (at: LatLon) => a.adb(['emu', 'geo', 'fix', String(at.lon), String(at.lat)], t.id, {timeoutMs: 5000});
+      this.#routes.stop(t.id);
+      if (want.kind === 'route') this.#routes.start(t.id, want.points, want.speed, fix);
+      // An emulator has no "no location": cleared, it stays where it was last put.
+      else if (want.kind === 'set') await fix(want.at);
+      return {serial: t.id, location: want.kind === 'clear' ? 'route stopped; the emulator stays at its last point' : said};
+    },
     call: async (p: Params) => this.#media.call(str(p, 'device'), str(p, 'value') ?? 'list'),
     audio: async (p: Params) => this.#media.audio(str(p, 'device'), str(p, 'value') ?? 'status'),
     car: async (p: Params) => {
