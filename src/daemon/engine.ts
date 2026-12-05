@@ -73,6 +73,9 @@ const inTime = async <T>(work: Promise<T>, ms: number, fallback: T): Promise<T> 
 /** How long `status` waits for each of its parts (services' probes, adb, simctl). Settable for tests. */
 export const statusTiming = {partMs: 15_000};
 
+/** The stand's in-process mocks that were up, so a daemon that follows a dead or stopped one brings them back. */
+const MOCKS_FILE = 'mocks.json';
+
 const str = (p: Params, k: string): string | undefined => (p[k] === undefined || p[k] === null ? undefined : String(p[k]));
 const req = (p: Params, k: string): string => {
   const v = str(p, k);
@@ -1990,6 +1993,7 @@ export class Engine {
   }
 
   startWatching() {
+    void this.#restoreMocks();
     // A daemon that died while an iOS simulator's sound played left the Mac's input on the loopback: put it back.
     void this.#media.recoverInput().catch(() => undefined);
     const tick = async () => {
@@ -2062,6 +2066,31 @@ export class Engine {
     return {port: m.port, running: this.#mock.running};
   }
 
+  /**
+   * Notes that the stand's mocks are up (a whole `up`) or down (a whole `down`). The mocks live in the daemon and go
+   * with it; the services it started outlive it and the next daemon adopts them — the mocks are brought back the same
+   * way, from this note (#restoreMocks), so a daemon restarted, killed or replaced leaves no stand with its push or
+   * LLM mock missing until the next `up`.
+   */
+  #rememberMocks(up: boolean) {
+    const file = path.join(this.#loaded.stateDir, MOCKS_FILE);
+    try {
+      if (up) fs.writeFileSync(file, JSON.stringify({at: Date.now()}));
+      else fs.rmSync(file, {force: true});
+    } catch {
+      // a state folder that cannot be written: the mocks come back with the next up instead
+    }
+  }
+
+  /** At the start of a daemon: the mocks the stand had up before it, started again. */
+  async #restoreMocks() {
+    if (!fs.existsSync(path.join(this.#loaded.stateDir, MOCKS_FILE))) return;
+    const llm = await this.#startMock().catch((e: Error) => ({error: e.message}));
+    const push = await this.#startPushGateway().catch((e: Error) => ({error: e.message}));
+    const said = [llm && `llm mock ${'error' in llm ? `failed: ${llm.error}` : `:${llm.port}`}`, push && `push gateway ${'error' in push && push.error ? `failed: ${push.error}` : `:${(push as {port?: number}).port}`}`].filter(Boolean);
+    if (said.length) this.#log(`brought back the stand's mocks: ${said.join(', ')}`);
+  }
+
   /** The stand's push gateway (`mocks.push`): APNs and FCM requests from the project's server, onto the devices. */
   async #startPushGateway() {
     const m = this.config.mocks?.push;
@@ -2112,6 +2141,7 @@ export class Engine {
       const names = list(p, 'services');
       const mock = names.length ? undefined : await this.#startMock();
       const push = names.length ? undefined : await this.#startPushGateway();
+      if (!names.length) this.#rememberMocks(true);
       const blocked = !names.length || names.includes(DEVSERVER) ? await this.#claimDevPort() : undefined;
       // An empty list means every autostart service to `services.up`, the dev server included: none is asked for.
       const rest = blocked ? this.#withoutDev(names) : names;
@@ -2125,6 +2155,7 @@ export class Engine {
     down: async (p: Params) => {
       const names = list(p, 'services');
       if (!names.length) {
+        this.#rememberMocks(false);
         this.actors.stopAll();
         await this.#mock?.stop();
         this.#pushes.cancelScheduled();

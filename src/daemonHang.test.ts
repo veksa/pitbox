@@ -1,5 +1,6 @@
 // A daemon that hangs must still be seen and stopped: it answers ping while a call runs, says in its log what each
-// run and call did, and stops on SIGTERM within a deadline. Real daemons in child processes where the process itself is the subject.
+// run and call did, stops on SIGTERM within a deadline, and a daemon that follows a dead one brings the stand's
+// in-process mocks back. Real daemons in child processes where the process itself is the subject.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,6 +9,7 @@ import {afterEach, describe, expect, it} from 'vitest';
 import {connect} from './daemon/client.ts';
 import {Activity, watchLoop} from './daemon/activity.ts';
 import {stopWithin} from './daemon/server.ts';
+import {freePort, tcpOpen} from './util/net.ts';
 import {isAlive} from './util/proc.ts';
 
 const dirs: string[] = [];
@@ -71,6 +73,28 @@ describe('a daemon at work', () => {
     process.kill(c.info.pid, 'SIGTERM');
     expect(await until(() => !isAlive(c.info.pid), 20_000)).toBe(true);
     expect(logOf(config)).toMatch(/ stopping \(SIGTERM\)\n[\s\S]* daemon exiting with 0\n/);
+  });
+
+  it("brings the stand's push and LLM mocks back in the daemon that follows one that died", {timeout: 90_000}, async () => {
+    const push = await freePort();
+    const llm = await freePort();
+    const config = project({mocks: {push: {port: push}, llm: {port: llm}}});
+    const first = await connect({config});
+    started.push(first.info.pid);
+    await first.call('up', {});
+    expect(await tcpOpen(push)).toBe(true);
+    expect(await tcpOpen(llm)).toBe(true);
+    process.kill(first.info.pid, 'SIGKILL');
+    expect(await until(async () => !isAlive(first.info.pid) && !(await tcpOpen(push)), 15_000)).toBe(true);
+    const next = await connect({config});
+    started.push(next.info.pid);
+    expect(next.info.pid).not.toBe(first.info.pid);
+    expect(await until(() => tcpOpen(push), 15_000)).toBe(true);
+    expect(await until(() => tcpOpen(llm), 15_000)).toBe(true);
+    expect(logOf(config)).toMatch(new RegExp(`brought back the stand's mocks: llm mock :${llm}, push gateway :${push}`));
+    // A whole stand down forgets them: the daemon after it starts none.
+    await next.call('down', {keepDaemon: true});
+    expect(fs.existsSync(path.join(path.dirname(config), '.pitbox', 'mocks.json'))).toBe(false);
   });
 });
 
