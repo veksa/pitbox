@@ -17,6 +17,9 @@ export class Activity {
   readonly version: string;
   #inFlight = 0;
   #last?: number;
+  #seq = 0;
+  /** The calls under way, by the order they came in: what a stalled or hung daemon was doing. */
+  readonly #running = new Map<number, {method: string; at: number}>();
   readonly #clients = new Map<string, number>();
 
   constructor(version: string) {
@@ -29,10 +32,13 @@ export class Activity {
     this.#inFlight++;
     this.#last = now;
     this.#clients.set(clientVersion || UNVERSIONED, now);
+    const id = ++this.#seq;
+    this.#running.set(id, {method, at: now});
     let ended = false;
     return (at = Date.now()) => {
       if (ended) return;
       ended = true;
+      this.#running.delete(id);
       this.#inFlight--;
       this.#last = Math.max(this.#last ?? at, at);
     };
@@ -45,6 +51,11 @@ export class Activity {
       ...(this.#last !== undefined ? {idleMs: now - this.#last} : {}),
       clients: [...this.#clients].filter(([, at]) => now - at < IDLE_MS).map(([version, at]) => ({version, agoMs: now - at})),
     };
+  }
+
+  /** The calls under way and for how long: `run 34 s, tap 2 s`; empty when none is. */
+  running(now = Date.now()): string {
+    return [...this.#running.values()].map(r => `${r.method} ${secs(now - r.at)}`).join(', ');
   }
 
   /** Why the daemon counts as in use, or undefined when it is idle. */
@@ -83,4 +94,24 @@ export const compareVersions = (a: string, b: string): number => {
   if (x.pre === undefined) return 1;
   if (y.pre === undefined) return -1;
   return x.pre < y.pre ? -1 : 1;
+};
+
+/**
+ * Watches the daemon's event loop: a timer that fires late by more than `thresholdMs` means the loop was blocked
+ * (a synchronous computation, a synchronous child process) — the time no call, status or signal was answered. Said
+ * through `log` when the loop runs again, with what was under way, so a freeze leaves a line in the daemon's log.
+ */
+export const watchLoop = (log: (line: string) => void, running: () => string, opts: {intervalMs?: number; thresholdMs?: number} = {}): (() => void) => {
+  const interval = opts.intervalMs ?? 1000;
+  const threshold = opts.thresholdMs ?? 5000;
+  let expected = Date.now() + interval;
+  const timer = setInterval(() => {
+    const late = Date.now() - expected;
+    expected = Date.now() + interval;
+    if (late < threshold) return;
+    const doing = running();
+    log(`event loop blocked for ${secs(late)}: nothing was answered meanwhile${doing ? ` (under way: ${doing})` : ''}`);
+  }, interval);
+  timer.unref();
+  return () => clearInterval(timer);
 };

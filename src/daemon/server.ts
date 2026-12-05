@@ -11,7 +11,7 @@ import {daemonAnswers, resolveProject} from './client.ts';
 import {takeOver} from './siblings.ts';
 import {reapOrphanBrowsers} from '../drivers/web/orphans.ts';
 import {withLockAsync} from '../lease/lease.ts';
-import {IDLE_MS} from './activity.ts';
+import {IDLE_MS, watchLoop} from './activity.ts';
 import {DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION, VERSION_HEADER, type DaemonInfo} from './info.ts';
 
 export {DAEMON_STOP, daemonFile, VERSION, type DaemonInfo};
@@ -55,6 +55,26 @@ export const afterDown = (params: Record<string, unknown>, otherCalls: number): 
   return 'stopping';
 };
 
+/**
+ * How long a daemon's stop may take before it exits anyway: one that keeps its devices (a signal, a restart) has
+ * only its own processes to end; one that gives them back shuts down the devices it booted, which takes longer,
+ * and stays under the client's wait for it (stop.ts). Settable for tests.
+ */
+export const shutdownTiming = {keepMs: 15_000, releaseMs: 100_000};
+
+/** Runs a stop's work up to `ms`; says `late` when it ran out, and the stop goes on to exit all the same. */
+export const stopWithin = async (work: Promise<unknown>, ms: number): Promise<'done' | 'late'> => {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([work.then(() => 'done' as const, () => 'done' as const), new Promise<'late'>(r => (timer = setTimeout(() => r('late'), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** Calls the daemon's log leaves out: the clients' own checks, every few seconds. */
+const UNLOGGED = new Set(['ping', DAEMON_ACTIVITY]);
+
 /** How long a daemon waits for another one of its config to finish starting before it gives up. */
 const START_LOCK_WAIT_MS = 90_000;
 
@@ -77,13 +97,28 @@ const start = async (configFile: string | undefined, project: {file: string; sta
   const gitignore = path.join(stateDir, '.gitignore');
   if (!fs.existsSync(gitignore)) fs.writeFileSync(gitignore, '*\n');
   const token = crypto.randomBytes(24).toString('hex');
+  const stamp = () => new Date().toISOString();
+  const log = (line: string) => void process.stderr.write(`${stamp()} ${line}\n`);
+  // Each run's steps go to the log: a run that hangs shows the step it hangs on.
+  engine.logTo(log);
 
   let shuttingDown = false;
-  /** `release`: give the devices back (an explicit stop); any other exit hands them to the next daemon. */
-  const shutdown = async (code = 0, release = false) => {
-    if (shuttingDown) return;
+  /**
+   * `release`: give the devices back (an explicit stop); any other exit hands them to the next daemon. Bounded: a
+   * device or a process that does not stop holds the exit up only to the deadline, and a second signal exits at once.
+   */
+  const shutdown = async (code = 0, release = false, why = 'stop') => {
+    if (shuttingDown) {
+      if (why.startsWith('SIG')) {
+        log(`${why} again while stopping: exiting now`);
+        process.exit(code);
+      }
+      return;
+    }
     shuttingDown = true;
-    await engine.stopAll({release}).catch(() => undefined);
+    const ms = release ? shutdownTiming.releaseMs : shutdownTiming.keepMs;
+    log(`stopping (${why}${release ? ', giving the devices back' : ''})${engine.activity.running() ? `; under way: ${engine.activity.running()}` : ''}`);
+    if ((await stopWithin(engine.stopAll({release}), ms)) === 'late') log(`the stop did not finish in ${ms / 1000} s: exiting anyway`);
     try {
       const info = JSON.parse(fs.readFileSync(daemonFile(stateDir), 'utf8')) as DaemonInfo;
       if (info.pid === process.pid) fs.unlinkSync(daemonFile(stateDir));
@@ -104,6 +139,11 @@ const start = async (configFile: string | undefined, project: {file: string; sta
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as {method: string; params?: Record<string, unknown>};
       method = body.method;
+      // Answered here, past the engine (no config reload, no queue): a client tells a busy daemon from a hung one by it.
+      if (method === 'ping') {
+        res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({ok: true, result: {pid: process.pid, root, config: file}}));
+        return;
+      }
       if (method === DAEMON_ACTIVITY) {
         res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({ok: true, result: engine.activity.report()}));
         return;
@@ -121,14 +161,21 @@ const start = async (configFile: string | undefined, project: {file: string; sta
         res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({ok: true, result: {stopping: true}}));
         // Only a stop that asks for it gives the devices back: an older client's upgrade restart sends no params.
         const release = body.params?.release === true;
-        setTimeout(() => void shutdown(0, release), 50);
+        setTimeout(() => void shutdown(0, release, `asked by a client of version ${req.headers[VERSION_HEADER] ?? 'unknown'}`), 50);
         return;
       }
       const header = req.headers[VERSION_HEADER];
       const done = engine.activity.begin(method, typeof header === 'string' ? header : undefined);
+      const logged = !UNLOGGED.has(method);
+      const t0 = Date.now();
+      if (logged) log(`${method} started`);
       let result: unknown;
       try {
         result = await engine.call(method, body.params ?? {});
+        if (logged) log(`${method} done in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      } catch (e) {
+        if (logged) log(`${method} failed after ${((Date.now() - t0) / 1000).toFixed(1)} s: ${String((e as Error)?.message ?? e).split('\n')[0]}`);
+        throw e;
       } finally {
         done();
       }
@@ -136,7 +183,7 @@ const start = async (configFile: string | undefined, project: {file: string; sta
       const after = method === 'down' ? afterDown(body.params ?? {}, engine.activity.report().inFlight) : undefined;
       if (after) result = {...(result as object), daemon: after};
       res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({ok: true, result}));
-      if (after === 'stopping') setTimeout(() => void shutdown(0, true), 50);
+      if (after === 'stopping') setTimeout(() => void shutdown(0, true, 'the whole stand went down'), 50);
     } catch (e) {
       res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({ok: false, error: (e as Error).message}));
     }
@@ -148,8 +195,8 @@ const start = async (configFile: string | undefined, project: {file: string; sta
   const info: DaemonInfo = {pid: process.pid, port: address.port, token, config: file, root, startedAt: Date.now(), version: VERSION};
   fs.writeFileSync(daemonFile(stateDir), JSON.stringify(info, null, 2));
   engine.startWatching();
+  watchLoop(log, () => engine.activity.running());
   // A stray rejection in one request must not take the stand down with it; it goes to the log instead.
-  const stamp = () => new Date().toISOString();
   process.on('uncaughtException', e => process.stderr.write(`${stamp()} uncaught: ${e.stack ?? e}
 `));
   process.on('unhandledRejection', e => process.stderr.write(`${stamp()} unhandled rejection: ${(e as Error)?.stack ?? e}
@@ -159,7 +206,7 @@ const start = async (configFile: string | undefined, project: {file: string; sta
     process.stderr.write(`${stamp()} daemon exiting with ${code}
 `);
   });
-  process.on('SIGINT', () => void shutdown(0));
-  process.on('SIGTERM', () => void shutdown(0));
+  process.on('SIGINT', () => void shutdown(0, false, 'SIGINT'));
+  process.on('SIGTERM', () => void shutdown(0, false, 'SIGTERM'));
   process.stdout.write(`pitbox daemon ${process.pid} on 127.0.0.1:${address.port} for ${root}\n`);
 };

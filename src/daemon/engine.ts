@@ -60,6 +60,19 @@ import {buildInputs, ensureBuild, type NativePlatform} from '../native/builds.ts
 
 type Params = Record<string, unknown>;
 
+/** A status part that does not answer in time is left out (`fallback`), so `status` answers while a device hangs. */
+const inTime = async <T>(work: Promise<T>, ms: number, fallback: T): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([work.catch(() => fallback), new Promise<T>(r => (timer = setTimeout(() => r(fallback), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** How long `status` waits for each of its parts (services' probes, adb, simctl). Settable for tests. */
+export const statusTiming = {partMs: 15_000};
+
 const str = (p: Params, k: string): string | undefined => (p[k] === undefined || p[k] === null ? undefined : String(p[k]));
 const req = (p: Params, k: string): string => {
   const v = str(p, k);
@@ -292,6 +305,13 @@ export class Engine {
   #devKey = '';
   /** What the clients are doing; the server counts the calls, `doctor` reads their versions. */
   readonly activity = new Activity(VERSION);
+  /** The daemon's log (its stderr, `.pitbox/daemon.log`); silent in an engine of a test or a script. */
+  #log: (line: string) => void = () => undefined;
+
+  /** Where the engine says what runs and mocks do: the daemon points it at its log. */
+  logTo(write: (line: string) => void) {
+    this.#log = write;
+  }
 
   private constructor(loaded: LoadedConfig) {
     this.#loaded = loaded;
@@ -506,6 +526,7 @@ export class Engine {
   #flowHost(device?: string, variant?: string): FlowHost {
     return {
       jsErrors: since => this.#jsErrors(since),
+      log: line => this.#log(line),
       perf: async (reset, trace) => {
         const data = await this.methods.perf({device, reset, trace});
         return {data: data as PerfData, text: formatResult('perf', data)};
@@ -2069,10 +2090,11 @@ export class Engine {
     ping: async () => ({pid: process.pid, root: this.#loaded.root, config: this.#loaded.file}),
 
     status: async () => {
+      const ms = statusTiming.partMs;
       const [services, devices, simulators] = await Promise.all([
-        this.services.status(),
-        this.android ? this.android.devices().catch(() => []) : Promise.resolve([]),
-        this.apple ? this.apple.booted().catch(() => []) : Promise.resolve([]),
+        inTime(this.services.status(), ms, []),
+        this.android ? inTime(this.android.devices(), ms, []) : Promise.resolve([]),
+        this.apple ? inTime(this.apple.booted(), ms, []) : Promise.resolve([]),
       ]);
       return {
         services,
