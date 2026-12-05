@@ -6,6 +6,7 @@ import {fillRoute, isAppLink, parseFlow, tokenize, validateFlow} from './flows/f
 import {runFlow, type FlowHost} from './flows/run.ts';
 import type {DeviceUi, Spent} from './ui/device.ts';
 import {fmtFlow} from './format.ts';
+import {intentExtras} from './drivers/android/driver.ts';
 import {buildSnapshot, closest, diffSnapshots, resolveTarget, selectorFor, type UiNode, type UiWindow} from './ui/snapshot.ts';
 
 const windows: UiWindow[] = [
@@ -304,7 +305,7 @@ describe('flows', () => {
     } as unknown as DeviceUi;
     const host: FlowHost = {
       ui: async () => ui,
-      open: async (t, r) => void calls.push(`open ${t ?? ''}${r ? '!' : ''}`),
+      open: async (t, r, args) => void calls.push(`open ${t ?? ''}${r ? '!' : ''}${args ? ` ${JSON.stringify(args)}` : ''}`),
       goto: async (route, p) => void calls.push(`goto ${route} ${JSON.stringify(p)}`),
       signIn: async () => ({ok: true, steps: 1, ms: 0, notes: []}),
       tool: async (name, p) => ({code: 0, output: name === 'sql' ? `rows: ${p.query?.length}` : ''}),
@@ -331,6 +332,16 @@ describe('flows', () => {
     // Used before the step that sets it: refused before the run starts.
     expect(() => parseFlow('goto item id=${order}\ncopy text=Order as order')).toThrow(/line 1: missing flow parameter/);
     expect(validateFlow(parseFlow('copy text=Order'))).toEqual(['line 1: copy <selector> as <name>']);
+  });
+
+  it('opens with launch arguments after the target, a link keeping its own =', async () => {
+    const {host, calls} = fakeHost([['Home']]);
+    const r = await runFlow(host, 'open! mode=test retries=3\nopen com.example.app debug=true\nopen "myapp://item?id=4"\nopen');
+    expect(r).toMatchObject({ok: true});
+    expect(calls).toEqual(['open ! {"mode":"test","retries":"3"}', 'open com.example.app {"debug":"true"}', 'open myapp://item?id=4', 'open ']);
+    expect(intentExtras({onboarding: 'false', retries: '3', big: '9999999999', scale: '1.5', name: "O'Neil"})).toBe(
+      "--ez 'onboarding' 'false' --ei 'retries' '3' --el 'big' '9999999999' --ef 'scale' '1.5' --es 'name' 'O'\\''Neil'",
+    );
   });
 
   it('runs steps in order and passes', async () => {

@@ -10,7 +10,7 @@ import {clipMiddle, seconds as fmtSeconds} from '../util/text.ts';
 export type FlowHost = {
   ui: () => Promise<DeviceUi>;
   /** Opens the app; a cold start reports how long the activity and the JS took to come up. */
-  open: (target: string | undefined, relaunch: boolean) => Promise<{activityMs?: number; jsMs?: number} | void>;
+  open: (target: string | undefined, relaunch: boolean, args?: Record<string, string>) => Promise<{activityMs?: number; jsMs?: number} | void>;
   goto: (route: string, params: Record<string, string>) => Promise<void>;
   signIn: (user: string) => Promise<FlowResult>;
   tool: (name: string, params: Record<string, string>) => Promise<{code: number | null; output: string}>;
@@ -186,7 +186,10 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
     case 'open':
     case 'open!': {
       const t0 = Date.now();
-      const r = await host.open(a[0] ? unquote(a[0]) : undefined, s.cmd === 'open!');
+      // `open [target] [key=value…]`: launch arguments after the target (a link keeps its own `=`s).
+      const target = a[0] && (a[0].includes('://') || !/^\w[\w.-]*=/.test(a[0])) ? unquote(a[0]) : undefined;
+      const extra = a.slice(target === undefined ? 0 : 1);
+      const r = await host.open(target, s.cmd === 'open!', extra.length ? kvArgs(extra) : undefined);
       if (s.cmd === 'open!') cold.pending = {t0, activityMs: r?.activityMs, jsMs: r?.jsMs};
       return;
     }

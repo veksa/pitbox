@@ -895,7 +895,7 @@ export class AndroidDriver {
   }
 
   /** Opens an app by package or a deep link URL. Returns the launch time the activity manager reports. */
-  async open(serial: string, target: string, opts: {relaunch?: boolean; pkg?: string} = {}): Promise<{totalMs?: number; component?: string}> {
+  async open(serial: string, target: string, opts: {relaunch?: boolean; pkg?: string; extras?: Record<string, string>} = {}): Promise<{totalMs?: number; component?: string}> {
     const isUrl = target.includes('://');
     const pkg = isUrl ? opts.pkg : target;
     // A screen that went dark and its swipe-away lock screen hide whatever is opened; a PIN lock is not touched.
@@ -920,6 +920,8 @@ export class AndroidDriver {
       component = await this.launcherActivity(serial, target);
       cmd = `am start -W -n ${component}`;
     }
+    const extras = intentExtras(opts.extras);
+    if (extras) cmd += ` ${extras}`;
     const out = await this.shell(serial, cmd, 60_000);
     if (/Error:|does not exist|unable to resolve/i.test(out)) throw new AndroidError(`launch failed: ${out.trim().split('\n').find(l => /Error|exist|resolve/i.test(l))}`);
     const total = /TotalTime:\s*(\d+)/.exec(out)?.[1];
@@ -1201,3 +1203,17 @@ export class AndroidDriver {
     return {model, android: release, sdk, abi, size, density, freeDataMb: freeMb};
   }
 }
+
+/**
+ * Launch arguments as `am start` extras, typed the way an activity reads them: `true`/`false` a boolean, a whole
+ * number an int (a long past 32 bits), a decimal a float, anything else a string.
+ */
+export const intentExtras = (extras?: Record<string, string>): string => {
+  const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  return Object.entries(extras ?? {})
+    .map(([k, v]) => {
+      const flag = /^(true|false)$/.test(v) ? '--ez' : /^-?\d+$/.test(v) ? (Math.abs(Number(v)) <= 2147483647 ? '--ei' : '--el') : /^-?\d*\.\d+$/.test(v) ? '--ef' : '--es';
+      return `${flag} ${q(k)} ${q(v)}`;
+    })
+    .join(' ');
+};

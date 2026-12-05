@@ -514,11 +514,11 @@ export class Engine {
         device = name;
       },
       ui: () => this.ui(device),
-      open: async (target, relaunch) => {
-        const open = async () => (await this.methods.open({device, target, relaunch})) as {totalMs?: number; jsMs?: number};
+      open: async (target, relaunch, args) => {
+        const open = async () => (await this.methods.open({device, target, relaunch, ...(args ? {args} : {})})) as {totalMs?: number; jsMs?: number};
         // A link into the app (not a start or a restart): the next step sees what the link did.
-        const r = target?.includes('://') && !relaunch ? await (await this.ui(device)).afterLink(open) : await open();
-        (await this.ui(device)).record(`open${relaunch ? '!' : ''}${target ? ` ${JSON.stringify(target)}` : ''}`);
+        const r = target?.includes('://') && !relaunch && !args ? await (await this.ui(device)).afterLink(open) : await open();
+        (await this.ui(device)).record(`open${relaunch ? '!' : ''}${target ? ` ${JSON.stringify(target)}` : ''}${Object.entries(args ?? {}).map(([k, v]) => ` ${k}=${JSON.stringify(v)}`).join('')}`);
         return {activityMs: r.totalMs, jsMs: r.jsMs};
       },
       goto: async (route, params) => {
@@ -2650,7 +2650,11 @@ export class Engine {
     },
 
     open: async (p: Params) => {
+      // Launch arguments (`key=value`): a cold start carries them, so the app starts again to take them.
+      const launch = Object.keys((p.args as Record<string, string> | undefined) ?? {}).length ? (p.args as Record<string, string>) : undefined;
+      if (launch) p = {...p, relaunch: true};
       const mac = await this.#macTarget(str(p, 'device'));
+      if (launch && (mac || (await this.#webTarget(str(p, 'device'))))) throw new Error('launch arguments are for apps on phones, tablets, TVs and watches\nhint: a web app takes them in its URL: open target=<url>?key=value');
       if (mac) {
         const r = await this.#macRunner(mac).open(str(p, 'target'), bool(p, 'relaunch'));
         this.#uis.get(`mac:${mac}`)?.screenChanged();
@@ -2718,6 +2722,8 @@ export class Engine {
             if (pointed) this.#pointedApple.add(key);
           }
         }
+        // Launch arguments as UserDefaults reads them (`-key value`), after the dev server's.
+        if (launch) args = [...(args ?? []), ...Object.entries(launch).flatMap(([k, v]) => [`-${k}`, v])];
         const r = await t.s.open(t.id, target, {relaunch, bundleId, args});
         // A runner already attached reads the shell until the launched app comes to the front. XCUITest's first
         // query of a relaunched app looks for its old process and tries again only a second later (about 2.3 s to
@@ -2763,13 +2769,13 @@ export class Engine {
       const t0 = Date.now();
       let opened: Awaited<ReturnType<typeof a.open>> & {fallback?: string};
       try {
-        opened = await a.open(serial, target, {relaunch: bool(p, 'relaunch'), pkg});
+        opened = await a.open(serial, target, {relaunch: bool(p, 'relaunch'), pkg, ...(launch ? {extras: launch} : {})});
       } catch (error) {
         // A build without the connect library (a release build) has nothing that takes the connect link: it is not
         // pointed at a dev server anyway, so it is launched from its launcher activity instead of failing.
         if (!connect || !isUnresolvedLink(error)) throw error;
         target = this.#pkg(p, serial);
-        opened = {...(await a.open(serial, target, {relaunch: bool(p, 'relaunch'), pkg})), fallback: 'no connect library in this build: launched'};
+        opened = {...(await a.open(serial, target, {relaunch: bool(p, 'relaunch'), pkg, ...(launch ? {extras: launch} : {})})), fallback: 'no connect library in this build: launched'};
       }
       this.#launchedAt.set(serial, Date.now());
       // A cold start of a dev build goes on after the activity: the bundle loads and starts running.
