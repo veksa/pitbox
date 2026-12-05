@@ -79,7 +79,7 @@ export const registerTools = (server: ToolServer, config: PitboxConfig, daemon: 
   };
   // Route and flow parameters end up in a URL or a flow's text: a number or a boolean is taken as its string.
   const params = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe('name → value; numbers and booleans are fine');
-  const target = z.string().describe('@ref, id=…, text=… (text~= contains), label=…, words, or x,y');
+  const target = z.string().describe('@ref, id=…, text=… (text~= contains, text~=/re/), label=…, words, or x,y; narrowed by [on|off|disabled|focused|2] and `in|below|above|left-of|right-of <selector>`');
 
   // Stand
   tool('status', 'Services, dev server, devices, forwarded ports.', {}, 'status');

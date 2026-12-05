@@ -72,6 +72,20 @@ Steps that act on the screen take a selector:
 | `Get started` | plain words: id, text or label, exact first, then containing |
 | `540,1200` | a point in screen pixels |
 | `@e12` | a ref from the last snapshot (interactive use; flows should not rely on refs) |
+| `text~=/Order #\d+/` | a regular expression between slashes after `~=` (any field, any case): counters, prices, dates |
+
+A selector can be narrowed, in the brackets a line shows and with one relation to another selector:
+
+| Narrowed | Matches |
+|---|---|
+| `id=terms [on]` · `[off]` · `[checked]` · `[selected]` · `[focused]` · `[disabled]` · `[enabled]` | only nodes in that state (several in one bracket: `[on disabled]`) |
+| `text=Add [2]` | the second match in reading order |
+| `text=Add in text=Lamp` | the match that shares the smallest container with the other selector's: the Add button of the row that says Lamp; with a container's selector (`in id=cart`), a match inside it |
+| `text=Price right-of text=Total` · `left-of` · `below` · `above` | the nearest match on that side of the other selector's target, preferring the same row or column |
+
+The selector after a relation word names its field (`id=`, `text=`, `label=`), a ref or quoted words, so plain words
+like `Log in to continue` stay one selector, and a text that ends in brackets (`text=Inbox [2]`) is still found as
+written. A narrowed selector that finds nothing says how many nodes matched its base and which.
 
 When several nodes match, a node of an alert or a sheet on top wins (whatever matches behind it cannot be tapped),
 then interactive ones, then reading order. Prefer `id=`: ids survive copy changes and

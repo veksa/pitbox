@@ -75,6 +75,48 @@ describe('snapshot', () => {
     expect(buildSnapshot(windows, rn).lines).toEqual(['@e1 button "The Blue Box, 11 parts" #hero', '@e2 text "The Blue Box" #hero-title']);
   });
 
+  it('narrows a selector by state, place, regex and a relation to another selector', () => {
+    const w: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const list = buildSnapshot(w, [
+      {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 400, 800], f: 's', id: 'cart'},
+      {p: 0, w: 0, c: 'Row', b: [0, 0, 400, 100]},
+      {p: 1, w: 0, c: 'TextView', b: [10, 10, 200, 90], t: 'Chair'},
+      {p: 1, w: 0, c: 'Button', b: [300, 10, 390, 90], t: 'Add', f: 'c'},
+      {p: 0, w: 0, c: 'Row', b: [0, 100, 400, 200]},
+      {p: 4, w: 0, c: 'TextView', b: [10, 110, 200, 190], t: 'Lamp'},
+      {p: 4, w: 0, c: 'Button', b: [300, 110, 390, 190], t: 'Add', f: 'c'},
+      {p: 0, w: 0, c: 'CheckBox', b: [10, 210, 390, 290], id: 'terms', t: 'I agree', f: 'cxX'},
+      {p: 0, w: 0, c: 'CheckBox', b: [10, 310, 390, 390], id: 'news', t: 'Send news', f: 'cx'},
+      {p: 0, w: 0, c: 'Button', b: [10, 410, 390, 490], id: 'pay', t: 'Pay', f: 'cd'},
+      {p: 0, w: 0, c: 'TextView', b: [10, 510, 150, 590], t: 'Total'},
+      {p: 0, w: 0, c: 'TextView', b: [250, 510, 390, 590], t: '$42.10'},
+      {p: 0, w: 0, c: 'TextView', b: [10, 610, 390, 690], t: 'Order #1234 placed'},
+      {p: 0, w: 0, c: 'TextView', b: [10, 700, 390, 790], t: 'Inbox [2]'},
+    ]);
+    expect(resolveTarget(list, 'text=Add in text=Lamp').index).toBe(6);
+    expect(resolveTarget(list, 'text=Add in text=Chair').index).toBe(3);
+    expect(resolveTarget(list, 'text=Add [2]').index).toBe(6);
+    expect(resolveTarget(list, 'text=Lamp in id=cart').index).toBe(5);
+    expect(resolveTarget(list, 'id=terms [on]').index).toBe(7);
+    expect(resolveTarget(list, 'text~=e [off]').index).toBe(8);
+    expect(resolveTarget(list, 'id=pay [disabled]').index).toBe(9);
+    expect(() => resolveTarget(list, 'id=pay [enabled]')).toThrow(/1 node matches "id=pay", none \[enabled\]: @e\d+ button "Pay" #pay \[disabled\]/);
+    expect(() => resolveTarget(list, 'id=news [on]')).toThrow(/none \[on\]/);
+    expect(resolveTarget(list, 'text~=/^\\$\\d+\\.\\d\\d$/ right-of text=Total').index).toBe(11);
+    expect(resolveTarget(list, 'text~=/order #\\d+/').index).toBe(12);
+    expect(resolveTarget(list, 'text=Add below text=Chair').index).toBe(6);
+    expect(resolveTarget(list, 'text=Add above text=Lamp').index).toBe(3);
+    expect(resolveTarget(list, 'text=Chair left-of text=Add [1]').index).toBe(2);
+    // A text that ends in brackets is still found as written.
+    expect(resolveTarget(list, 'text=Inbox [2]').index).toBe(13);
+    // Plain words holding a relation word stay one selector.
+    expect(() => resolveTarget(list, 'Log in to continue')).toThrow(/nothing matches "Log in to continue"/);
+    expect(() => resolveTarget(list, 'text~=/[/')).toThrow(/bad regular expression/);
+    // The recorder names a repeated control by the row it is in, not by a point.
+    expect(selectorFor(list, 6)).toBe('text="Add" in text="Lamp"');
+    expect(selectorFor(list, 3)).toBe('text="Add" in text="Chair"');
+  });
+
   it('resolves refs, ids, text, labels, words and points', () => {
     expect(resolveTarget(snap, '@e2')).toMatchObject({x: 540, y: 2060});
     expect(resolveTarget(snap, 'id=get-started')).toMatchObject({x: 540, y: 2060});

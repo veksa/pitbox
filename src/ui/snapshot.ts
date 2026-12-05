@@ -384,22 +384,169 @@ export type Target = {node?: UiNode; index?: number; x: number; y: number; ref?:
 
 const centre = (b: Bounds) => ({x: Math.round((b[0] + b[2]) / 2), y: Math.round((b[1] + b[3]) / 2)});
 
+const STATE_WORDS = new Set(['on', 'off', 'checked', 'selected', 'focused', 'disabled', 'enabled']);
+const RELATIONS = ['in', 'below', 'above', 'left-of', 'right-of'] as const;
+type Relation = (typeof RELATIONS)[number];
+// A relation is a keyword followed by a selector that names its field (or a ref, or quoted words), so plain words
+// that happen to hold one ("Log in to continue") stay one selector.
+const RELATION = /\s+(in|below|above|left-of|right-of)\s+(?=(?:id|text|label)~?=|@e\d+\b|["'])/;
+const QUALIFIER = /\s*\[([^\]]*)\]\s*$/;
+
+/** A selector split into its base, the states and the place among matches it asks for, and a relation to another. */
+type Parsed = {base: string; states: string[]; nth?: number; rel?: {kind: Relation; to: string}};
+
+const parseSelector = (sel: string): Parsed => {
+  const r = RELATION.exec(sel);
+  let base = r ? sel.slice(0, r.index) : sel;
+  const rel = r ? {kind: r[1] as Relation, to: sel.slice(r.index + r[0].length).trim()} : undefined;
+  const states: string[] = [];
+  let nth: number | undefined;
+  for (let q = QUALIFIER.exec(base); q; q = QUALIFIER.exec(base)) {
+    const words = q[1]!.trim().toLowerCase().split(/\s+/);
+    if (!words.every(w => STATE_WORDS.has(w) || /^\d+$/.test(w))) break;
+    for (const w of words) {
+      if (/^\d+$/.test(w)) nth = Number(w);
+      else states.push(w);
+    }
+    base = base.slice(0, q.index);
+  }
+  return {base: base.trim(), states, ...(nth !== undefined ? {nth} : {}), ...(rel ? {rel} : {})};
+};
+
+const hasState = (n: UiNode, state: string): boolean => {
+  switch (state) {
+    case 'on':
+      return has(n, 'X') || has(n, 'S');
+    case 'off':
+      return has(n, 'x') && !has(n, 'X');
+    case 'checked':
+      return has(n, 'X');
+    case 'selected':
+      return has(n, 'S');
+    case 'focused':
+      return has(n, 'F');
+    case 'disabled':
+      return has(n, 'd');
+    default:
+      return !has(n, 'd');
+  }
+};
+
+/** A `/…/` value as a case-insensitive regular expression, undefined for plain words. */
+const regexOf = (raw: string): RegExp | undefined => {
+  const r = /^\/(.+)\/$/s.exec(raw.trim());
+  if (!r) return undefined;
+  try {
+    return new RegExp(r[1]!, 'i');
+  } catch (e) {
+    throw new Error(`bad regular expression ${raw.trim()}: ${(e as Error).message}`);
+  }
+};
+
+const boxArea = (b: Bounds) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+
 /**
  * Resolves a selector against a snapshot:
- * `@e12` · `id=submit` · `text=Continue` / `text~=Contin` · `label=Close` / `label~=…` · `540,1200` · bare words
- * (id, text or label, exact first, then contains). Several matches prefer a node of an alert or a sheet on top
- * (whatever matches behind it cannot be tapped), then interactive nodes, then reading order.
+ * `@e12` · `id=submit` · `text=Continue` / `text~=Contin` · `text~=/Order #\d+/` (a regular expression, any case) ·
+ * `label=Close` / `label~=…` · `540,1200` · bare words (id, text or label, exact first, then contains). Several
+ * matches prefer a node of an alert or a sheet on top (whatever matches behind it cannot be tapped), then interactive
+ * nodes, then reading order.
+ *
+ * After the base, in the brackets a line shows: states (`[on]`, `[off]`, `[checked]`, `[selected]`, `[focused]`,
+ * `[disabled]`, `[enabled]`) and the place among the matches in reading order (`[2]`). Then one relation to another
+ * selector: `in <selector>` (the match sharing the smallest container with it: a row's button by the row's text, or
+ * a control inside a list by the list's id), `below`, `above`, `left-of`, `right-of` (the nearest match on that side).
  */
 export const resolveTarget = (snap: Snapshot, selector: string): Target => {
   const sel = selector.trim();
   const point = /^(\d+)\s*,\s*(\d+)$/.exec(sel);
   if (point) return {x: Number(point[1]), y: Number(point[2])};
+  const best = pick(snap, sel);
+  return {node: best.n, index: best.i, ref: snap.refOf.get(best.i), ...centre(best.n.b)};
+};
+
+/** Every node a selector matches, best first; throws the "nothing matches" error when none does. */
+const pick = (snap: Snapshot, sel: string): {n: UiNode; i: number} => {
   if (/^@e\d+$/.test(sel)) {
     const i = snap.refs.get(sel);
     if (i === undefined) throw new Error(`unknown ref ${sel} — refs change after every snapshot; take a fresh one`);
-    const node = snap.nodes[i]!;
-    return {node, index: i, ref: sel, ...centre(node.b)};
+    return {n: snap.nodes[i]!, i};
   }
+  const parsed = parseSelector(sel);
+  if (!parsed.states.length && parsed.nth === undefined && !parsed.rel) return baseHits(snap, sel, sel)[0]!;
+  let hits: {n: UiNode; i: number}[];
+  try {
+    hits = baseHits(snap, parsed.base, sel);
+  } catch (e) {
+    // A text that ends in brackets or holds a relation word ("Inbox [2]") is still found as it is written.
+    try {
+      return baseHits(snap, sel, sel)[0]!;
+    } catch {
+      throw e;
+    }
+  }
+  const all = hits;
+  hits = hits.filter(h => parsed.states.every(st => hasState(h.n, st)));
+  if (parsed.rel) {
+    const {kind, to} = parsed.rel;
+    if (kind === 'in') {
+      const anchors = baseOrComposite(snap, to);
+      const ancestors = (i: number) => {
+        const out: number[] = [];
+        for (let k = i, guard = 0; k >= 0 && guard < 500; k = snap.nodes[k]!.p, guard++) out.push(k);
+        return out;
+      };
+      const scored = hits.flatMap(h => {
+        const mine = ancestors(h.i);
+        let best = Infinity;
+        for (const a of anchors) {
+          if (a === h.i) continue;
+          const theirs = new Set(ancestors(a));
+          const shared = mine.find(k => theirs.has(k));
+          if (shared !== undefined) best = Math.min(best, boxArea(snap.nodes[shared]!.b));
+        }
+        return Number.isFinite(best) ? [{...h, score: best}] : [];
+      });
+      hits = scored.sort((a, b) => a.score - b.score || a.i - b.i);
+    } else {
+      const anchor = pick(snap, to);
+      const a = anchor.n.b;
+      const c = centre(a);
+      const side = (b: Bounds) =>
+        kind === 'below' ? b[1] >= a[3] - 2 : kind === 'above' ? b[3] <= a[1] + 2 : kind === 'right-of' ? b[0] >= a[2] - 2 : b[2] <= a[0] + 2;
+      hits = hits
+        .filter(h => h.i !== anchor.i && side(h.n.b))
+        .map(h => {
+          const m = centre(h.n.b);
+          // Along the relation's axis counts once, across it twice: `right-of` prefers the same row.
+          const across = kind === 'below' || kind === 'above' ? Math.abs(m.x - c.x) : Math.abs(m.y - c.y);
+          const along = kind === 'below' || kind === 'above' ? Math.abs(m.y - c.y) : Math.abs(m.x - c.x);
+          return {...h, score: along + 2 * across};
+        })
+        .sort((x, y) => x.score - y.score);
+    }
+  } else if (parsed.nth !== undefined) {
+    hits.sort((a, b) => a.i - b.i);
+  }
+  if (parsed.nth !== undefined) hits = hits.slice(parsed.nth - 1, parsed.nth);
+  if (!hits.length) {
+    const why = parsed.rel ? ` ${parsed.rel.kind} ${parsed.rel.to}` : parsed.states.length ? ` [${parsed.states.join(' ')}]` : ` [${parsed.nth}]`;
+    const lines = all.slice(0, 3).map(h => snap.lines.find(l => l.startsWith(`${snap.refOf.get(h.i)} `)) ?? h.n.c);
+    throw new Error(`nothing matches "${sel}" — ${all.length === 1 ? '1 node matches' : `${all.length} nodes match`} "${parsed.base}", none${why}: ${lines.join('; ')}`);
+  }
+  return hits[0]!;
+};
+
+/** The indexes of every node a selector (a base or one with qualifiers) matches. */
+const baseOrComposite = (snap: Snapshot, sel: string): number[] => {
+  const parsed = parseSelector(sel);
+  if (!parsed.states.length && parsed.nth === undefined && !parsed.rel && !/^@e\d+$/.test(sel)) return baseHits(snap, sel, sel).map(h => h.i);
+  return [pick(snap, sel).i];
+};
+
+/** The nodes a base selector (no states, place or relation) matches, the best first. */
+const baseHits = (snap: Snapshot, sel: string, whole: string): {n: UiNode; i: number}[] => {
+  if (/^@e\d+$/.test(sel)) return [pick(snap, sel)];
   const m = /^(id|text|label)(~?=)(.*)$/s.exec(sel);
   // Lines show any run of whitespace (a no-break space too) as one space; selectors match what lines show.
   const lower = (s?: string) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -409,8 +556,10 @@ export const resolveTarget = (snap: Snapshot, selector: string): Target => {
   const quoted = (n: UiNode, i: number) => n.t ?? snap.shown?.get(i) ?? (interactive(n) ? n.d : undefined);
   if (m) {
     const [, field, op, raw] = m;
+    const re = op === '~=' ? regexOf(raw!) : undefined;
     const v = lower(raw!.replace(/^["']|["']$/g, ''));
-    const by = (get: (n: UiNode, i: number) => string) => (op === '=' ? (n: UiNode, i: number) => get(n, i) === v : (n: UiNode, i: number) => get(n, i).includes(v));
+    const by = (get: (n: UiNode, i: number) => string) =>
+      re ? (n: UiNode, i: number) => re.test(get(n, i)) : op === '=' ? (n: UiNode, i: number) => get(n, i) === v : (n: UiNode, i: number) => get(n, i).includes(v);
     match = by((n, i) => lower(field === 'id' ? n.id : field === 'text' ? quoted(n, i) : n.d));
     // An Apple runner reports an element's accessibility label as its text (a button or a static text has no
     // separate description; its value goes to the label slot): `label=` finds it there when no label matches.
@@ -429,7 +578,7 @@ export const resolveTarget = (snap: Snapshot, selector: string): Target => {
   const hits = snap.nodes.map((n, i) => ({n, i})).filter(({n, i}) => match(n, i) || alertButton(n, i));
   if (!hits.length) {
     const prompt = permissionPrompt(snap);
-    throw new Error(`nothing matches "${sel}"${prompt ? ` — a permission request is on top: "${prompt}"` : missHint(snap, sel)}`);
+    throw new Error(`nothing matches "${whole}"${prompt ? ` — a permission request is on top: "${prompt}"` : missHint(snap, sel)}`);
   }
   // Android lists a dialog's window first, so reading order already puts it ahead. An Apple runner lists an app's
   // alert after the screen it covers and the shell's alert after the app: a button there that repeats a row behind
@@ -443,9 +592,7 @@ export const resolveTarget = (snap: Snapshot, selector: string): Target => {
     }
     return false;
   };
-  hits.sort((a, b) => Number(onTop(b.i)) - Number(onTop(a.i)) || Number(interactive(b.n)) - Number(interactive(a.n)));
-  const best = hits[0]!;
-  return {node: best.n, index: best.i, ref: snap.refOf.get(best.i), ...centre(best.n.b)};
+  return hits.sort((a, b) => Number(onTop(b.i)) - Number(onTop(a.i)) || Number(interactive(b.n)) - Number(interactive(a.n)));
 };
 
 /**
@@ -799,6 +946,28 @@ export const selectorFor = (snap: Snapshot, index: number): string => {
   for (const j of descendants(kids, index)) {
     const m = snap.nodes[j]!;
     if (m.t && unique(o => o.t === m.t)) return `text=${JSON.stringify(m.t)}`;
+  }
+  // A text repeated on screen (the Add button of every row): narrowed by a unique text that shares the smallest
+  // container with it, then by its place among the matches; each proved against this screen.
+  const own = n.t ?? snap.shown?.get(index);
+  if (own) {
+    const base = `text=${JSON.stringify(own)}`;
+    const proved = (sel: string) => {
+      try {
+        return resolveTarget(snap, sel).index === index;
+      } catch {
+        return false;
+      }
+    };
+    for (let k = n.p, guard = 0; k >= 0 && guard < 50; k = snap.nodes[k]!.p, guard++) {
+      const near = descendants(kids, k).find(j => j !== index && !interactive(snap.nodes[j]!) && snap.nodes[j]!.t && snap.nodes[j]!.t !== own && unique(o => o.t === snap.nodes[j]!.t));
+      if (near === undefined) continue;
+      const sel = `${base} in text=${JSON.stringify(snap.nodes[near]!.t)}`;
+      if (proved(sel)) return sel;
+      break;
+    }
+    const place = snap.nodes.filter((m, j) => j < index && (m.t ?? snap.shown?.get(j)) === own).length + 1;
+    if (proved(`${base} [${place}]`)) return `${base} [${place}]`;
   }
   const c = centre(n.b);
   return `${c.x},${c.y}`;
