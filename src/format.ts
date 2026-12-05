@@ -617,7 +617,7 @@ export const formatResult = (method: string, r: unknown): string => {
         x.jsMs !== undefined ? `JS running at ${seconds(x.jsMs as number)}` : '',
         b ? `${b.kind} bundle ${(b.kb / 1024).toFixed(1)} MB in ${b.ms} ms${b.note ? `, ${b.note}` : ''}` : '',
       ].filter(Boolean);
-      return `${x.fronted ? 'brought' : 'opened'} ${x.target} ${x.fronted ? 'to the front' : 'on'} ${x.serial ?? x.udid}${parts.length ? ` (${parts.join(' · ')})` : ''}${x.fronted ? '\nnote: it was running and kept its state; relaunch=true starts it again' : ''}`;
+      return `${x.fronted ? 'brought' : 'opened'} ${x.target} ${x.fronted ? 'to the front on' : 'on'} ${x.serial ?? x.udid}${parts.length ? ` (${parts.join(' · ')})` : ''}${x.fronted ? '\nnote: it was running and kept its state; relaunch=true starts it again' : ''}`;
     }
     case 'screenshot':
       return `${x.file} (${Math.round((x.bytes as number) / 1024)} KB)`;
