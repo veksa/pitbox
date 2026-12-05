@@ -332,8 +332,9 @@ export class ServiceManager {
     if (target && !ended) {
       const left = Math.max(1000, (svc.startTimeout ?? 120) * 1000 - (Date.now() - t0));
       await Promise.race([exit, new Promise(r => setTimeout(r, left))]);
-      if (failedExit) return this.#failed(name, failedExit);
     }
+    // Also a command that failed between the probe's last look and now: its exit is not missed.
+    if (failedExit) return this.#failed(name, failedExit);
     return this.#set(name, {status: 'up', startMs: Date.now() - t0, detail: probe.detail});
   }
 
