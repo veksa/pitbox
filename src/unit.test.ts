@@ -350,6 +350,23 @@ describe('runner version', () => {
   });
 });
 
+describe('the apple runner version', () => {
+  it('goes up whenever the runner code changes, or a running runner keeps the old code', async () => {
+    // The host reuses a runner that is up (and one kept across a daemon restart) when its version matches:
+    // changed code under the same version never runs. The sources' hash (version line aside) is recorded with it.
+    const {RUNNER_VERSION} = await import('./drivers/apple/runner.ts');
+    const {createHash} = await import('node:crypto');
+    const dir = 'runners/apple/Runner';
+    const files = (fs.readdirSync(dir, {recursive: true}) as string[]).filter(f => fs.statSync(path.join(dir, f)).isFile()).sort();
+    const hash = createHash('sha256');
+    for (const f of files) hash.update(`${f.split(path.sep).join('/')}\n`).update(fs.readFileSync(path.join(dir, f), 'utf8').replace(/let runnerVersion = \d+/, 'let runnerVersion = N'));
+    expect(Number(/let runnerVersion = (\d+)/.exec(fs.readFileSync(path.join(dir, 'Commands.swift'), 'utf8'))?.[1])).toBe(RUNNER_VERSION);
+    const now = `${RUNNER_VERSION} ${hash.digest('hex')}`;
+    const recorded = fs.readFileSync('runners/apple/sources.sha256', 'utf8').trim();
+    expect(recorded, `the runner's sources changed: raise RUNNER_VERSION and runnerVersion, then write "${RUNNER_VERSION + (recorded.split(' ')[0] === String(RUNNER_VERSION) ? 1 : 0)} <hash>" to runners/apple/sources.sha256 (now: ${now})`).toBe(now);
+  });
+});
+
 describe('the apple runner tree', () => {
   it('turns frames into points only through the clamping helper', () => {
     // Int(_:) traps on an infinite or NaN edge, and the system shell reports such frames (lock-screen
