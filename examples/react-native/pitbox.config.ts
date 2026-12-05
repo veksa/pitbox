@@ -22,7 +22,7 @@ export default defineConfig({
   devserver: {
     adapter: 'metro',
     bytecode: true,
-    port: 8095,
+    port: 11710,
     // `dev embed`: the bundle into the app's assets, then a debug build that runs with no dev server.
     embed: {build: `cd android && ./gradlew assembleDebug -q -PreactNativeArchitectures=${process.arch === 'arm64' ? 'arm64-v8a' : 'x86_64'}`},
   },

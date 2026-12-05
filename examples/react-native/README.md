@@ -32,5 +32,5 @@ cd android && ./gradlew assembleDebug        # or let `yarn e2e` build it
 cd ../../.. && PITBOX_E2E_EXAMPLES=react-native yarn e2e
 ```
 
-The dev server runs on port 8095 (`devserver.port` in `pitbox.config.ts`), so the example does not collide with
-another project's bundler on the default 8081.
+The dev server runs on port 11710, its bundler on 11711 (`devserver.port` in `pitbox.config.ts`), so the example
+does not collide with another project's bundler on the default 8081.

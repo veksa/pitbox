@@ -1,7 +1,7 @@
 // Dev-server timing benchmark: how long a JS dev server (Metro, Re.Pack, …) takes to come up, to build the
 // first bundle, to serve it again, and to rebuild after an edit. Host-only — no device involved.
 //
-//   node bench/devserver.ts --cwd <app dir> --cmd "<start command>" --port 8081 \
+//   node bench/devserver.ts --cwd <app dir> --cmd "<start command>" --port 11711 \
 //     --bundle "/index.bundle?platform=android&dev=true" [--touch <file>] [--cache cold|warm] [--label name]
 //
 // --cache cold   gives the server a fresh, empty temp dir (TMP/TEMP/TMPDIR), so nothing is reused
@@ -32,7 +32,7 @@ const parseArgs = (argv: string[]): Args => {
     cwd: path.resolve(cwd),
     cmd,
     bundle,
-    port: Number(get('port') ?? 8081),
+    port: Number(get('port') ?? 11711),
     touch: get('touch'),
     cache: get('cache') === 'cold' ? 'cold' : 'warm',
     label: get('label') ?? 'run',

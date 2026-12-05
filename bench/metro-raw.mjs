@@ -1,12 +1,12 @@
 // Start Metro straight through its API with the project's own metro.config.js — no framework CLI in front.
 // Used by devserver.ts as --cmd to compare a bare Metro against the CLI that usually wraps it.
 //
-//   node <pitbox>/bench/metro-raw.mjs [port=8081]      (run from the app directory)
+//   node <pitbox>/bench/metro-raw.mjs [port=11711]      (run from the app directory)
 
 import {createRequire} from 'node:module';
 import path from 'node:path';
 
-const port = Number(process.argv[2] ?? 8081);
+const port = Number(process.argv[2] ?? 11711);
 const root = process.cwd();
 const require = createRequire(path.join(root, 'package.json'));
 const t0 = performance.now();

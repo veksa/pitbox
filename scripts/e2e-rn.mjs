@@ -126,7 +126,7 @@ export const rnChecks = ({rn, device, rnDir, platform}) => {
   const status = rn(['dev', 'status']);
   head(status.out, 2);
   const qr = rn(['qr']);
-  check('dev status and the connect QR', status.code === 0 && /devserver|metro|:8095/.test(status.out) && /qr image: .*\.png/.test(qr.out) && /8095/.test(qr.out));
+  check('dev status and the connect QR', status.code === 0 && /devserver|metro|:11710/.test(status.out) && /qr image: .*\.png/.test(qr.out) && /11710/.test(qr.out));
   const reload = rn(['dev', 'reload']);
   check('a reload reaches the app', /reload sent/.test(reload.out) && on(['wait', 'id=title', '--timeout', '30']).code === 0);
 
