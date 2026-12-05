@@ -451,6 +451,8 @@ export class Engine {
             await new Promise(r => setTimeout(r, Math.min(wait, end - Date.now())));
           }
         }
+        // A web page just loaded is still booting its app: a tap before its handlers are attached goes nowhere.
+        if (web) await ui!.command('settle', {}, 15_000).catch(() => undefined);
         const at = this.#launchedAt.get(id);
         if (at === undefined) return;
         this.#launchedAt.delete(id);

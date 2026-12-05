@@ -170,6 +170,16 @@ const coldNote = (c: NonNullable<ColdStart['pending']>, first?: Step) =>
 /** A step's argument that names something (a device, a window, a state): quotes are the flow's, not the name's. */
 const words = (a: string[]): string => a.map(unquote).join(' ');
 
+/**
+ * A press that changed nothing passed, but it may have passed the wrong way: the control took no tap, or the screen
+ * already showed what the next check looks for. Said in the run's notes, for `press?` too.
+ */
+const pressNote = (s: Step, r: {diff?: {changed: boolean}; note?: string} | undefined, notes: string[]) => {
+  const quiet = r?.diff && !r.diff.changed ? 'no change on screen' : undefined;
+  const note = [quiet, r?.note].filter(Boolean).join(' — ');
+  if (note) notes.push(`line ${s.line} (${s.text}): ${note}`);
+};
+
 const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, cold: ColdStart = {}): Promise<FlowTiming | void> => {
   const a = s.args;
   switch (s.cmd) {
@@ -235,11 +245,7 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
     case 'doubletap':
       {
         const r = await (await host.ui()).press(a.join(' '), s.cmd === 'press' ? 'tap' : s.cmd);
-        // A press that changed nothing passed, but it may have passed the wrong way: the control took no tap, or
-        // the screen already showed what the next check looks for.
-        const quiet = r?.diff && !r.diff.changed ? 'no change on screen' : undefined;
-        const note = [quiet, r?.note].filter(Boolean).join(' — ');
-        if (note) notes.push(`line ${s.line} (${s.text}): ${note}`);
+        pressNote(s, r, notes);
       }
       return;
     case 'press?': {
@@ -253,7 +259,7 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       } catch {
         return;
       }
-      await ui.press(selector, 'tap');
+      pressNote(s, await ui.press(selector, 'tap'), notes);
       return;
     }
     case 'fill':

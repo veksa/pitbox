@@ -46,6 +46,11 @@ window.seen = [];
 for (const t of ['touchstart','touchmove','touchend','click','contextmenu','mousedown']) document.getElementById('pad').addEventListener(t, e => { if (seen[seen.length-1] !== t) seen.push(t); });
 </script></body></html>`;
 
+// A sign-out button drawn before the app behind it has booted.
+const bootPage = `<!doctype html><title>Boot</title><button data-testid="out">Sign out</button><p data-testid="who">signed in</p>
+<script>const s = document.createElement('script'); s.src = '/boot.js'; document.head.appendChild(s);</script>`;
+const bootScript = `fetch('/session').then(() => { document.querySelector('[data-testid=out]').onclick = () => { document.querySelector('[data-testid=who]').textContent = 'signed out'; }; });`;
+
 let port = 0;
 let server: http.Server;
 let dir = '';
@@ -65,6 +70,12 @@ beforeAll(async () => {
     } else if (req.url === '/report.pdf') res.setHeader('content-type', 'application/pdf').setHeader('content-disposition', 'attachment; filename="report.pdf"').end('%PDF-1.4\n% a tiny file\n');
     else if (req.url === '/ask')
       res.end(`<!doctype html><title>Ask</title><button onclick="document.getElementById('out').textContent = 'said ' + confirm('Delete it?')">Delete</button><button onclick="document.getElementById('out').textContent = 'named ' + prompt('Name?')">Rename</button><p id="out" data-testid="out">-</p>`);
+    else if (req.url === '/boot')
+      // An app that draws its sign-out at once and makes it work only once its script has loaded and its session
+      // request answered, as a single-page app restoring a session does.
+      res.setHeader('content-type', 'text/html').end(bootPage);
+    else if (req.url === '/boot.js') setTimeout(() => res.setHeader('content-type', 'text/javascript').end(bootScript), 400);
+    else if (req.url === '/session') setTimeout(() => res.end('ok'), 300);
     else if (req.url === '/second') res.end('<!doctype html><title>Second</title><h2 data-testid="second">Second page</h2><button onclick="boom()">Break</button><button onclick="setTimeout(() => location.reload(), 30)">Reload</button>');
     else res.setHeader('content-type', 'text/html').end(page);
   });
@@ -249,6 +260,26 @@ describe('a web flow', () => {
       expect(formatResult('downloads', {serial: 'web:demo', root: '/p', dir: '/p/.pitbox/downloads/demo', waited: 1200, downloads: [{n: 1, name: 'a.pdf', url: 'http://x/a.pdf', at: 0, state: 'done', size: 2048, type: 'application/pdf', file: '/p/.pitbox/downloads/demo/a.pdf'}]})).toBe(
         'new download after 1.2s:\n✓ a.pdf · 2.0 KB · application/pdf · .pitbox/downloads/demo/a.pdf',
       );
+    } finally {
+      await e.stopAll();
+    }
+  });
+});
+
+describe('a press right after a page load', () => {
+  it('waits for the app on the page to boot, for press? as for press, and only skips a target that never shows', {timeout: 90_000}, async () => {
+    const {Engine} = await import('./daemon/engine.ts');
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-webboot-'));
+    fs.writeFileSync(path.join(project, 'pitbox.config.json'), JSON.stringify({web: {demo: {url: `http://127.0.0.1:${port}/boot`, viewport: '800x600'}}}));
+    const e = await Engine.create(path.join(project, 'pitbox.config.json'), undefined, {android: null, apple: null});
+    try {
+      for (const press of ['press?', 'press']) {
+        const r = (await e.methods.run({steps: `open!\n${press} text="Sign out"\nexpect text="signed out"`, device: 'web:demo'})) as {ok: boolean; failed?: unknown};
+        expect(r, press).toMatchObject({ok: true});
+      }
+      // An optional press whose target never shows passes without a tap.
+      const skipped = (await e.methods.run({steps: 'open!\npress? text="Delete account" 1\nexpect text="signed in"', device: 'web:demo'})) as {ok: boolean};
+      expect(skipped).toMatchObject({ok: true});
     } finally {
       await e.stopAll();
     }

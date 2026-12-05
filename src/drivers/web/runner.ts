@@ -68,6 +68,10 @@ export const consoleLevel = (type: string): WebConsoleEntry['l'] =>
 
 /** How many console entries a web app keeps. */
 const CONSOLE_KEEP = 1000;
+/** How long after a new document its first pointer action waits for the app on it to boot, and the caps on each wait. */
+const BOOT_WINDOW_MS = 10_000;
+const BOOT_LOAD_MS = 5000;
+const BOOT_NETWORK_MS = 2500;
 
 /** A downloaded file, saved into the project's state folder. */
 export type WebDownload = {n: number; name: string; url: string; at: number; state: 'saving' | 'done' | 'failed'; file?: string; size?: number; type?: string; ms?: number; error?: string};
@@ -412,6 +416,8 @@ export class WebRunner {
   /** How `alert`, `confirm`, `prompt` and `beforeunload` dialogs are answered, set at run time over the config's. */
   #dialogs?: WebDialogs;
   #touch?: {x: number; y: number};
+  /** When the page's current document was parsed, until the first pointer action waited for it to boot (`settle`). */
+  #loadedAt = 0;
   readonly #downloads: WebDownload[] = [];
   /** Downloads an answer has shown: `downloads wait` waits for one that is not. */
   #downloadsSeen = 0;
@@ -523,6 +529,8 @@ export class WebRunner {
     // A dialog blocks the page until it is answered; with no listener Playwright dismisses it unseen, so a confirm()
     // the flow meant to accept turns into a silent "cancel".
     page.on('dialog', (d: Pw) => void this.#answer(d));
+    // A new document (an open, a reload, a link): the app on it is still booting (see `settle`).
+    page.on('domcontentloaded', () => (this.#loadedAt = Date.now()));
     page.on('console', (m: Pw) => {
       const type = String(m.type());
       if (type === 'error') this.#event(m.text());
@@ -782,6 +790,21 @@ export class WebRunner {
         return {...this.viewport, density: 160 * this.#scale, sdk: 0};
       case 'tree':
         return (await evaluateAcrossNavigation(page, pageTree)) as Record<string, unknown>;
+      case 'settle': {
+        // A page answers from domcontentloaded on, but the app on it is still booting: its scripts and the requests
+        // they start (a session restored, a socket opened) attach the handlers its buttons need, and a tap meanwhile
+        // goes nowhere, though the button is drawn. The first pointer action after a new document waits for the
+        // load, the network to go quiet and the DOM to stand still — each bounded, so a page that polls costs a few
+        // seconds once, not every tap.
+        const at = this.#loadedAt;
+        if (!at || Date.now() - at > BOOT_WINDOW_MS) return {settled: false};
+        this.#loadedAt = 0;
+        const t0 = Date.now();
+        await page.waitForLoadState('load', {timeout: BOOT_LOAD_MS}).catch(() => undefined);
+        await page.waitForLoadState('networkidle', {timeout: BOOT_NETWORK_MS}).catch(() => undefined);
+        await page.evaluate(pageQuiet, {quiet: 200, timeout: 1500}).catch(() => undefined);
+        return {settled: true, ms: Date.now() - t0};
+      }
       case 'idle': {
         const quiet = Number(args.quiet ?? 300);
         const timeout = Number(args.timeout ?? 3000);

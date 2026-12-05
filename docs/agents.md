@@ -189,6 +189,11 @@ Many explorations at once, each finding proven before it is reported:
 `run` with flows. Give the page `data-testid`s the way an app gets `testID`s: they become `id=` selectors. A flow
 can mix devices — `device web:admin` … `device Pixel_8` — to act in a panel and check the phone.
 
+- **Right after a page loads** (`open`, `open!`, a link, a reload) the app on it is still booting: a button drawn
+  before its script attached the handler takes no click. The first pointer action after a new document (`press`,
+  `press?`, `fill`, `mouse`) waits for the page's load, its network to go quiet and the DOM to stand still, a few
+  seconds at most, once — no `wait 1s` after `open!`.
+
 - **A phone in the browser.** `settings emulate="iPhone 15"` (any Playwright device; or `size=390x844 density=3
   touch=true mobile=true`, `userAgent`, `dark`, `locale`) switches the page to that screen and input in place: a new
   browser context with the same cookies and storage, so a login stays, and the same page reloaded.
