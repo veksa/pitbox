@@ -6,6 +6,7 @@ import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {contextOptions, describeEmulation, fileType, keepsIndexedDb, presetName, WebError, WebRunner, webKey} from './drivers/web/runner.ts';
 import {webTouch} from './doctor/rules.ts';
 import {DeviceUi} from './ui/device.ts';
+import {resolveTarget} from './ui/snapshot.ts';
 import {formatResult} from './format.ts';
 import {freePort} from './util/net.ts';
 
@@ -61,7 +62,11 @@ let dir = '';
 beforeAll(async () => {
   port = await freePort();
   server = http.createServer((req, res) => {
-    if (req.url === '/later') setTimeout(() => res.end('Loaded later'), 1100);
+    if (req.url === '/framed')
+      res.setHeader('content-type', 'text/html').end(`<!doctype html><title>Pay</title><h1>Checkout</h1><div style="margin-top:40px"><iframe data-testid="card-frame" title="Card" src="http://localhost:${port}/card" style="width:400px;height:200px;border:5px solid #000;padding:3px"></iframe></div>`);
+    else if (req.url === '/card')
+      res.setHeader('content-type', 'text/html').end('<!doctype html><body style="margin:0"><input data-testid="card" placeholder="Card number"><button onclick="document.getElementById(\'ok\').textContent = \'card \' + document.querySelector(\'input\').value">Check</button><p id="ok"></p></body>');
+    else if (req.url === '/later') setTimeout(() => res.end('Loaded later'), 1100);
     else if (req.url?.startsWith('/hello')) {
       const name = new URL(req.url, 'http://x').searchParams.get('name');
       setTimeout(() => res.end(`Signed in as ${name}`), 200);
@@ -435,6 +440,26 @@ describe('web emulation', () => {
     expect((await runner.downloads({waitMs: 10_000, grep: 'csv'})).downloads[0]).toMatchObject({name: 'table.csv', type: 'text/csv', size: 7});
     const all = await runner.downloads();
     expect(all.downloads.map(d => path.basename(d.file!))).toEqual(['report.pdf', 'report-2.pdf', 'table.csv']);
+  });
+
+  it('reads, presses and types into a frame from another site, as part of the page', {timeout: 60_000}, async () => {
+    const framed = new WebRunner('framed', {url: `http://127.0.0.1:${port}/framed`, viewport: '800x600'}, dir, state());
+    const fui = new DeviceUi(framed, {}, {start: () => undefined, stop: () => undefined, since: () => []});
+    try {
+      await framed.goto();
+      await fui.wait('id=card', {timeoutMs: 10_000});
+      const snap = await fui.snapshot();
+      const card = snap.nodes[resolveTarget(snap, 'id=card').index!]!;
+      const frame = snap.nodes[resolveTarget(snap, 'id=card-frame').index!]!;
+      // Inside the frame's border and padding, in the page's coordinates.
+      expect(card.b[0]).toBe(frame.b[0] + 8);
+      expect(card.b[1]).toBe(frame.b[1] + 8);
+      await fui.fill('id=card', '4242 4242');
+      await fui.press('text=Check');
+      await fui.wait('text="card 4242 4242"', {timeoutMs: 5000});
+    } finally {
+      await fui.stop();
+    }
   });
 
   it('saves a popup\'s download, and never over a file an earlier browser left', {timeout: 60_000}, async () => {

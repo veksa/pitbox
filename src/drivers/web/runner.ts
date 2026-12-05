@@ -243,6 +243,76 @@ const evaluateAcrossNavigation = async <A, R>(page: Pw, fn: (arg: A) => R | Prom
   }
 };
 
+type PageTree = {windows: UiWindow[]; nodes: (UiNode & {fr?: number})[]};
+
+/** How deep frames inside frames are read. */
+const FRAME_DEPTH = 3;
+
+/**
+ * The page's tree with the documents of its frames in it (an embedded card form, a sign-in widget, a captcha): each
+ * frame's nodes under the frame's node, in the page's coordinates, cut to what of the frame is on screen.
+ */
+const withFrames = async (page: Pw, tree: PageTree): Promise<PageTree> => {
+  const vw = page.viewportSize()?.width ?? 1e9;
+  const vh = page.viewportSize()?.height ?? 1e9;
+  const add = async (frame: Pw, into: PageTree, depth: number) => {
+    for (const child of frame.childFrames() as Pw[]) {
+      try {
+        const el = await child.frameElement();
+        const place = (await el.evaluate((e: Element) => Array.from(e.ownerDocument.querySelectorAll('iframe,frame')).indexOf(e))) as number;
+        const host = into.nodes.findIndex(n => n.fr === place);
+        if (host < 0) continue;
+        const box = (await el.boundingBox()) as {x: number; y: number; width: number; height: number} | null;
+        if (!box) continue;
+        // The frame's document starts inside its border and padding.
+        const inset = (await el.evaluate((e: Element) => {
+          const st = getComputedStyle(e);
+          return [e.clientLeft + parseFloat(st.paddingLeft), e.clientTop + parseFloat(st.paddingTop)];
+        })) as [number, number];
+        const sub = (await child.evaluate(pageTree)) as PageTree;
+        if (depth < FRAME_DEPTH) await add(child, sub, depth + 1);
+        const ox = box.x + inset[0];
+        const oy = box.y + inset[1];
+        const cut = [Math.max(0, box.x), Math.max(0, box.y), Math.min(vw, box.x + box.width), Math.min(vh, box.y + box.height)];
+        const moved = new Map<number, number>();
+        sub.nodes.forEach((n, i) => {
+          const parent = n.p < 0 ? host : (moved.get(n.p) ?? host);
+          const b = [Math.max(cut[0]!, n.b[0] + ox), Math.max(cut[1]!, n.b[1] + oy), Math.min(cut[2]!, n.b[2] + ox), Math.min(cut[3]!, n.b[3] + oy)].map(Math.round) as UiNode['b'];
+          // Nothing of it in sight: its children hang from its parent.
+          if (b[2] <= b[0] || b[3] <= b[1]) {
+            moved.set(i, parent);
+            return;
+          }
+          moved.set(i, into.nodes.length);
+          into.nodes.push({...n, p: parent, w: 0, b});
+        });
+      } catch {
+        // A frame that went away while it was read.
+      }
+    }
+  };
+  if ((page.mainFrame().childFrames() as Pw[]).length) await add(page.mainFrame(), tree, 1);
+  for (const n of tree.nodes) delete n.fr;
+  return tree;
+};
+
+/** The frame whose document holds the keyboard focus: the page, or a frame inside it (a card number field). */
+const focusedFrame = async (page: Pw): Promise<Pw> => {
+  let frame = page.mainFrame();
+  for (let depth = 0; depth < FRAME_DEPTH; depth++) {
+    const inFrame = (await frame.evaluate(() => /^(IFRAME|FRAME)$/.test(document.activeElement?.tagName ?? '')).catch(() => false)) as boolean;
+    if (!inFrame) break;
+    let next: Pw | undefined;
+    for (const child of frame.childFrames() as Pw[]) {
+      const el = await child.frameElement().catch(() => undefined);
+      if (el && (await el.evaluate((e: Element) => e === e.ownerDocument.activeElement).catch(() => false))) next = child;
+    }
+    if (!next) break;
+    frame = next;
+  }
+  return frame;
+};
+
 function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
   const out: any[] = [];
   const index = new Map<Element, number>();
@@ -286,6 +356,15 @@ function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
     const label = clean(el.getAttribute('aria-label') ?? (tag === 'IMG' ? el.getAttribute('alt') : null) ?? el.getAttribute('title')) || fieldLabel;
     const interactive = clickable || editable || checkable || scrollable;
     let me = parent;
+    if (tag === 'IFRAME' || tag === 'FRAME') {
+      // Its document is read on its own and hung under this node (`withFrames`), found again by its place.
+      if (!onScreen) return;
+      const node: any = {p: parent, w: 0, c: 'View', b: [Math.round(Math.max(0, r.left)), Math.round(Math.max(0, r.top)), Math.round(Math.min(vw, r.right)), Math.round(Math.min(vh, r.bottom))], fr: Array.from(document.querySelectorAll('iframe,frame')).indexOf(el)};
+      if (testId || domId) node.id = testId || domId;
+      if (label) node.d = label;
+      out.push(node);
+      return;
+    }
     if (onScreen && (interactive || own || label || testId || (tag === 'IMG' && r.width >= 24))) {
       const c = editable ? 'EditText' : checkable ? 'CheckBox' : tag === 'SELECT' ? 'Select' : scrollable && !clickable ? 'ScrollView' : clickable ? 'Button' : tag === 'IMG' || tag === 'svg' || role === 'img' ? 'Image' : own ? 'TextView' : 'View';
       const node: any = {p: parent, w: 0, c, b: [Math.round(Math.max(0, r.left)), Math.round(Math.max(0, r.top)), Math.round(Math.min(vw, r.right)), Math.round(Math.min(vh, r.bottom))]};
@@ -856,7 +935,7 @@ export class WebRunner {
       case 'info':
         return {...this.viewport, density: 160 * this.#scale, sdk: 0};
       case 'tree':
-        return (await evaluateAcrossNavigation(page, pageTree)) as Record<string, unknown>;
+        return (await withFrames(page, (await evaluateAcrossNavigation(page, pageTree)) as PageTree)) as unknown as Record<string, unknown>;
       case 'settle': {
         // A page answers from domcontentloaded on, but the app on it is still booting: its scripts and the requests
         // they start (a session restored, a socket opened) attach the handlers its buttons need, and a tap meanwhile
@@ -955,7 +1034,7 @@ export class WebRunner {
         if (b) {
           await page.mouse.click((b[0]! + b[2]!) / 2, (b[1]! + b[3]!) / 2);
         }
-        const set = await page.evaluate(
+        const set = await (await focusedFrame(page)).evaluate(
           (a: {text: string; append: boolean}) => {
             const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | HTMLElement | null;
             if (!el) return false;
@@ -1040,7 +1119,7 @@ export class WebRunner {
         return {luma, diff, cols: 32, rows, grids};
       }
       case 'focus': {
-        const tree = (await evaluateAcrossNavigation(page, pageTree)) as {nodes: UiNode[]};
+        const tree = await withFrames(page, (await evaluateAcrossNavigation(page, pageTree)) as PageTree);
         const input = tree.nodes.find(x => (x.f ?? '').includes('F'));
         return input ? {input} : {};
       }
