@@ -65,6 +65,11 @@ export const rnChecks = ({rn, device, rnDir, platform}) => {
   head(budgets.out, 3);
   check('perf budgets in a flow', budgets.code === 0 && /perf: js \d+ms ✓/.test(budgets.out));
 
+  // A press of a row below the fold: the runners read only what is on the screen, so the press scrolls to it.
+  const below = on(['run', 'press-below']);
+  head(below.out, 2);
+  check('a press scrolls to a row below the fold', below.code === 0 && below.out.startsWith('✓') && /scrolled the list down/.test(below.out));
+
   if (platform === 'android') {
     const after = on(['run', 'press-after']);
     head(after.out, 2);

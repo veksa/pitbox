@@ -12,6 +12,7 @@ button that throws a JS error.
 |---|---|
 | `smoke` | the app starts on pitbox's dev server (bytecode once compiled), input, the stand, a tool, scrolling, a deep link, back |
 | `press-after` | Android: a press right after a fling reaches the row; an alert's buttons (one repeating the button behind it) are pressed once the alert has come in |
+| `press-below` | a press of a row further down the list than the screen shows scrolls the list to it, then taps it |
 | `js-error` | passes, and its verdict carries the JS error with its stack mapped to `App.tsx` |
 
 Push notifications: React Native Firebase on Android (with a placeholder `google-services.json`: no Firebase

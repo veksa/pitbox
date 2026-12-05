@@ -1,0 +1,6 @@
+# A press of a row further down the list than the screen shows: the runner reads only what is on the screen, so
+# the press scrolls the list to the row first, then taps it (iOS and Android).
+open!
+wait id=title 90
+press text="Row 30"
+expect text="Detail Row 30"

@@ -2045,6 +2045,60 @@ describe('a target its list has scrolled out of sight (an Apple runner gives who
   });
 });
 
+describe('a press of a control further down the list, not on the screen', () => {
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+  // A phone's list of 40 rows, 60 pt each; the runner reads only what is on the screen, as both runners do.
+  const phone = (opts: {list?: boolean} = {}) => {
+    const calls: string[] = [];
+    let offset = 0;
+    const end = 40 * 60 - 700;
+    return {
+      calls,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') calls.push(`tap ${args.x},${args.y}`);
+        if (cmd === 'swipe') {
+          calls.push('swipe');
+          offset = Math.max(0, Math.min(end, offset + Number(args.y1) - Number(args.y2)));
+        }
+        if (cmd === 'tree') {
+          const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 100, 400, 800], f: opts.list === false ? undefined : 's'};
+          const rows = Array.from({length: 40}, (_, i): UiNode => ({p: 0, w: 0, c: 'Button', b: [0, 100 + i * 60 - offset, 400, 160 + i * 60 - offset], t: `Row ${i + 1}`, f: 'c'}));
+          return {windows: app, nodes: [list, ...rows.filter(r => r.b[3] > 100 && r.b[1] < 800)]};
+        }
+        if (cmd === 'info') return {width: 400, height: 874, platform: 'ios'};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+  };
+
+  it('scrolls the list until it is in sight, taps it, and says so', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const r = phone();
+    const res = await new DeviceUi(r as never).press('text="Row 25"');
+    expect(r.calls.filter(c => c === 'swipe').length).toBeGreaterThan(1);
+    expect(r.calls.at(-1)).toMatch(/^tap 200,\d+$/);
+    const y = Number(r.calls.at(-1)!.split(',')[1]);
+    expect(y).toBeGreaterThan(100);
+    expect(y).toBeLessThan(800);
+    expect(res.note).toMatch(/scrolled the list down \d+ times to bring the target into view/);
+  });
+
+  it('fails naming how far it looked when the list holds no such control, and taps nothing', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const r = phone();
+    await expect(new DeviceUi(r as never).press('text="Row 99"')).rejects.toThrow(/^nothing matches "text="Row 99"" — not on the screen, and \d+ swipes down its list to the end and back up did not bring it/);
+    expect(r.calls.some(c => c.startsWith('tap'))).toBe(false);
+  });
+
+  it('does not swipe on a screen with no list', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const r = phone({list: false});
+    await expect(new DeviceUi(r as never).press('text="Row 25"')).rejects.toThrow(/^nothing matches "text="Row 25"" — and no list on the screen to scroll to it/);
+    expect(r.calls).toEqual([]);
+  });
+});
+
 describe('a press right after a scroll', () => {
   it('waits for the list to stop gliding before it taps', async () => {
     const {DeviceUi} = await import('./ui/device.ts');

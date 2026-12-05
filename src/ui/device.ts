@@ -34,6 +34,8 @@ const STILL_LOOK_MS = 150;
 const STILL_MS = 2500;
 /** How long after a scroll a press first makes sure the content has stopped moving. */
 const SCROLLED_MS = 4000;
+/** How many swipes each way a press looks down and up the screen's list for a target that is not on screen. */
+const SCROLL_FIND = 8;
 /** How long a button of the shell's alert that was pressed may stay on screen (its alert closing) before the press counts as dropped. */
 const ALERT_GONE_MS = 1000;
 /** Between two looks at a system alert's button before it is tapped, and how long it may take to stand still. */
@@ -454,8 +456,11 @@ export class DeviceUi {
   /** Text went into a field: a keyboard may still be on its way up. */
   #typed = false;
 
-  /** Resolves against the last snapshot for refs, against a fresh one for everything else. */
-  async #target(selector: string) {
+  /**
+   * Resolves against the last snapshot for refs, against a fresh one for everything else. With `scroll`, a target
+   * not on screen is looked for in the screen's list (`#scrollToFind`); `found` then says how it was brought in.
+   */
+  async #target(selector: string, opts: {scroll?: boolean} = {}): Promise<{snap: Snapshot; target: Target; found?: string}> {
     this.#asked = selector.trim();
     const ref = /^@e\d+$/.test(selector.trim());
     let snap = ref && this.last ? this.last : await this.snapshot();
@@ -500,7 +505,14 @@ export class DeviceUi {
             target = undefined;
           }
         }
-        if (!imeShown && !target) throw e;
+        if (!imeShown && !target) {
+          // A runner reads only what is on the screen (Android: visible to the user; iOS: frames on the screen), so
+          // a control further down a list is not in the tree at all: the list is scrolled to it, as a person would.
+          if (!opts.scroll || /^\d+,\d+$/.test(selector.trim())) throw e;
+          const found = await this.#scrollToFind(selector, snap);
+          if (!found.target) throw new Error(found.error ?? (e as Error).message);
+          return {snap: found.snap, target: found.target, found: found.how};
+        }
         if (target) {
           await this.#call('idle', {quiet: QUIET_MS, timeout: 1000}, 6000);
           const still = Date.now() + FOLLOW_MS;
@@ -633,7 +645,7 @@ export class DeviceUi {
       this.#scrolledAt = 0;
       await this.#untilStill(this.last ?? (await this.snapshot()));
     }
-    let {snap, target} = await this.#target(selector);
+    let {snap, target, found} = await this.#target(selector, {scroll: true});
     const area = await this.#tapArea();
     let at: {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true; edge?: true} = target.index !== undefined ? tapPoint(snap, target.index, area) : target;
     const hidden = () => !!at.coveredBy && at.x === target.x && at.y === target.y;
@@ -683,7 +695,7 @@ export class DeviceUi {
     const chosen = target.index !== undefined ? selectorFor(snap, target.index) : `${target.x},${target.y}`;
     this.record(`${kind === 'tap' ? 'press' : kind} ${chosen}`, chosen);
     let settled = await this.#settle(snap);
-    let note: string | undefined = [unhid, at.coveredBy ? (hidden() ? (at.guess ? `tapped the centre, which may be under ${at.coveredBy} (a guess from the tree's order, not its painting order)` : `the target is under ${at.coveredBy}: the tap went to it`) : `tapped ${at.x},${at.y}: the centre ${at.guess ? 'may be' : 'is'} under ${at.coveredBy}`) : undefined].filter(Boolean).join('; ') || undefined;
+    let note: string | undefined = [found, unhid, at.coveredBy ? (hidden() ? (at.guess ? `tapped the centre, which may be under ${at.coveredBy} (a guess from the tree's order, not its painting order)` : `the target is under ${at.coveredBy}: the tap went to it`) : `tapped ${at.x},${at.y}: the centre ${at.guess ? 'may be' : 'is'} under ${at.coveredBy}`) : undefined].filter(Boolean).join('; ') || undefined;
     // A control can close the keyboard itself and show what it did a moment later (a save that answers after
     // the screen settles): looked at once more before pressing again, so a control that got the tap is never
     // pressed twice (a message sent twice).
@@ -1104,6 +1116,41 @@ export class DeviceUi {
     this.record(`touch ${phase}${selector ? ` ${selector}` : ''}`);
     const settled = await this.#settle(before, 150, 800, 300);
     return {action: `touch ${phase}`, target, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0))};
+  }
+
+  /**
+   * A target not on screen, looked for in the screen's main list (`swipeArea`): down until it is in sight or the list
+   * stops moving, then back up. Only on a screen with a list in the app's window; at most SCROLL_FIND swipes each
+   * way. Fails naming how far it looked, with the closest controls of the screen it ends on.
+   */
+  async #scrollToFind(selector: string, start: Snapshot): Promise<{snap: Snapshot; target?: Target; how?: string; error?: string}> {
+    const miss = (snap: Snapshot, looked: string) => `nothing matches "${selector}" — ${looked}${missHint(snap, selector).replace(/^ — /, '; ')}`;
+    if (!start.nodes.some(n => (n.f ?? '').includes('s') && start.windows[n.w]?.type === 'app')) return {snap: start, error: miss(start, 'and no list on the screen to scroll to it')};
+    const area = await this.#tapArea();
+    let snap = start;
+    let swipes = 0;
+    for (const dir of ['down', 'up'] as const) {
+      let moved = 0;
+      for (let i = 0; i < SCROLL_FIND && !inSight(snap, selector, area); i++) {
+        const prev = snap.lines.join('\n');
+        await this.#call('swipe', await this.#dirCoords(dir === 'down' ? 'up' : 'down', snap), 12_000);
+        await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
+        swipes++;
+        snap = await this.snapshot();
+        if (snap.lines.join('\n') === prev) break;
+        moved++;
+      }
+      if (matches(snap, selector)) {
+        // A flung list still glides: the tap waits for it to stand still (see scrollUntil).
+        snap = await this.#untilStill(snap);
+        try {
+          return {snap, target: resolveTarget(snap, selector), how: `scrolled the list ${dir} ${moved === 1 ? 'once' : `${moved} times`} to bring the target into view`};
+        } catch {
+          // gone past while it glided: looked for the other way
+        }
+      }
+    }
+    return {snap, error: miss(snap, `not on the screen, and ${swipes} swipes down its list to the end and back up did not bring it`)};
   }
 
   /** Swipes in `direction` until `selector` is on screen or the content stops moving. */
