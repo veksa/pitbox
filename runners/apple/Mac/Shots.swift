@@ -40,7 +40,23 @@ enum Shots {
     guard p.terminationStatus == 0, let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
       throw RunnerError("could not take an image of the window (screencapture exited \(p.terminationStatus))\nhint: \(Host.screenHint())")
     }
+    // A window's image without its pixels comes back all black instead of failing (macOS withholds them from a
+    // process it does not let record the screen): said, not passed on as a screenshot or a visual baseline.
+    if allBlack(image) { throw RunnerError("the image of the window came back all black: macOS withheld its pixels\nhint: \(Host.screenHint()); then restart the pitbox daemon from it") }
     return image
+  }
+
+  /// Whether every pixel of an image, sampled on a 32×32 grid, is pure black. A real window always has some
+  /// lighter pixel (its title bar, a control's edge).
+  static func allBlack(_ cg: CGImage) -> Bool {
+    let n = 32
+    var px = [UInt8](repeating: 0, count: n * n * 4)
+    let drawn = px.withUnsafeMutableBytes { raw -> Bool in
+      guard let ctx = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+      ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+      return true
+    }
+    return drawn && !px.enumerated().contains { $0.offset % 4 != 3 && $0.element > 2 }
   }
 
   private static func grey(_ cg: CGImage, crop: CGRect? = nil, cols: Int, rows: Int, masks: [CGRect] = []) throws -> [UInt8] {
