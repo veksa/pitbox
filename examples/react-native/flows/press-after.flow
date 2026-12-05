@@ -1,0 +1,21 @@
+# Android: a press right after a fling reaches the row (not the list still gliding), and a dialog's buttons are
+# pressed once the dialog has come in, also the one that repeats the button behind it.
+open!
+wait id=title 90
+swipe down 60
+swipe 540,1500,540,1350 80
+press text="Row 9"
+expect text="Detail Row 9"
+key back
+swipe 540,1500,540,1200 60
+press text="Row 20"
+expect text="Detail Row 20"
+key back
+swipe down 60
+swipe down 60
+press id=remove
+press text=CANCEL
+expect text="kept"
+press id=remove
+press text=REMOVE
+expect text="removed"

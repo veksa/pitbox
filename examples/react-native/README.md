@@ -5,12 +5,13 @@ depends on pitbox (`link:../..`), so the connect library autolinks into its debu
 through the connect link, already pointed at the dev server, with no dev launcher.
 
 What it has: the same screen as the [native example](../android) — a field and a greeting, a request to the
-stand (`../stand/server.mjs`, port 4100), forty rows, a deep link `pitboxexample-rn://detail/<id>` — plus a
+stand (`../stand/server.mjs`, port 4100), forty rows (a press opens one), a deep link `pitboxexample-rn://detail/<id>` — plus a
 button that throws a JS error.
 
 | Flow | Checks |
 |---|---|
 | `smoke` | the app starts on pitbox's dev server (bytecode once compiled), input, the stand, a tool, scrolling, a deep link, back |
+| `press-after` | Android: a press right after a fling reaches the row; an alert's buttons (one repeating the button behind it) are pressed once the alert has come in |
 | `js-error` | passes, and its verdict carries the JS error with its stack mapped to `App.tsx` |
 
 Push notifications: React Native Firebase on Android (with a placeholder `google-services.json`: no Firebase

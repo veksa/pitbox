@@ -66,6 +66,9 @@ export const rnChecks = ({rn, device, rnDir, platform}) => {
   check('perf budgets in a flow', budgets.code === 0 && /perf: js \d+ms ✓/.test(budgets.out));
 
   if (platform === 'android') {
+    const after = on(['run', 'press-after']);
+    head(after.out, 2);
+    check('a press right after a fling and a dialog button', after.code === 0 && after.out.startsWith('✓'));
     // The platform trace over a scroll: the app's main thread and its render thread are in it.
     on(['perf', 'reset', 'trace']);
     on(['swipe', 'up']);

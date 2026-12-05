@@ -125,8 +125,9 @@ export default function App() {
             data={rows}
             keyExtractor={r => r}
             ListHeaderComponent={<Main onFetch={ask} response={response} push={push} />}
+            // A row opens its detail screen: a press right after a fling must reach the row, not stop the list.
             renderItem={({item}) => (
-              <Text style={styles.row} accessibilityLabel={item.toLowerCase()}>
+              <Text style={styles.row} accessibilityLabel={item.toLowerCase()} onPress={() => setDetail(item)}>
                 {item}
               </Text>
             )}
