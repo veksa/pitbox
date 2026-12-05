@@ -11,6 +11,8 @@ import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {backButton, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
+/** For a check that swallows a miss (a poll, a look again): the closest-nodes hint is for an error a person reads. */
+const QUIET = {hint: false} as const;
 /** How long a press that only closed the keyboard waits for a late effect before it presses again. */
 const LATE_EFFECT_MS = 600;
 /**
@@ -358,7 +360,7 @@ export class DeviceUi {
     const at = (s: Snapshot) => {
       if (!selector) return '';
       try {
-        const t = resolveTarget(s, selector);
+        const t = resolveTarget(s, selector, QUIET);
         return `${t.x},${t.y}`;
       } catch {
         return 'none';
@@ -522,7 +524,7 @@ export class DeviceUi {
           snap = await this.snapshot();
           imeShown = snap.windows.some(w => w.type === 'ime');
           try {
-            target = resolveTarget(snap, selector);
+            target = resolveTarget(snap, selector, QUIET);
           } catch {
             target = undefined;
           }
@@ -561,7 +563,7 @@ export class DeviceUi {
     if (covered && target && !ref) {
       ({snap, still} = await this.#keyboardStill(snap, selector));
       try {
-        target = resolveTarget(snap, selector);
+        target = resolveTarget(snap, selector, QUIET);
       } catch {
         target = undefined;
       }
@@ -578,7 +580,7 @@ export class DeviceUi {
         snap = await this.#untilStill(await this.snapshot());
         still = false;
         try {
-          target = resolveTarget(snap, selector);
+          target = resolveTarget(snap, selector, QUIET);
         } catch {
           target = undefined;
         }
@@ -748,7 +750,7 @@ export class DeviceUi {
       const closed = this.last;
       let again: ReturnType<typeof resolveTarget> | undefined;
       try {
-        again = resolveTarget(closed, selector);
+        again = resolveTarget(closed, selector, QUIET);
       } catch {
         again = undefined;
       }
@@ -811,7 +813,7 @@ export class DeviceUi {
       const next = await this.snapshot();
       let found: Target | undefined;
       try {
-        found = resolveTarget(next, selector);
+        found = resolveTarget(next, selector, QUIET);
       } catch {
         found = undefined;
       }
@@ -854,7 +856,7 @@ export class DeviceUi {
       // touch). Tapped once more where the field is now, then typed into.
       let again: ReturnType<typeof resolveTarget> | undefined;
       try {
-        again = resolveTarget(after, selector);
+        again = resolveTarget(after, selector, QUIET);
       } catch {
         again = undefined;
       }
@@ -869,7 +871,7 @@ export class DeviceUi {
       const now = await this.#hideKeyboard(selector);
       let node: UiNode | undefined;
       try {
-        node = resolveTarget(now, selector).node;
+        node = resolveTarget(now, selector, QUIET).node;
       } catch {
         node = undefined;
       }
@@ -886,7 +888,7 @@ export class DeviceUi {
     const astray = (s?: Snapshot) => {
       let node: UiNode | undefined;
       try {
-        node = s && resolveTarget(s, selector).node;
+        node = s && resolveTarget(s, selector, QUIET).node;
       } catch {
         node = undefined;
       }
@@ -1183,7 +1185,7 @@ export class DeviceUi {
         // A flung list still glides: the tap waits for it to stand still (see scrollUntil).
         snap = await this.#untilStill(snap);
         try {
-          return {snap, target: resolveTarget(snap, selector), how: `scrolled the list ${dir} ${moved === 1 ? 'once' : `${moved} times`} to bring the target into view`};
+          return {snap, target: resolveTarget(snap, selector, QUIET), how: `scrolled the list ${dir} ${moved === 1 ? 'once' : `${moved} times`} to bring the target into view`};
         } catch {
           // gone past while it glided: looked for the other way
         }

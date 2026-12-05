@@ -462,30 +462,37 @@ const boxArea = (b: Bounds) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1
  * selector: `in <selector>` (the match sharing the smallest container with it: a row's button by the row's text, or
  * a control inside a list by the list's id), `below`, `above`, `left-of`, `right-of` (the nearest match on that side).
  */
-export const resolveTarget = (snap: Snapshot, selector: string): Target => {
+export const resolveTarget = (snap: Snapshot, selector: string, opts: ResolveOptions = {}): Target => {
   const sel = selector.trim();
   const point = /^(\d+)\s*,\s*(\d+)$/.exec(sel);
   if (point) return {x: Number(point[1]), y: Number(point[2])};
-  const best = pick(snap, sel);
+  const best = pick(snap, sel, opts.hint !== false);
   return {node: best.n, index: best.i, ref: snap.refOf.get(best.i), ...centre(best.n.b)};
 };
 
+/**
+ * `hint: false`: a miss throws without the closest nodes on screen. Every check that only asks whether a selector
+ * matches (a wait's poll, a proof of a selector) passes it: the hint is for a person reading the error, it costs a
+ * look at every node, and a proof inside it must never compute another one.
+ */
+export type ResolveOptions = {hint?: boolean};
+
 /** Every node a selector matches, best first; throws the "nothing matches" error when none does. */
-const pick = (snap: Snapshot, sel: string): {n: UiNode; i: number} => {
+const pick = (snap: Snapshot, sel: string, hint = true): {n: UiNode; i: number} => {
   if (/^@e\d+$/.test(sel)) {
     const i = snap.refs.get(sel);
     if (i === undefined) throw new Error(`unknown ref ${sel} — refs change after every snapshot; take a fresh one`);
     return {n: snap.nodes[i]!, i};
   }
   const parsed = parseSelector(sel);
-  if (!parsed.states.length && parsed.nth === undefined && !parsed.rel) return baseHits(snap, sel, sel)[0]!;
+  if (!parsed.states.length && parsed.nth === undefined && !parsed.rel) return baseHits(snap, sel, sel, hint)[0]!;
   let hits: {n: UiNode; i: number}[];
   try {
-    hits = baseHits(snap, parsed.base, sel);
+    hits = baseHits(snap, parsed.base, sel, hint);
   } catch (e) {
     // A text that ends in brackets or holds a relation word ("Inbox [2]") is still found as it is written.
     try {
-      return baseHits(snap, sel, sel)[0]!;
+      return baseHits(snap, sel, sel, hint)[0]!;
     } catch {
       throw e;
     }
@@ -495,7 +502,7 @@ const pick = (snap: Snapshot, sel: string): {n: UiNode; i: number} => {
   if (parsed.rel) {
     const {kind, to} = parsed.rel;
     if (kind === 'in') {
-      const anchors = baseOrComposite(snap, to);
+      const anchors = baseOrComposite(snap, to, hint);
       const ancestors = (i: number) => {
         const out: number[] = [];
         for (let k = i, guard = 0; k >= 0 && guard < 500; k = snap.nodes[k]!.p, guard++) out.push(k);
@@ -514,7 +521,7 @@ const pick = (snap: Snapshot, sel: string): {n: UiNode; i: number} => {
       });
       hits = scored.sort((a, b) => a.score - b.score || a.i - b.i);
     } else {
-      const anchor = pick(snap, to);
+      const anchor = pick(snap, to, hint);
       const a = anchor.n.b;
       const c = centre(a);
       const side = (b: Bounds) =>
@@ -543,15 +550,15 @@ const pick = (snap: Snapshot, sel: string): {n: UiNode; i: number} => {
 };
 
 /** The indexes of every node a selector (a base or one with qualifiers) matches. */
-const baseOrComposite = (snap: Snapshot, sel: string): number[] => {
+const baseOrComposite = (snap: Snapshot, sel: string, hint: boolean): number[] => {
   const parsed = parseSelector(sel);
-  if (!parsed.states.length && parsed.nth === undefined && !parsed.rel && !/^@e\d+$/.test(sel)) return baseHits(snap, sel, sel).map(h => h.i);
-  return [pick(snap, sel).i];
+  if (!parsed.states.length && parsed.nth === undefined && !parsed.rel && !/^@e\d+$/.test(sel)) return baseHits(snap, sel, sel, hint).map(h => h.i);
+  return [pick(snap, sel, hint).i];
 };
 
 /** The nodes a base selector (no states, place or relation) matches, the best first. */
-const baseHits = (snap: Snapshot, sel: string, whole: string): {n: UiNode; i: number}[] => {
-  if (/^@e\d+$/.test(sel)) return [pick(snap, sel)];
+const baseHits = (snap: Snapshot, sel: string, whole: string, hint: boolean): {n: UiNode; i: number}[] => {
+  if (/^@e\d+$/.test(sel)) return [pick(snap, sel, hint)];
   const m = /^(id|text|label)(~?=)(.*)$/s.exec(sel);
   // Lines show any run of whitespace (a no-break space too) as one space; selectors match what lines show.
   const lower = (s?: string) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -589,7 +596,7 @@ const baseHits = (snap: Snapshot, sel: string, whole: string): {n: UiNode; i: nu
   const hits = snap.nodes.map((n, i) => ({n, i})).filter(({n, i}) => match(n, i) || alertButton(n, i));
   if (!hits.length) {
     const prompt = permissionPrompt(snap);
-    throw new Error(`nothing matches "${whole}"${prompt ? ` — a permission request is on top: "${prompt}"` : missHint(snap, sel)}`);
+    throw new Error(`nothing matches "${whole}"${prompt ? ` — a permission request is on top: "${prompt}"` : hint ? missHint(snap, sel) : ''}`);
   }
   // Android lists a dialog's window first, so reading order already puts it ahead. An Apple runner lists an app's
   // alert after the screen it covers and the shell's alert after the app: a button there that repeats a row behind
@@ -825,7 +832,7 @@ export const outFromUnder = (snap: Snapshot, index: number, cover: Bounds): {x1:
 export const inSight = (snap: Snapshot, selector: string, area?: TapArea): boolean => {
   let t: Target;
   try {
-    t = resolveTarget(snap, selector);
+    t = resolveTarget(snap, selector, {hint: false});
   } catch {
     return false;
   }
@@ -835,7 +842,7 @@ export const inSight = (snap: Snapshot, selector: string, area?: TapArea): boole
 /** Whether a selector currently matches anything. */
 export const matches = (snap: Snapshot, selector: string) => {
   try {
-    resolveTarget(snap, selector);
+    resolveTarget(snap, selector, {hint: false});
     return true;
   } catch {
     return false;
@@ -920,6 +927,20 @@ const composeWithoutIds = (snap: Snapshot): boolean => {
 
 /** The end of a "nothing matches" error: the closest nodes on screen, or why an id cannot be there at all. */
 export const missHint = (snap: Snapshot, selector: string): string => {
+  // A hint never computes another one: the proofs of its suggestions resolve selectors, and a miss among them
+  // asking for its own hint recursed over every similar node without end (the daemon stopped answering).
+  if (hinting) return '';
+  hinting = true;
+  try {
+    return hintFor(snap, selector);
+  } finally {
+    hinting = false;
+  }
+};
+
+let hinting = false;
+
+const hintFor = (snap: Snapshot, selector: string): string => {
   const parts: string[] = [];
   if (/^id~?=/.test(selector.trim()) && composeWithoutIds(snap)) {
     parts.push('this screen is Jetpack Compose and shows no ids: Compose reports a testTag as an id only under Modifier.semantics { testTagsAsResourceId = true } on a root composable');
@@ -948,7 +969,7 @@ export const outcomeStep = (before: Snapshot, after: Snapshot): string | undefin
       if (sel.startsWith('id=') && FRAMEWORK_IDS.has(sel.slice(3))) return false;
       // Proved against the screen it names: the selector finds this node and nothing in its place.
       try {
-        return resolveTarget(snap, sel).index === i;
+        return resolveTarget(snap, sel, {hint: false}).index === i;
       } catch {
         return false;
       }
@@ -986,7 +1007,7 @@ export const selectorFor = (snap: Snapshot, index: number): string => {
     const base = `text=${JSON.stringify(own)}`;
     const proved = (sel: string) => {
       try {
-        return resolveTarget(snap, sel).index === index;
+        return resolveTarget(snap, sel, {hint: false}).index === index;
       } catch {
         return false;
       }

@@ -237,6 +237,29 @@ describe('snapshot', () => {
     expect(() => resolveTarget(tagged, 'id=sign-in')).toThrow(/^nothing matches "id=sign-in" — closest: @e1 button "Sign in" #sign-in-button → id=sign-in-button$/);
   });
 
+  /** Two answers' worth of the same quick replies, each text on two lines: every selector made for one needs a proof. */
+  const repeatedReplies = (n: number) => {
+    const w: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const list: UiNode[] = [{p: -1, w: 0, c: 'Window', b: [0, 0, 400, 4000]}];
+    for (let copy = 0; copy < 2; copy++) {
+      const row = list.push({p: 0, w: 0, c: 'Other', b: [0, copy * 2000, 400, copy * 2000 + 1900]}) - 1;
+      for (let i = 0; i < n; i++) list.push({p: row, w: 0, c: 'Button', f: 'c', t: `🤷 Option ${i},\nnever studied it`, b: [0, copy * 2000 + i * 50, 400, copy * 2000 + i * 50 + 40]});
+    }
+    return buildSnapshot(w, list, {height: 4000});
+  };
+
+  it('names the closest controls in bounded time on a screen of many alike controls whose proofs need quoting', () => {
+    const replies = repeatedReplies(20);
+    const t0 = Date.now();
+    // Used to recurse without end: a proof of a suggestion missed, and its miss asked for a hint of its own.
+    expect(() => resolveTarget(replies, 'text="Option, never studied"')).toThrow(/^nothing matches "text="Option, never studied"" — closest: @e\d+ button "🤷 Option/);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it('misses without a hint when only asked whether a selector matches', () => {
+    expect(() => resolveTarget(snap, 'id=getStarted', {hint: false})).toThrow(/^nothing matches "id=getStarted"$/);
+  });
+
   it('records stable selectors: id, then unique text, then label', () => {
     expect(selectorFor(snap, 3)).toBe('id=get-started');
     expect(selectorFor(snap, 2)).toBe('text="Popular items"');
@@ -2475,4 +2498,44 @@ describe('a press right after a scroll', () => {
     expect(log).toHaveLength(1);
     expect(log[0]).toMatch(/while still$/);
   }, 20_000);
+});
+
+describe('a wait for a target among many alike controls', () => {
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+  /** Twenty quick replies shown twice (two answers), texts on two lines: what a chat with inline buttons shows. */
+  const replies = (extra: UiNode[] = []): UiNode[] => {
+    const list: UiNode[] = [{p: -1, w: 0, c: 'Window', b: [0, 0, 400, 4000]}];
+    for (let copy = 0; copy < 2; copy++) {
+      const row = list.push({p: 0, w: 0, c: 'Other', b: [0, copy * 2000, 400, copy * 2000 + 1900]}) - 1;
+      for (let i = 0; i < 20; i++) list.push({p: row, w: 0, c: 'Button', f: 'c', t: `🤷 Option ${i},\nnever studied it`, b: [0, copy * 2000 + i * 50, 400, copy * 2000 + i * 50 + 40]});
+    }
+    return [...list, ...extra];
+  };
+  const runner = (nodesAt: (read: number) => UiNode[]) => {
+    let reads = 0;
+    return {
+      reads: () => reads,
+      call: async (cmd: string) => {
+        if (cmd === 'tree') return {windows: app, nodes: nodesAt(++reads)};
+        if (cmd === 'info') return {width: 400, height: 4000, platform: 'ios'};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+  };
+
+  it('returns soon after the target shows, and a wait that runs out names the closest controls in bounded time', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const answer: UiNode = {p: 0, w: 0, c: 'StaticText', b: [0, 3950, 400, 3990], t: 'What do you want to learn?'};
+    const late = runner(read => (read > 4 ? replies([answer]) : replies()));
+    const t0 = Date.now();
+    await new DeviceUi(late as never).wait('text~=/want.to.learn/', {timeoutMs: 5000});
+    expect(late.reads()).toBe(5);
+    // Four polls of 300 ms; every poll of the old code computed a hint that never ended.
+    expect(Date.now() - t0).toBeLessThan(2500);
+    const never = runner(() => replies());
+    const t1 = Date.now();
+    await expect(new DeviceUi(never as never).wait('text="Option, never studied"', {timeoutMs: 600})).rejects.toThrow(/timed out after 1s waiting for "text="Option, never studied"" — closest: @e\d+ button "🤷 Option/);
+    expect(Date.now() - t1).toBeLessThan(3000);
+  }, 15_000);
 });

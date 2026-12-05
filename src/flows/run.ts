@@ -501,7 +501,7 @@ export const suggestFix = (step: Step, error: string, snap: Snapshot): string | 
   // Checked on the screen the flow stopped at, without acting: the new selector finds that control and no other
   // one before it (a case or spacing twin, an alert on top).
   try {
-    if (resolveTarget(snap, best.selector).index !== best.index) return undefined;
+    if (resolveTarget(snap, best.selector, {hint: false}).index !== best.index) return undefined;
   } catch {
     return undefined;
   }
