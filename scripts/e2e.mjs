@@ -28,7 +28,7 @@ const rnApk = path.join(rnDir, 'android', 'app', 'build', 'outputs', 'apk', 'deb
 
 /** What each kind runs in the native example; `fails` flows must fail, with the app's crash in the verdict. */
 const PLAN = {
-  phone: {flows: ['smoke', 'rotate'], fails: ['crash'], features: true},
+  phone: {flows: ['smoke', 'rotate', 'errors'], fails: ['crash'], features: true},
   foldable: {flows: ['smoke', 'fold', 'mouse', 'window'], fails: []},
   tablet: {flows: ['smoke', 'rotate', 'mouse', 'window'], fails: []},
   desktop: {flows: ['smoke', 'mouse', 'window'], fails: []},

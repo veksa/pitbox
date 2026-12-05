@@ -1,0 +1,10 @@
+# A field's error and a toast: what the accessibility tree does not list as nodes of their own.
+open!
+wait id=title 20
+fill id=name "R2D2"
+press id=greet
+expect text="Not greeted: letters only"
+expect text="Letters only"
+fill id=name "Ada"
+press id=greet
+expect text="Hello, Ada"

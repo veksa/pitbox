@@ -73,7 +73,9 @@ compact text.
 
 ## UI automation
 
-- **The screen as short lines with refs** (`@e3 button "Sign in"`), not a dump of the accessibility tree.
+- **The screen as short lines with refs** (`@e3 button "Sign in"`), not a dump of the accessibility tree. On Android a
+  field's error is on its line (`field "R2D2" error "Letters only"`) and a toast is read in a window of its own while it
+  shows (both found by `text=`); the nodes of a WebView's page count as on screen though Chromium says they are not.
 - **Actions that wait for the UI to settle** and answer with what changed: quiet for 120 ms, then followed until
   two reads agree with every node where it was (a sheet still sliding in is waited for). A screen that did not
   change is watched for 0.6 s after the input — from the end of the requests the action started, for apps on the

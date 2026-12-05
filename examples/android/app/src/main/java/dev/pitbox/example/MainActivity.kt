@@ -11,6 +11,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
@@ -57,6 +58,13 @@ class MainActivity : Activity() {
     val name = findViewById<EditText>(R.id.name)
     val greeting = findViewById<TextView>(R.id.greeting)
     findViewById<Button>(R.id.greet).setOnClickListener {
+      // A name with digits: the field shows an error and a toast says so, for checks on both.
+      if (name.text.any { it.isDigit() }) {
+        name.error = "Letters only"
+        Toast.makeText(this, "Not greeted: letters only", Toast.LENGTH_LONG).show()
+        return@setOnClickListener
+      }
+      name.error = null
       greeting.text = "Hello, ${name.text.ifBlank { "stranger" }}"
     }
 

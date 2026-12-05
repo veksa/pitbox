@@ -20,6 +20,8 @@ export type UiNode = {
   f?: string;
   /** Place in the window's painting, later on top (Android): follows elevation, unlike the tree's order. */
   z?: number;
+  /** The error a field shows ("Enter a valid email"), Android's `AccessibilityNodeInfo.getError`. */
+  er?: string;
 };
 
 export type UiWindow = {type: string; title: string; pkg: string};
@@ -195,6 +197,7 @@ const role = (n: UiNode): string => {
   if (has(n, 'e') || c.includes('edittext')) return 'field';
   if (has(n, 'x') || has(n, 'X') || /checkbox|switch|toggle|radio/.test(c)) return 'check';
   if (c === 'select') return 'select';
+  if (c === 'toast') return 'toast';
   if (c.includes('button')) return 'button';
   if (has(n, 's') || /scroll|recycler|listview|pager|gridview/.test(c)) return 'list';
   if (c.includes('image')) return has(n, 'c') ? 'button' : 'image';
@@ -348,6 +351,7 @@ export const buildSnapshot = (windows: UiWindow[], nodes: UiNode[], opts: Snapsh
     if (own) parts.push(JSON.stringify(clean(own)));
     if (n.d && n.d !== own) parts.push(`(${clean(n.d, 60)})`);
     if (!own && n.h) parts.push(`hint ${JSON.stringify(clean(n.h, 40))}`);
+    if (n.er) parts.push(`error ${JSON.stringify(clean(n.er, 60))}`);
     if (n.id) parts.push(`#${n.id}`);
     const flags = [scrolled.get(i), has(n, 'F') && 'focused', (has(n, 'X') || has(n, 'S')) && 'on', has(n, 'x') && !has(n, 'X') && 'off', has(n, 'd') && 'disabled', opts.height && n.b[1] >= opts.height && 'below'].filter(Boolean);
     if (flags.length) parts.push(`[${flags.join(' ')}]`);
@@ -562,6 +566,12 @@ const baseHits = (snap: Snapshot, sel: string, whole: string): {n: UiNode; i: nu
     const by = (get: (n: UiNode, i: number) => string) =>
       re ? (n: UiNode, i: number) => re.test(get(n, i)) : op === '=' ? (n: UiNode, i: number) => get(n, i) === v : (n: UiNode, i: number) => get(n, i).includes(v);
     match = by((n, i) => lower(field === 'id' ? n.id : field === 'text' ? quoted(n, i) : n.d));
+    // A field's error is text on screen too: `expect text~="valid email"` finds the field that shows it.
+    if (field === 'text') {
+      const own = match;
+      const err = by(n => lower(n.er));
+      match = (n, i) => own(n, i) || (!!n.er && err(n, i));
+    }
     // An Apple runner reports an element's accessibility label as its text (a button or a static text has no
     // separate description; its value goes to the label slot): `label=` finds it there when no label matches.
     if (field === 'label' && !snap.nodes.some(match)) match = by(n => lower(n.t));

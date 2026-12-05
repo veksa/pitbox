@@ -334,6 +334,20 @@ describe('runner version', () => {
     expect(Number(/versionCode = (\d+)/.exec(gradle)?.[1])).toBe(RUNNER_VERSION);
     expect(Number(/const val VERSION = (\d+)/.exec(kotlin)?.[1])).toBe(RUNNER_VERSION);
   });
+
+  it('goes up whenever the runner code changes, or devices keep the old runner', async () => {
+    // The host installs the runner only when the device's is older: changed code under the same version never
+    // reaches a device that has the runner. The sources' hash (version line aside) is recorded with the version.
+    const {RUNNER_VERSION} = await import('./drivers/android/runner.ts');
+    const {createHash} = await import('node:crypto');
+    const dir = 'runners/android/src';
+    const files = (fs.readdirSync(dir, {recursive: true}) as string[]).filter(f => fs.statSync(path.join(dir, f)).isFile()).sort();
+    const hash = createHash('sha256');
+    for (const f of files) hash.update(`${f.split(path.sep).join('/')}\n`).update(fs.readFileSync(path.join(dir, f), 'utf8').replace(/const val VERSION = \d+/, 'const val VERSION = N'));
+    const now = `${RUNNER_VERSION} ${hash.digest('hex')}`;
+    const recorded = fs.readFileSync('runners/android/sources.sha256', 'utf8').trim();
+    expect(recorded, `the runner's sources changed: raise RUNNER_VERSION, versionCode and BuildInfo.VERSION, run yarn build-runner, then write "${RUNNER_VERSION + (recorded.split(' ')[0] === String(RUNNER_VERSION) ? 1 : 0)} <hash>" to runners/android/sources.sha256 (now: ${now})`).toBe(now);
+  });
 });
 
 describe('the apple runner tree', () => {

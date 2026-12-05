@@ -118,6 +118,18 @@ describe('snapshot', () => {
     expect(selectorFor(list, 3)).toBe('text="Add" in text="Chair"');
   });
 
+  it("shows a field's error on its line and finds the field by it, and a toast in a window of its own", () => {
+    const w: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'toast', title: '', pkg: 'com.example.app'}];
+    const snap = buildSnapshot(w, [
+      {p: -1, w: 0, c: 'EditText', b: [0, 0, 400, 80], id: 'name', t: 'R2D2', er: 'Letters only', f: 'cfe'},
+      {p: -1, w: 1, c: 'Toast', b: [40, 800, 360, 880], t: 'Not greeted'},
+    ]);
+    expect(snap.lines).toEqual(['@e1 field "R2D2" error "Letters only" #name', '— toast', '@e2 toast "Not greeted"']);
+    expect(resolveTarget(snap, 'text="Letters only"').index).toBe(0);
+    expect(resolveTarget(snap, 'text~=letters').index).toBe(0);
+    expect(resolveTarget(snap, 'text="Not greeted"').index).toBe(1);
+  });
+
   it('resolves refs, ids, text, labels, words and points', () => {
     expect(resolveTarget(snap, '@e2')).toMatchObject({x: 540, y: 2060});
     expect(resolveTarget(snap, 'id=get-started')).toMatchObject({x: 540, y: 2060});

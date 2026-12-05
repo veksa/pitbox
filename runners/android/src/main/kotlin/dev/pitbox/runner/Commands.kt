@@ -13,6 +13,7 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONArray
@@ -30,7 +31,23 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
       AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
       AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
     ui.serviceInfo = info
+    // A toast is drawn in a window the accessibility tree never lists: its text comes only as an event, kept here
+    // and shown in the next trees for as long as a long toast stays.
+    ui.setOnAccessibilityEventListener { e ->
+      if (e.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && e.className?.toString()?.contains("Toast") == true) {
+        val text = e.text.joinToString(" ") { it.toString() }.trim()
+        if (text.isNotEmpty()) {
+          toast = text
+          toastPkg = e.packageName?.toString() ?: ""
+          toastAt = SystemClock.uptimeMillis()
+        }
+      }
+    }
   }
+
+  @Volatile private var toast: String? = null
+  @Volatile private var toastPkg = ""
+  @Volatile private var toastAt = 0L
 
   fun run(cmd: String, req: JSONObject): JSONObject = when (cmd) {
     "ping" -> JSONObject().put("version", BuildInfo.VERSION).put("sdk", Build.VERSION.SDK_INT)
@@ -104,6 +121,8 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
   }
 
   private companion object {
+    /** How long a toast stays on screen at most (LENGTH_LONG). */
+    const val TOAST_MS = 3500L
     val PREFETCH = AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID or AccessibilityNodeInfo.FLAG_PREFETCH_SIBLINGS or AccessibilityNodeInfo.FLAG_PREFETCH_ANCESTORS or AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE
     /** A child that is not cached yet comes with the next batch of its subtree, fetched the same way. */
     val CHILD_PREFETCH = AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID or AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE
@@ -145,7 +164,17 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
     val paint = ArrayList<String>()
     roots().forEachIndexed { wi, (root, w) ->
       windows.put(JSONObject().put("type", windowType(w)).put("title", w?.title?.toString() ?: "").put("pkg", root.packageName?.toString() ?: ""))
-      walk(root, -1, wi, all, nodes, 0, "", paint)
+      walk(root, -1, wi, all, nodes, 0, "", paint, false)
+    }
+    // A toast still on screen (a long one lasts 3.5 s): a window of its own after the others, with its text where
+    // toasts go, near the bottom. Never tapped (it takes no touch), only read and waited for.
+    val t = toast
+    if (t != null && SystemClock.uptimeMillis() - toastAt < TOAST_MS) {
+      val m = instrumentation.context.resources.displayMetrics
+      windows.put(JSONObject().put("type", "toast").put("title", "").put("pkg", toastPkg))
+      nodes.put(JSONObject().put("p", -1).put("w", windows.length() - 1).put("c", "Toast").put("t", t)
+        .put("b", JSONArray().put(m.widthPixels / 10).put(m.heightPixels * 8 / 10).put(m.widthPixels * 9 / 10).put(m.heightPixels * 88 / 100)))
+      paint.add("~")
     }
     // "z": the node's place in its window's painting, later on top. Siblings paint in drawing order, which follows
     // elevation and differs from the order of the tree (a floating button early in the tree is drawn last).
@@ -154,10 +183,17 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
     return JSONObject().put("windows", windows).put("nodes", nodes)
   }
 
-  private fun walk(n: AccessibilityNodeInfo, parent: Int, window: Int, all: Boolean, out: JSONArray, depth: Int, key: String, paint: MutableList<String>) {
+  private fun walk(n: AccessibilityNodeInfo, parent: Int, window: Int, all: Boolean, out: JSONArray, depth: Int, key: String, paint: MutableList<String>, inWeb: Boolean) {
     if (depth > 80) return
     var index = parent
-    if (n.isVisibleToUser) {
+    // Chromium reports the nodes of a WebView's page as not visible to the user on many versions though they are on
+    // screen: inside a WebView a node counts as visible when its bounds are on the screen.
+    val web = inWeb || n.className?.toString() == "android.webkit.WebView"
+    val onScreen = n.isVisibleToUser || (inWeb && Rect().also { n.getBoundsInScreen(it) }.let { r ->
+      val m = instrumentation.context.resources.displayMetrics
+      r.width() > 0 && r.height() > 0 && r.right > 0 && r.bottom > 0 && r.left < m.widthPixels && r.top < m.heightPixels
+    })
+    if (onScreen) {
       val text = n.text?.toString()
       val desc = n.contentDescription?.toString()
       val id = n.viewIdResourceName
@@ -172,6 +208,9 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
         if (!desc.isNullOrEmpty()) o.put("d", desc)
         val hint = if (Build.VERSION.SDK_INT >= 26) n.hintText?.toString() else null
         if (!hint.isNullOrEmpty() && hint != text) o.put("h", hint)
+        // A field's error ("Enter a valid email"), shown by the field itself rather than as a node of its own.
+        val error = n.error?.toString()
+        if (!error.isNullOrEmpty()) o.put("er", error)
         val f = StringBuilder()
         if (n.isClickable) f.append('c')
         if (n.isLongClickable) f.append('l')
@@ -194,7 +233,7 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
       val child = childOf(n, i) ?: continue
       // A parent paints before its children; fixed-width parts keep the string order numeric.
       val z = if (Build.VERSION.SDK_INT >= 24) child.drawingOrder else 0
-      walk(child, index, window, all, out, depth + 1, "$key${"%05d%05d".format(z, i)}", paint)
+      walk(child, index, window, all, out, depth + 1, "$key${"%05d%05d".format(z, i)}", paint, web)
     }
   }
 
@@ -610,5 +649,5 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
 }
 
 object BuildInfo {
-  const val VERSION = 22
+  const val VERSION = 23
 }
