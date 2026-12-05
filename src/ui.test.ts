@@ -707,6 +707,14 @@ describe('a tap at a point', () => {
     expect(formatResult('uiShot', small)).toMatch(/press takes x,y on the 384×384 screen: image x,y × 2\.494/);
     fs.rmSync(path.dirname(file), {recursive: true});
   });
+
+  it('takes a watch for a small, nearly square screen, not a phone measured in points', async () => {
+    const {watchScreen} = await import('./ui/device.ts');
+    expect(watchScreen({width: 454, height: 454})).toBe(true);
+    expect(watchScreen({width: 205, height: 251})).toBe(true);
+    expect(watchScreen({width: 390, height: 844})).toBe(false);
+    expect(watchScreen({width: 1080, height: 2424})).toBe(false);
+  });
 });
 
 describe('a link into the app', () => {

@@ -49,8 +49,11 @@ const sameScreen = (a: Snapshot, b: Snapshot) =>
 export const visualResize = (base: {width: number; height: number}, cur: {width: number; height: number}): string | undefined =>
   Math.abs(cur.width - base.width) > base.width / 10 || Math.abs(cur.height - base.height) > base.height / 10 ? `${base.width}×${base.height} → ${cur.width}×${cur.height}` : undefined;
 
-/** A screen whose short side is below this (in press coordinates) is a watch's: its screenshot is not downscaled. */
-const SMALL_SCREEN = 500;
+/**
+ * A watch's screen, whose screenshot is not downscaled: small and nearly square. Size alone does not tell it apart,
+ * as press coordinates are pixels on Android (a watch about 450 wide) and points on Apple (an iPhone 390 wide).
+ */
+export const watchScreen = (s: {width: number; height: number}) => Math.min(s.width, s.height) < 500 && Math.max(s.width, s.height) < Math.min(s.width, s.height) * 1.4;
 
 export type ActResult = {action: string; target?: string; /** An image of the screen taken during the action (a held swipe). */ shot?: string; /** The flow step that repeats the action, when it differs from what the action was given. */ step?: string; /** A hint when the action did something unexpected. */ note?: string; diff: SnapshotDiff; idle: boolean; ms: number; trace?: string; phases?: Record<string, number>; crashes?: AppEvent[]};
 
@@ -1435,7 +1438,7 @@ export class DeviceUi {
    */
   async screenshot(file: string, scale?: number, quality = 70, opts: {marks?: boolean} = {}): Promise<{file: string; width: number; height: number; kb: number; screen?: {width: number; height: number}; toScreen?: number; marks?: number}> {
     const size = await this.size().catch(() => undefined);
-    const s = scale ?? (size && Math.min(size.width, size.height) < SMALL_SCREEN ? 1 : 0.4);
+    const s = scale ?? (size && watchScreen(size) ? 1 : 0.4);
     // With marks, each ref of the snapshot is framed and labelled on the image by the runner (set-of-marks).
     const marks = opts.marks ? marksFor(await this.snapshot(), size?.width ?? Infinity, size?.height ?? Infinity) : undefined;
     const r = await this.#call<{jpeg: string; width: number; height: number; marked?: number}>('screenshot', {scale: s, quality, ...(marks ? {marks} : {})}, 20_000);
