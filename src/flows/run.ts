@@ -4,7 +4,7 @@
 import type {DeviceUi, Spent, Tally} from '../ui/device.ts';
 import {closest, matches, resolveTarget, type Snapshot} from '../ui/snapshot.ts';
 import {checkBudgets, parseBudget, type PerfData} from './budget.ts';
-import {fillValues, kvArgs, parseFlow, setsValue, unquote, validateFlow, type Platform, type Step} from './flow.ts';
+import {fillValues, kvArgs, parseFlow, parseSwipe, setsValue, unquote, validateFlow, type Platform, type Step} from './flow.ts';
 import {clipMiddle, seconds as fmtSeconds} from '../util/text.ts';
 
 export type FlowHost = {
@@ -283,15 +283,15 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       await (await host.ui()).touch(a[0] as 'down' | 'move' | 'up', a.slice(1).join(' ') || undefined);
       return;
     case 'swipe': {
-      // `hold=<ms>`: the finger stays down at the end and the screen is taken meanwhile (saved with the run's shots).
-      // `in <selector>`: inside the list it names, not the screen's main one.
-      const held = a.find(x => /^hold=\d+$/.test(x));
-      let b = a.filter(x => x !== held);
-      const ms = b.length > 1 && /^\d+$/.test(b[b.length - 1]!) ? Number(b[b.length - 1]) : 300;
-      if (b.length > 1 && /^\d+$/.test(b[b.length - 1]!)) b = b.slice(0, -1);
-      const within = b[1] === 'in' ? b.slice(2).join(' ') : undefined;
-      const hold = held ? Number(held.slice(5)) : 0;
-      const r = await (await host.ui()).swipe(b[0]!, ms, {...(hold ? {hold, shot: host.shotFile(`held-line-${s.line}`)} : {}), ...(within ? {within} : {})});
+      // The finger's direction. `hold=<ms>`: the finger stays down at the end and the screen is taken meanwhile
+      // (saved with the run's shots). `in <selector>`: inside the list it names, not the screen's main one.
+      // `until <selector>`: swiped so until the target is in sight (`swipe up until X` is `scroll down until X`).
+      const w = parseSwipe(a);
+      if (w.until) {
+        await (await host.ui()).swipeUntil(w.spec, w.until, 25, w.within);
+        return;
+      }
+      const r = await (await host.ui()).swipe(w.spec, w.ms, {...(w.hold ? {hold: w.hold, shot: host.shotFile(`held-line-${s.line}`)} : {}), ...(w.within ? {within: w.within} : {})});
       if (r.shot) notes.push(`line ${s.line} (${s.text}): shot while held: ${r.shot}`);
       return;
     }

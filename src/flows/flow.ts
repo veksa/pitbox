@@ -9,7 +9,8 @@
 //   fill id=email "a@example.test"
 //   type " more text"
 //   key back | key down down center
-//   swipe up [ms] | swipe 540,1800,540,600 [ms]
+//   swipe up [ms] | swipe 540,1800,540,600 [ms]    (the finger's direction: swipe up shows what is below)
+//   swipe up until text="Popular items"          (= scroll down until …: the MCP tool's swipe with until)
 //   touch down id=seek | touch move 900,1500 | touch up    (a finger held across steps)
 //   scroll down until text="Popular items" | scroll right in id=carousel until text="Lamp" | swipe left in id=carousel
 //   wait text="Home" [seconds] | wait gone id=spinner [seconds] | wait 5s (a plain pause)
@@ -175,6 +176,41 @@ export const parseFlow = (source: string, params: Record<string, string> = {}): 
   });
 };
 
+const DIRECTIONS = ['up', 'down', 'left', 'right'];
+const SWIPE_USAGE = 'swipe up|down|left|right [in <selector>] [ms] · swipe <direction> [in <selector>] until <selector> · swipe x1,y1,x2,y2 [ms] [hold=<ms>]';
+
+/** A `swipe` step's parts. The direction is the finger's: `swipe up` moves the content up and shows what is below. */
+export type SwipeStep = {spec: string; ms: number; hold: number; within?: string; until?: string};
+
+/**
+ * Reads a `swipe` step; anything it does not know fails, so a step written for another tool (`swipe down until …`
+ * with no direction, `swipe up fast`) is refused before the run instead of swiping once and passing.
+ */
+export const parseSwipe = (args: string[]): SwipeStep => {
+  const [spec = '', ...rest] = args;
+  const isDir = DIRECTIONS.includes(spec);
+  if (!isDir && !/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/.test(spec)) throw new Error(`${SWIPE_USAGE}; not "${spec}"`);
+  const u = rest.indexOf('until');
+  if (u >= 0) {
+    const until = rest.slice(u + 1).join(' ');
+    const head = rest.slice(0, u);
+    if (!isDir) throw new Error(`swipe … until takes a direction, not points: ${SWIPE_USAGE}`);
+    if (!until) throw new Error(`swipe ${spec} until needs a selector: ${SWIPE_USAGE}`);
+    if (head.length && (head[0] !== 'in' || head.length < 2)) throw new Error(`unexpected "${head.join(' ')}" before until: ${SWIPE_USAGE}`);
+    return {spec, ms: 300, hold: 0, until, ...(head.length ? {within: head.slice(1).join(' ')} : {})};
+  }
+  const held = rest.filter(x => /^hold=\d+$/.test(x));
+  if (held.length > 1) throw new Error(`one hold=<ms>, not ${held.length}`);
+  let b = rest.filter(x => !held.includes(x));
+  let ms = 300;
+  if (b.length && /^\d+$/.test(b[b.length - 1]!)) {
+    ms = Number(b[b.length - 1]);
+    b = b.slice(0, -1);
+  }
+  if (b.length && (!isDir || b[0] !== 'in' || b.length < 2)) throw new Error(`unexpected "${b.join(' ')}": ${SWIPE_USAGE}`);
+  return {spec, ms, hold: held.length ? Number(held[0]!.slice(5)) : 0, ...(b.length ? {within: b.slice(1).join(' ')} : {})};
+};
+
 export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'location', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
 
 /** Static check before running: unknown commands and missing arguments fail with the line, not mid-run. */
@@ -195,7 +231,6 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'doubletap':
       case 'type':
       case 'key':
-      case 'swipe':
       case 'touch':
       case 'state':
       case 'device':
@@ -230,6 +265,13 @@ export const validateFlow = (steps: Step[]): string[] => {
         break;
       case 'press?':
         need(1);
+        break;
+      case 'swipe':
+        try {
+          parseSwipe(s.args);
+        } catch (e) {
+          errors.push(`line ${s.line}: ${(e as Error).message}`);
+        }
         break;
       case 'retry': {
         // `retry <times> <step>`: the step again on failure, up to that many times in all.

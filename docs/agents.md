@@ -42,7 +42,8 @@ server keeps its own footprint small: frequent actions have a tool each, rarer o
 - **Jump, do not walk:** `goto route=…` opens a screen by deep link; `as user=…` signs in;
   `state action=restore name=…` brings back a saved device + backend state in seconds.
 - **Gestures:** `touch` holds a finger across calls (inspect a scrubber while it is held); `swipe` takes a
-  duration for velocity, and with `until` scrolls to a target; `swipe hold=<ms>` keeps the finger down at the end
+  duration for velocity, and with `until` swipes on until a target shows; its direction is the finger's, with
+  `until` too (`swipe direction=up` shows what is below, as a flow's `swipe up`; a flow's `scroll down` is the same); `swipe hold=<ms>` keeps the finger down at the end
   and takes the screen meanwhile (the answer adds one line, the image's path); `press kind=doubletap` is a real
   double tap.
 - **Apple simulators:** the same tools. `device` takes a simulator name or udid, `install` a `.app` from a

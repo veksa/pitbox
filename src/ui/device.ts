@@ -1175,7 +1175,6 @@ export class DeviceUi {
     return {snap, error: miss(snap, `not on the screen, and ${swipes} swipes down its list to the end and back up did not bring it`)};
   }
 
-  /** Swipes in `direction` until `selector` is on screen or the content stops moving. */
   /**
    * Where a directional swipe runs: inside the scroller a selector names (the nearest one around its target, or the
    * target itself), cut to the screen and above the keyboard; the screen's main scroller without one.
@@ -1193,12 +1192,31 @@ export class DeviceUi {
     return area;
   }
 
+  /**
+   * Scrolls the content in `direction` (down shows what is below, as a mouse wheel turned down does: the finger goes
+   * up) until `selector` is in sight or the content stops moving.
+   */
   async scrollUntil(direction: string, selector: string, max = 25, within?: string): Promise<ActResult> {
+    const swipeDir = {down: 'up', up: 'down', left: 'right', right: 'left'}[direction];
+    if (!swipeDir) throw new Error(`scroll up|down|left|right until <selector>, not "${direction}"`);
+    return this.#seek(swipeDir, direction, selector, max, within);
+  }
+
+  /**
+   * Swipes the finger in `direction`, as `swipe` does (up moves the content up and shows what is below), until
+   * `selector` is in sight or the content stops moving: `swipe up until X` is `scroll down until X`.
+   */
+  async swipeUntil(direction: string, selector: string, max = 25, within?: string): Promise<ActResult> {
+    const scrollDir = {up: 'down', down: 'up', left: 'right', right: 'left'}[direction];
+    if (!scrollDir) throw new Error(`swipe up|down|left|right until <selector>, not "${direction}"`);
+    return this.#seek(direction, scrollDir, selector, max, within);
+  }
+
+  async #seek(swipeDir: string, direction: string, selector: string, max: number, within?: string): Promise<ActResult> {
     const t0 = Date.now();
     const start = this.last;
     let snap = await this.snapshot();
     this.#front(snap);
-    const swipeDir = {down: 'up', up: 'down', left: 'right', right: 'left'}[direction] ?? direction;
     // On until the target can take a tap: one whose top edge peeks above the home indicator or out from under a
     // tab bar is on the screen, but a press of its centre would land off it or on the bar.
     const area = await this.#tapArea();
@@ -1209,13 +1227,13 @@ export class DeviceUi {
       snap = await this.snapshot();
       if (snap.lines.join('\n') === prev) break;
     }
-    if (!matches(snap, selector)) throw new Error(`scrolled ${direction} but "${selector}" never appeared`);
+    if (!matches(snap, selector)) throw new Error(`scrolled ${direction} (the finger swiping ${swipeDir}) but "${selector}" never appeared`);
     // Quiet for 200 ms is not still: a flung list shows the target while it still glides. Followed until two looks
     // have every node where it was, so a press next lands on the target and not on a moving list (which spends the
     // tap on stopping the scroll: Android fires the press-in, never the press).
     snap = await this.#untilStill(snap);
     this.#scrolledAt = Date.now();
-    if (!matches(snap, selector)) throw new Error(`scrolled ${direction} but "${selector}" went past and off the screen`);
+    if (!matches(snap, selector)) throw new Error(`scrolled ${direction} (the finger swiping ${swipeDir}) but "${selector}" went past and off the screen`);
     this.record(`scroll ${direction}${within ? ` in ${within}` : ''} until ${selector}`);
     // The end of the content with the target still partly out of sight (the last row under a floating tab bar): a
     // press scrolls it out or says why it cannot.

@@ -335,6 +335,32 @@ describe('flows', () => {
     return {host, calls};
   };
 
+  it("swipes until a target in the finger's direction, as the MCP tool does, and refuses a swipe it does not know", async () => {
+    const {host} = fakeHost([['Home']]);
+    const calls: string[] = [];
+    const ui = (await host.ui()) as unknown as Record<string, unknown>;
+    ui.swipeUntil = async (dir: string, sel: string, max: number, within?: string) => void calls.push(`swipeUntil ${dir} ${sel} ${max} ${within ?? '-'}`);
+    ui.swipe = async (spec: string, ms: number, o: {within?: string; hold?: number}) => (calls.push(`swipe ${spec} ${ms} ${o.within ?? '-'} ${o.hold ?? 0}`), {});
+    host.shotFile = n => `/shots/${n}.jpg`;
+    const r = await runFlow(host, 'swipe up until text="Row 40"\nswipe left in id=carousel until text=Card 8\nswipe up in id=list 500\nswipe 1,2,3,4 80 hold=900\nswipe down');
+    expect(r).toMatchObject({ok: true, steps: 5});
+    expect(calls).toEqual([
+      'swipeUntil up text="Row 40" 25 -',
+      'swipeUntil left text=Card 8 25 id=carousel',
+      'swipe up 500 id=list 0',
+      'swipe 1,2,3,4 80 - 900',
+      'swipe down 300 - 0',
+    ]);
+    // Each of these used to swipe once with what it understood and pass.
+    expect(validateFlow(parseFlow('swipe up fast\nswipe 1,2,3,4 until text=A\nswipe down until\nswipe sideways\nswipe up text=A until text=B'))).toEqual([
+      expect.stringMatching(/^line 1: unexpected "fast": swipe up\|down/),
+      expect.stringMatching(/^line 2: swipe … until takes a direction, not points/),
+      expect.stringMatching(/^line 3: swipe down until needs a selector/),
+      expect.stringMatching(/^line 4: swipe up\|down\|left\|right .*; not "sideways"$/),
+      expect.stringMatching(/^line 5: unexpected "text=A" before until/),
+    ]);
+  });
+
   it('takes values from the screen and from tools for the steps after them', async () => {
     const {host, calls} = fakeHost([['Order #1234 placed', 'Next', 'Say "hi"'], ['Home']]);
     const r = await runFlow(host, 'copy text~=/Order #(\\d+)/ as order\ncopy text~=Say as said\ntool sql query="${order}" as rows\nfill id=q "${said} ${rows}"\ngoto item id=${order}\npress text=Next');
@@ -670,6 +696,59 @@ describe('scroll until a target shows', () => {
     await ui.scrollUntil('down', 'text=Row 20');
     const snap = ui.last!;
     expect(snap.nodes.find(n => n.t === 'Row 20')?.b[1]).toBe(800);
+  });
+});
+
+describe('the direction of a swipe', () => {
+  // A list taller than the screen: each finger swipe up moves it up by 600 px (shows what is below).
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+  const phone = () => {
+    let offset = 0;
+    const fingers: string[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'swipe') {
+          const up = (args.y1 as number) > (args.y2 as number);
+          fingers.push(up ? 'up' : 'down');
+          offset = Math.max(0, offset + (up ? 600 : -600));
+        }
+        if (cmd === 'tree') {
+          const rows = Array.from({length: 40}, (_, i): UiNode => ({p: 0, w: 0, c: 'TextView', b: [0, i * 200 - offset, 1080, i * 200 - offset + 150], t: `Row ${i}`}));
+          return {windows: app, nodes: [{p: -1, w: 0, c: 'ScrollView', b: [0, 0, 1080, 2400], f: 's'}, ...rows.filter(r => r.b[1] >= 0 && r.b[3] <= 2400)]};
+        }
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    return {runner, fingers};
+  };
+
+  it("is the finger's for swipe with or without until, and the content's for scroll", async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const a = phone();
+    await new DeviceUi(a.runner as never).swipe('up');
+    const b = phone();
+    await new DeviceUi(b.runner as never).swipeUntil('up', 'text=Row 30');
+    const c = phone();
+    await new DeviceUi(c.runner as never).scrollUntil('down', 'text=Row 30');
+    expect(a.fingers).toEqual(['up']);
+    expect(b.fingers.length).toBeGreaterThan(0);
+    expect(new Set(b.fingers)).toEqual(new Set(['up']));
+    expect(c.fingers).toEqual(b.fingers);
+    await expect(new DeviceUi(phone().runner as never).swipeUntil('down', 'text=Row 30')).rejects.toThrow(/scrolled up \(the finger swiping down\) but "text=Row 30" never appeared/);
+    await expect(new DeviceUi(phone().runner as never).scrollUntil('sideways', 'text=Row 30')).rejects.toThrow(/scroll up\|down\|left\|right until/);
+  });
+
+  it('goes the same way from the MCP tool: swipe with until is a finger swipe, not a scroll', async () => {
+    const {registerTools} = await import('./mcp/server.ts');
+    type Handler = (a: Record<string, unknown>) => Promise<unknown>;
+    const tools = new Map<string, Handler>();
+    const sent: [string, Record<string, unknown>][] = [];
+    registerTools({registerTool: (name, _def, handler) => tools.set(name, handler as Handler)}, {} as never, async () => ({call: async (m: string, p: Record<string, unknown>) => void sent.push([m, p])}));
+    await tools.get('swipe')!({direction: 'up', until: 'text=Row 30'});
+    await tools.get('swipe')!({direction: 'up'});
+    expect(sent.map(([m, p]) => `${m} ${p.direction} ${p.until ?? '-'}`)).toEqual(['swipe up text=Row 30', 'swipe up -']);
   });
 });
 

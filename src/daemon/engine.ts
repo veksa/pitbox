@@ -3165,6 +3165,12 @@ export class Engine {
     swipe: async (p: Params) => {
       const hold = num(p, 'hold');
       const within = str(p, 'target');
+      // The direction is the finger's with `until` too: `swipe up until X` scrolls down to X, as a flow's step does.
+      const until = str(p, 'until');
+      if (until) {
+        if (hold) throw new Error('swipe: hold does not go with until');
+        return (await this.ui(str(p, 'device'))).swipeUntil(req(p, 'direction'), until, num(p, 'max') ?? 25, within);
+      }
       return (await this.ui(str(p, 'device'))).swipe(req(p, 'direction'), num(p, 'duration') ?? 300, {
         ...(hold ? {hold, shot: this.#shotFile(str(p, 'name') ?? `held-${new Date().toISOString().replace(/[:.]/g, '-')}`)} : {}),
         ...(within ? {within} : {}),
