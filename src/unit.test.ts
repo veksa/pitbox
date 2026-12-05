@@ -375,6 +375,17 @@ describe('the apple runner tree', () => {
     expect(swift.match(/Int\(\s*\w+\.(?:min|max)[XY]/g) ?? []).toEqual([]);
     expect(swift).toMatch(/let visible = Self\.finite\(f\)/);
   });
+
+  it('types a secure fill again key by key before it tries the paste', () => {
+    // A secure field that has just taken the focus drops the first keys of a burst, a delete empties it whole, and
+    // on the simulator a paste never reaches it: the paste alone left the field empty and the fill failed.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const secure = swift.slice(swift.indexOf('private func secureText('), swift.indexOf('#if os(iOS) || os(visionOS)', swift.indexOf('private func secureText(')));
+    expect(secure).toMatch(/if held == 0 \{/);
+    expect(secure).toMatch(/try clear\(field\)\s+field\.tap\(\)/);
+    expect(secure).toMatch(/for ch in text \{\s+Quiescence\.waiting \{ field\.typeText\(String\(ch\)\) \}/);
+    expect(secure).toMatch(/return \["set": true, "retyped": true\]/);
+  });
 });
 
 describe('the android runner tree', () => {

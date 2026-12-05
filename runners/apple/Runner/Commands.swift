@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 3
+let runnerVersion = 4
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -875,6 +875,11 @@ final class Commands {
   /// key for is dropped without an error: on a Cyrillic keyboard only the digits and punctuation of a Latin
   /// password arrive. The text then goes in through the pasteboard and ⌘V — a paste the person started from the
   /// keyboard, which iOS does not ask about — and the pasteboard gets back what it held.
+  ///
+  /// A secure field that has just taken the focus also drops the first keys of a burst typed into it — a part of
+  /// the text arrives, or none — and a delete there empties the whole field, as iOS does for a secure field. A fill
+  /// into an empty field is therefore typed again key by key from an empty field before the paste is tried: on the
+  /// simulator the paste does not reach a secure field at all, so it alone would leave the field empty.
   private func secureText(_ field: XCUIElement, _ text: String, held: Int) throws -> [String: Any] {
     // An empty field reports its placeholder as its value.
     let count = { () -> Int in
@@ -882,8 +887,22 @@ final class Commands {
       return value == (field.placeholderValue ?? "") ? 0 : value.count
     }
     if !text.isEmpty { Quiescence.waiting { field.typeText(text) } }
-    let typed = count()
+    var typed = count()
     if typed == held + text.count { return ["set": true] }
+    if held == 0 {
+      // Tapped again first: the keys of a burst that landed nowhere went to a field that had not yet taken them.
+      for settle in [0.5, 1.5] {
+        try clear(field)
+        field.tap()
+        Thread.sleep(forTimeInterval: settle)
+        for ch in text {
+          Quiescence.waiting { field.typeText(String(ch)) }
+          Thread.sleep(forTimeInterval: 0.05)
+        }
+        typed = count()
+        if typed == text.count { return ["set": true, "retyped": true] }
+      }
+    }
     #if os(iOS) || os(visionOS)
     if typed > held { Quiescence.waiting { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed - held)) } }
     let board = UIPasteboard.general
