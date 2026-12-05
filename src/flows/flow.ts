@@ -27,7 +27,7 @@
 //   location 52.52,13.405 | location route 52.52,13.405 52.51,13.39 speed=15 | location clear
 //   device Pixel_8               the following steps run on another device (several devices in one flow)
 //   visual home mask id=player   compare with a stored baseline (stored on the first run); `of <sel>` one node
-//   sleep 500
+//   sleep 500 | sleep 500ms | sleep 2s     (a bare number is milliseconds, and under 100 is refused)
 //   screenshot [name] [full]     JPEG for a look, or full-resolution PNG (store screenshots)
 //   run sign-in user=viewer      another flow file
 //
@@ -211,6 +211,18 @@ export const parseSwipe = (args: string[]): SwipeStep => {
   return {spec, ms, hold: held.length ? Number(held[0]!.slice(5)) : 0, ...(b.length ? {within: b.slice(1).join(' ')} : {})};
 };
 
+/**
+ * A `sleep` step's milliseconds: `500` and `500ms` are milliseconds, `2s` and `1.5s` seconds. A bare number under
+ * 100 is refused — `sleep 2` meant as seconds would pass at once — and so is anything that is not a duration.
+ */
+export const sleepMs = (arg: string | undefined): number => {
+  const m = /^(\d+(?:\.\d+)?)(ms|s)?$/.exec(arg ?? '');
+  if (!m) throw new Error(`sleep <ms> | <n>ms | <n>s, not "${arg ?? ''}"`);
+  const n = Number(m[1]);
+  if (!m[2] && n > 0 && n < 100) throw new Error(`sleep ${arg} is ${arg} milliseconds: write sleep ${arg}s for seconds, or sleep ${arg}ms if you mean it`);
+  return m[2] === 's' ? n * 1000 : n;
+};
+
 export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'location', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
 
 /** Static check before running: unknown commands and missing arguments fail with the line, not mid-run. */
@@ -235,7 +247,6 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'state':
       case 'device':
       case 'visual':
-      case 'sleep':
       case 'run':
       case 'tool':
       case 'rotary':
@@ -269,6 +280,14 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'swipe':
         try {
           parseSwipe(s.args);
+        } catch (e) {
+          errors.push(`line ${s.line}: ${(e as Error).message}`);
+        }
+        break;
+      case 'sleep':
+        try {
+          if (s.args.length !== 1) errors.push(`line ${s.line}: sleep takes one duration: sleep 500, sleep 500ms or sleep 2s`);
+          else sleepMs(s.args[0]);
         } catch (e) {
           errors.push(`line ${s.line}: ${(e as Error).message}`);
         }

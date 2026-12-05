@@ -64,7 +64,7 @@ changed nothing on screen is named in the notes of the run: it may have passed t
 - `retry <2-10> <step>` runs the step again when it fails, up to that many times in all (a backend that answers
   late, a flaky seed); `retry 3 run checkout` retries a whole sub-flow. A pass after a failure is in the notes.
 - The whole file is checked before it runs: an unknown step, a missing argument or one a step does not take
-  (`swipe up fast`) fails with its line number, not half-way through.
+  (`swipe up fast`, `sleep 2sec`) fails with its line number, not half-way through.
 
 ## Selectors
 
@@ -152,7 +152,7 @@ after a request) does not hold the flow up: the next step that needs what it bri
 | `mouse wheel up|down [steps] [selector]` | turns the wheel `steps` notches (default 3) over the target or the app's scroller |
 | `touchpad forward|back|up|down|tap` | the temple touchpad of AI glasses: swipes move the focus as D-pad keys would, a tap presses the focused control |
 | `rotary up|down [steps]` | a watch crown or bezel; the events go to the focused view, so a scroller that never takes focus does not move (the answer says so) |
-| `sleep <ms>` | waits; prefer `wait` |
+| `sleep <ms>` · `sleep <n>ms` · `sleep <n>s` | waits; a bare number is milliseconds, and one under 100 is refused (`sleep 2` meant as seconds would not wait: `sleep 2s`); prefer `wait` |
 
 ### Checking
 

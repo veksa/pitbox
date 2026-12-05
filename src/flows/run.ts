@@ -4,7 +4,7 @@
 import type {DeviceUi, Spent, Tally} from '../ui/device.ts';
 import {closest, matches, resolveTarget, type Snapshot} from '../ui/snapshot.ts';
 import {checkBudgets, parseBudget, type PerfData} from './budget.ts';
-import {fillValues, kvArgs, parseFlow, parseSwipe, setsValue, unquote, validateFlow, type Platform, type Step} from './flow.ts';
+import {fillValues, kvArgs, parseFlow, parseSwipe, setsValue, sleepMs, unquote, validateFlow, type Platform, type Step} from './flow.ts';
 import {clipMiddle, seconds as fmtSeconds} from '../util/text.ts';
 
 export type FlowHost = {
@@ -417,7 +417,7 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       await host.state(unquote(a[0]!));
       return;
     case 'sleep':
-      await new Promise(r => setTimeout(r, Number(a[0])));
+      await new Promise(r => setTimeout(r, sleepMs(a[0])));
       return;
     case 'retry': {
       const times = Number(a[0]);

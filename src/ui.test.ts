@@ -335,6 +335,21 @@ describe('flows', () => {
     return {host, calls};
   };
 
+  it('reads sleep as milliseconds or with a unit, and refuses a duration it would not wait', async () => {
+    expect(validateFlow(parseFlow('sleep 1500\nsleep 250ms\nsleep 2s\nsleep 0.5s\nsleep 0'))).toEqual([]);
+    expect(validateFlow(parseFlow('sleep 2\nsleep 2sec\nsleep\nsleep 1 s'))).toEqual([
+      'line 1: sleep 2 is 2 milliseconds: write sleep 2s for seconds, or sleep 2ms if you mean it',
+      'line 2: sleep <ms> | <n>ms | <n>s, not "2sec"',
+      'line 3: sleep takes one duration: sleep 500, sleep 500ms or sleep 2s',
+      'line 4: sleep takes one duration: sleep 500, sleep 500ms or sleep 2s',
+    ]);
+    // `sleep 0.2s` used to become Number("0.2s"), NaN, and a timeout of 0.
+    const {host} = fakeHost([['Home']]);
+    const t0 = Date.now();
+    expect((await runFlow(host, 'sleep 0.2s')).ok).toBe(true);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(190);
+  });
+
   it("swipes until a target in the finger's direction, as the MCP tool does, and refuses a swipe it does not know", async () => {
     const {host} = fakeHost([['Home']]);
     const calls: string[] = [];
@@ -418,12 +433,12 @@ describe('flows', () => {
       ui.spent.phases.follow = {n: 1, ms: 400};
       ui.spent.calls.tree = {n: 3, ms: 90};
     };
-    const r = await runFlow(host, 'press text=Next\nsleep 30\nexpect text=Home');
+    const r = await runFlow(host, 'press text=Next\nsleep 30ms\nexpect text=Home');
     expect(r.ok).toBe(true);
     expect(r.timing?.totals).toMatchObject({follow: 400});
     expect(r.timing?.totals.sleep).toBeGreaterThanOrEqual(29);
     expect(r.timing?.calls).toEqual({tree: {n: 3, ms: 90}});
-    expect(r.timing?.slowest[0]).toMatchObject({line: 2, step: 'sleep 30'});
+    expect(r.timing?.slowest[0]).toMatchObject({line: 2, step: 'sleep 30ms'});
     expect(r.timing?.steps[0]).toMatchObject({line: 1, step: 'press text=Next', phases: {follow: 400}, reads: 3, readMs: 90});
     expect(r.timing?.steps.map(s => s.line)).toEqual([1, 2, 3]);
     expect(fmtFlow(r)).toMatch(/\n {2}time: follow 0\.4s.*\n {2}slowest: line 2 /);
