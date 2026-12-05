@@ -32,11 +32,17 @@
 //   copy text~=/Order #(\d+)/ as order   a value from the screen (a regex group, or the whole text) for later `${order}`
 //   tool sql query="…" as count          a tool's output, trimmed, for later `${count}`
 //
+//   ios: key back | android: press? text=Later      a step for one platform only (android, ios, web, mac)
+//   retry 3 run checkout                         a step again on failure, up to 3 times in all
+//
 // `${name}` in any step is replaced by a run parameter, or by a value a `copy` or `tool … as` step set before it.
 
 import {parseBudget} from './budget.ts';
 
-export type Step = {line: number; cmd: string; args: string[]; text: string};
+export type Step = {line: number; cmd: string; args: string[]; text: string; /** Runs only on this platform (`android:`, `ios:`, `web:`, `mac:` before the step). */ only?: Platform};
+
+export type Platform = 'android' | 'ios' | 'web' | 'mac';
+const PLATFORM_PREFIX = /^(android|ios|apple|web|mac):$/;
 
 /** Splits a step into tokens; quotes keep spaces together and stay on the token (`text="A b"`). */
 export const tokenize = (s: string): string[] => {
@@ -156,17 +162,19 @@ export const parseFlow = (source: string, params: Record<string, string> = {}): 
   const set = new Set<string>();
   return lines.map(({raw, line}) => {
     try {
-      const [cmd = '', ...args] = tokenize(substitute(raw, params, set));
-      const name = setsValue(raw);
+      let [cmd = '', ...args] = tokenize(substitute(raw, params, set));
+      const prefix = PLATFORM_PREFIX.exec(cmd)?.[1];
+      if (prefix) [cmd = '', ...args] = args;
+      const name = setsValue(raw.replace(/^\w+:\s+/, ''));
       if (name && params[name] === undefined) set.add(name);
-      return {line, cmd, args, text: raw};
+      return {line, cmd, args, text: raw, ...(prefix ? {only: (prefix === 'apple' ? 'ios' : prefix) as Platform} : {})};
     } catch (e) {
       throw new Error(`line ${line}: ${(e as Error).message}`);
     }
   });
 };
 
-export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
+export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
 
 /** Static check before running: unknown commands and missing arguments fail with the line, not mid-run. */
 export const validateFlow = (steps: Step[]): string[] => {
@@ -221,6 +229,14 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'press?':
         need(1);
         break;
+      case 'retry': {
+        // `retry <times> <step>`: the step again on failure, up to that many times in all.
+        const times = Number(s.args[0]);
+        if (!(Number.isInteger(times) && times >= 2 && times <= 10) || s.args.length < 2) errors.push(`line ${s.line}: retry <2-10> <step>`);
+        else if (s.args[1] === 'retry') errors.push(`line ${s.line}: retry takes one step, not another retry`);
+        else errors.push(...validateFlow([{...s, cmd: s.args[1]!, args: s.args.slice(2)}]));
+        break;
+      }
       case 'copy':
         if (s.args.length < 3 || s.args[s.args.length - 2] !== 'as' || !/^\w+$/.test(s.args[s.args.length - 1]!)) errors.push(`line ${s.line}: copy <selector> as <name>`);
         break;

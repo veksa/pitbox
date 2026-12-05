@@ -344,6 +344,25 @@ describe('flows', () => {
     );
   });
 
+  it('runs a step marked for a platform only there, and retries a step that failed', async () => {
+    const {host, calls} = fakeHost([['Home']]);
+    host.platform = async () => 'ios';
+    let attempts = 0;
+    host.tool = async () => ({code: ++attempts < 3 ? 1 : 0, output: 'busy'});
+    const r = await runFlow(host, 'android: open com.example.app\nios: open myapp://home\napple: goto item id=1\nretry 3 tool seed\nios: retry 2 goto item id=2');
+    expect(r).toMatchObject({ok: true, steps: 5});
+    expect(calls).toEqual(['open myapp://home', 'goto item {"id":"1"}', 'goto item {"id":"2"}']);
+    expect(r.notes).toContain('line 4 (tool seed): passed on attempt 3 of 3');
+    attempts = -10;
+    const failed = await runFlow(host, 'retry 2 tool seed');
+    expect(failed.failed?.error).toMatch(/^failed 2 times, the last: tool seed exited 1/);
+    expect(validateFlow(parseFlow('retry 1 tool seed\nretry 3 fly\nretry 2 retry 2 open'))).toEqual([
+      'line 1: retry <2-10> <step>',
+      expect.stringMatching(/^line 2: unknown step "fly"/),
+      'line 3: retry takes one step, not another retry',
+    ]);
+  });
+
   it('runs steps in order and passes', async () => {
     const {host, calls} = fakeHost([['Welcome', 'Next'], ['Home']]);
     const r = await runFlow(host, 'open!\npress text=Next\nexpect text=Home\ntool sql query="abc" contains "rows: 3"\ngoto item id=7\ndevice tv-1');

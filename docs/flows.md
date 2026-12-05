@@ -59,6 +59,10 @@ changed nothing on screen is named in the notes of the run: it may have passed t
 - `${name}` anywhere is replaced by a run parameter, or by a value a `copy … as name` or `tool … as name` step set
   earlier in the run (an order number the app shows, a code a tool printed); a name nothing sets before it fails
   before the first step.
+- `android:`, `ios:`, `web:` or `mac:` before a step runs it on that platform only (`ios: key back` where
+  Android has a back key the flow already pressed); on another one it is passed.
+- `retry <2-10> <step>` runs the step again when it fails, up to that many times in all (a backend that answers
+  late, a flaky seed); `retry 3 run checkout` retries a whole sub-flow. A pass after a failure is in the notes.
 - The whole file is checked before it runs: an unknown step or a missing argument fails with its line number,
   not half-way through.
 

@@ -4,13 +4,15 @@
 import type {DeviceUi, Spent, Tally} from '../ui/device.ts';
 import {closest, matches, resolveTarget, type Snapshot} from '../ui/snapshot.ts';
 import {checkBudgets, parseBudget, type PerfData} from './budget.ts';
-import {fillValues, kvArgs, parseFlow, setsValue, unquote, validateFlow, type Step} from './flow.ts';
+import {fillValues, kvArgs, parseFlow, setsValue, unquote, validateFlow, type Platform, type Step} from './flow.ts';
 import {clipMiddle, seconds as fmtSeconds} from '../util/text.ts';
 
 export type FlowHost = {
   ui: () => Promise<DeviceUi>;
   /** Opens the app; a cold start reports how long the activity and the JS took to come up. */
   open: (target: string | undefined, relaunch: boolean, args?: Record<string, string>) => Promise<{activityMs?: number; jsMs?: number} | void>;
+  /** The platform of the device the steps run on now, for steps marked for one (`ios: key back`). */
+  platform?: () => Promise<Platform>;
   goto: (route: string, params: Record<string, string>) => Promise<void>;
   signIn: (user: string) => Promise<FlowResult>;
   tool: (name: string, params: Record<string, string>) => Promise<{code: number | null; output: string}>;
@@ -412,6 +414,19 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
     case 'sleep':
       await new Promise(r => setTimeout(r, Number(a[0])));
       return;
+    case 'retry': {
+      const times = Number(a[0]);
+      const inner: Step = {...s, cmd: a[1]!, args: a.slice(2), text: s.text.replace(/^(\w+:\s+)?retry\s+\d+\s+/, '')};
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const r = await runStep(host, inner, notes, depth, cold, values);
+          if (attempt > 1) notes.push(`line ${s.line} (${inner.text}): passed on attempt ${attempt} of ${times}`);
+          return r;
+        } catch (e) {
+          if (attempt >= times) throw new Error(`failed ${times} times, the last: ${(e as Error).message}`);
+        }
+      }
+    }
     case 'screenshot':
       notes.push(`screenshot: ${await host.screenshot(a[0] === undefined ? undefined : unquote(a[0]), a[1] === 'full')}`);
       return;
@@ -520,6 +535,11 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
         clock.stop({...s, text: `${group.length} press? steps at lines ${s.line}-${steps[j]!.line}`}, at);
         done += group.length;
         i = j;
+        continue;
+      }
+      if (s.only && host.platform && (await host.platform()) !== s.only) {
+        clock.stop(s, at);
+        done++;
         continue;
       }
       if (s.text.includes('${')) s = {...s, args: fillValues(s.args, values)};

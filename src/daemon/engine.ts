@@ -514,6 +514,11 @@ export class Engine {
         device = name;
       },
       ui: () => this.ui(device),
+      platform: async () => {
+        if (await this.#macTarget(device)) return 'mac';
+        if (await this.#webTarget(device)) return 'web';
+        return (await this.#target(device)).platform === 'apple' ? 'ios' : 'android';
+      },
       open: async (target, relaunch, args) => {
         const open = async () => (await this.methods.open({device, target, relaunch, ...(args ? {args} : {})})) as {totalMs?: number; jsMs?: number};
         // A link into the app (not a start or a restart): the next step sees what the link did.
