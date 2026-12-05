@@ -351,7 +351,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'app-tree':
       return {method: 'appTree', params: {limit: flags.lines}};
     case 'app-errors':
-      return {method: 'appErrors', params: {limit: flags.lines}};
+      return {method: 'appErrors', params: {limit: flags.lines, device}};
     case 'llm': {
       const [action = 'log', arg] = rest;
       const common = {action, match: flags.match, once: flags.once, limit: flags.lines};
@@ -365,7 +365,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'trace':
       return {method: 'trace', params: {id: rest[0], lines: flags.lines}};
     case 'app-console':
-      return {method: 'appConsole', params: {limit: flags.lines, level: flags.level, grep: flags.grep}};
+      return {method: 'appConsole', params: {limit: flags.lines, level: flags.level, grep: flags.grep, device}};
     case 'app-log':
       return {method: 'appLog', params: {limit: flags.lines}};
     case 'js': {

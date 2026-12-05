@@ -56,7 +56,9 @@ beforeAll(async () => {
     if (req.url?.startsWith('/hello')) {
       const name = new URL(req.url, 'http://x').searchParams.get('name');
       setTimeout(() => res.end(`Signed in as ${name}`), 200);
-    } else if (req.url === '/touch') res.setHeader('content-type', 'text/html').end(touchPage);
+    } else if (req.url === '/noisy')
+      res.end(`<!doctype html><title>Noisy</title><script>console.log('booting'); console.warn('old api'); console.error('bad config'); Promise.reject(new Error('no token')); setTimeout(() => { throw new TypeError('x is undefined'); }, 10);</script>`);
+    else if (req.url === '/touch') res.setHeader('content-type', 'text/html').end(touchPage);
     else if (req.url === '/slow.zip') {
       res.setHeader('content-type', 'application/zip').setHeader('content-disposition', 'attachment; filename="slow.zip"').write('PK\x03\x04');
       setTimeout(() => res.end('rest'), 1500);
@@ -187,6 +189,24 @@ describe('a web app as a device', () => {
     await cold.goto();
     expect((await cold.evaluate('localStorage.getItem("step")')).value).toBe('"saved"');
     await cold.stop();
+  });
+});
+
+describe('a web app\'s console', () => {
+  it('is kept from the first load: logs, warnings, errors, uncaught errors and rejected promises', {timeout: 60_000}, async () => {
+    const r = new WebRunner('noisy', {url: `http://127.0.0.1:${port}/noisy`, viewport: '800x600'}, dir);
+    try {
+      await r.goto();
+      const end = Date.now() + 5000;
+      while (r.console.length < 5 && Date.now() < end) await new Promise(res => setTimeout(res, 50));
+      const got = r.console.map(e => `${e.l} ${e.m}`);
+      expect(got).toEqual(expect.arrayContaining(['log booting', 'warn old api', 'error bad config', 'error Uncaught Error: no token', 'error Uncaught TypeError: x is undefined']));
+      expect(r.console.find(e => e.m === 'old api')?.from).toMatch(/\/noisy:1:\d+$/);
+      // Errors go to app-errors too.
+      expect(r.events.map(e => e.summary)).toEqual(expect.arrayContaining(['Error: no token', 'TypeError: x is undefined']));
+    } finally {
+      await r.stop();
+    }
   });
 });
 

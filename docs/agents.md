@@ -152,7 +152,9 @@ Many explorations at once, each finding proven before it is reported:
 - `inspect what=errors` — recent JS errors with source stacks (`src/file.ts:31:39` and the line itself), also
   the ones thrown at startup before any action. Errors during an action or a flow come back with it anyway.
 - `inspect what=console level=warn` — the app's console since it started (the newest 300 entries), filtered
-  by level and `grep`; each warning and error points at the line that logged it (`← greet  App.tsx:20:35`).
+  by level and `grep`; each warning and error points at the line that logged it (`← greet  App.tsx:20:35`). On a
+  web app (`device=web:<app>`) it is the page's own console from its first load, uncaught errors and rejected
+  promises included, and `what=errors` lists those errors: no `js eval` hook needed.
 - `inspect what=perf reset=true` → interact → `inspect what=perf` — janky frames, frame times, memory, and
   with a dev server the JS thread over the same window: how busy it was, the functions that took the time
   themselves, and the app's own functions with what they called (`workHard  App.tsx:14`); and React's commits:

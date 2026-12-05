@@ -2163,12 +2163,19 @@ export class Engine {
     },
 
     appConsole: async (p: Params) => {
-      if (!this.#dev) throw new Error('no devserver in the config');
-      const proxy = this.#dev.proxy;
       const rank: Record<string, number> = {debug: 0, log: 1, info: 1, warn: 2, error: 3};
       const min = rank[str(p, 'level') ?? 'debug'] ?? 0;
       const grep = str(p, 'grep') ? new RegExp(str(p, 'grep')!, 'i') : undefined;
       const limit = num(p, 'limit') ?? 30;
+      // A web app's console is the page's own, kept by its browser from the first load: no dev server in between.
+      const web = await this.#webTarget(str(p, 'device'));
+      if (web) {
+        const all = this.#webRunner(web).console;
+        const matching = all.filter(e => rank[e.l]! >= min && (!grep || grep.test(e.m)));
+        return {apps: [{app: `web:${web}`, platform: 'web', total: all.length, matching: matching.length, entries: matching.slice(-limit)}]};
+      }
+      if (!this.#dev) throw new Error('no devserver in the config');
+      const proxy = this.#dev.proxy;
       type Entry = {n: number; l: string; at: number; m: string; stack?: string};
       const answers = await proxy.query<Entry[]>('console', {}, 3000);
       const apps = await Promise.all(
@@ -2184,8 +2191,15 @@ export class Engine {
     },
 
     appErrors: async (p: Params) => {
+      const since = Date.now() - (num(p, 'minutes') ?? 30) * 60_000;
+      const web = await this.#webTarget(str(p, 'device'));
+      if (web) {
+        // The page's uncaught errors, rejected promises and console errors, with the stack the browser gave.
+        const errors = this.#webRunner(web).events.filter(e => e.at >= since).map(e => ({at: e.at, app: `web:${web}`, platform: 'web', message: e.summary, fatal: false, frames: e.lines, symbolicated: true}));
+        return {errors: errors.slice(-(num(p, 'limit') ?? 5))};
+      }
       if (!this.#dev) throw new Error('no devserver in the config');
-      const errors = await this.#dev.proxy.errorsSince(Date.now() - (num(p, 'minutes') ?? 30) * 60_000);
+      const errors = await this.#dev.proxy.errorsSince(since);
       return {errors: errors.slice(-(num(p, 'limit') ?? 5))};
     },
 

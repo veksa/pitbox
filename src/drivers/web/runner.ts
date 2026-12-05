@@ -59,6 +59,16 @@ export type WebContextOptions = {
   preset?: string;
 };
 
+/** A line of the page's console, or an uncaught error or rejected promise (`error`), as `app-console` shows it. */
+export type WebConsoleEntry = {n: number; l: 'debug' | 'log' | 'info' | 'warn' | 'error'; at: number; m: string; from?: string};
+
+/** A console message's type as `app-console` levels it: `warning` is `warn`, `assert` an error, the rest a log. */
+export const consoleLevel = (type: string): WebConsoleEntry['l'] =>
+  type === 'warning' ? 'warn' : type === 'error' || type === 'assert' ? 'error' : type === 'debug' || type === 'info' ? type : 'log';
+
+/** How many console entries a web app keeps. */
+const CONSOLE_KEEP = 1000;
+
 /** A downloaded file, saved into the project's state folder. */
 export type WebDownload = {n: number; name: string; url: string; at: number; state: 'saving' | 'done' | 'failed'; file?: string; size?: number; type?: string; ms?: number; error?: string};
 
@@ -391,6 +401,12 @@ export class WebRunner {
   #opts?: WebContextOptions;
   /** Uncaught page errors and console errors, for the actions' crash reports. */
   readonly events: AppEvent[] = [];
+  /**
+   * The page's console from its first load on, with uncaught errors and rejected promises as errors: what
+   * `app-console` answers for a web app. The last CONSOLE_KEEP entries.
+   */
+  readonly console: WebConsoleEntry[] = [];
+  #consoleSeq = 0;
   /** What the page did on its own since the last action (a dialog answered), told in the action's note. */
   readonly notices: string[] = [];
   /** How `alert`, `confirm`, `prompt` and `beforeunload` dialogs are answered, set at run time over the config's. */
@@ -497,12 +513,21 @@ export class WebRunner {
 
   async #newPage(): Promise<Pw> {
     const page = await this.#context.newPage();
-    page.on('pageerror', (err: Error) => this.#event(`${err.name}: ${err.message}`, err.stack));
+    // Listened to before the page loads anything, so the console of the first load is kept too. Chromium reports
+    // a promise rejected with no handler as a page error as well.
+    page.on('pageerror', (err: Error) => {
+      this.#event(`${err.name}: ${err.message}`, err.stack);
+      const frame = /\(?((?:https?|file):\/\/[^\s)]+)\)?/.exec(err.stack ?? '')?.[1];
+      this.#log('error', `Uncaught ${err.name ? `${err.name}: ` : ''}${err.message}`, frame ? shortUrl(frame) : undefined);
+    });
     // A dialog blocks the page until it is answered; with no listener Playwright dismisses it unseen, so a confirm()
     // the flow meant to accept turns into a silent "cancel".
     page.on('dialog', (d: Pw) => void this.#answer(d));
     page.on('console', (m: Pw) => {
-      if (m.type() === 'error') this.#event(m.text());
+      const type = String(m.type());
+      if (type === 'error') this.#event(m.text());
+      const at = m.location?.() as {url?: string; lineNumber?: number; columnNumber?: number} | undefined;
+      this.#log(consoleLevel(type), String(m.text()), at?.url ? `${shortUrl(at.url)}:${(at.lineNumber ?? 0) + 1}:${(at.columnNumber ?? 0) + 1}` : undefined);
     });
     this.#page = page;
     this.#cdp = undefined;
@@ -527,6 +552,11 @@ export class WebRunner {
     await (accept ? d.accept(text) : d.dismiss()).catch(() => undefined);
     this.notices.push(`${d.type()} ${JSON.stringify(message)} ${accept ? 'accepted' : 'dismissed'}${accept ? '' : ' (settings dialogs=accept to accept)'}`);
     if (this.notices.length > 20) this.notices.shift();
+  }
+
+  #log(l: WebConsoleEntry['l'], m: string, from?: string) {
+    this.console.push({n: ++this.#consoleSeq, l, at: Date.now(), m, ...(from ? {from} : {})});
+    if (this.console.length > CONSOLE_KEEP) this.console.shift();
   }
 
   #event(message: string, stack?: string) {
