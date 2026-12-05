@@ -480,6 +480,29 @@ describe('simulators', () => {
 });
 
 describe('emulators', () => {
+  it('network offline takes the stand forwards away from an emulator too, and online brings them back', async () => {
+    const android = Object.assign(new FakeAndroid(), {
+      reversed: [4100],
+      removed: [] as string[],
+      network: async (_s: string, profile: string) => `airplane mode ${profile === 'offline' ? 'on' : 'off'}`,
+      shell: async () => '',
+    });
+    android.reverseList = async () => android.reversed;
+    android.reverse = async (_s: string, ports: number[]) => ((android.reversed = ports), ports);
+    (android as unknown as {adb: (args: string[]) => Promise<unknown>}).adb = async (args: string[]) => {
+      android.removed.push(args.join(' '));
+      android.reversed = [];
+      return {code: 0, stdout: '', stderr: ''};
+    };
+    const a = await session('alice', {android}, {services: {stand: {start: 'true', health: 'tcp:4100', expose: 4100}}, android: {forward: 'reverse'}});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    const off = (await a.methods.network({profile: 'offline'})) as {applied: string};
+    expect(off.applied).toMatch(/stand forwards 4100 removed/);
+    expect(android.removed).toEqual(['reverse --remove tcp:4100']);
+    await a.methods.network({profile: 'online'});
+    expect(android.reversed).toEqual([4100]);
+  });
+
   it('creates an AVD of its own beside a writable instance another session holds, deleted when given back', async () => {
     const android = new FakeAndroid();
     const a = await session('alice', {android});

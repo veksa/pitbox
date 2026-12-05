@@ -1672,7 +1672,7 @@ export class Engine {
     const all = (await android.devices()).filter(d => d.state === 'device');
     for (const s of [...this.#forwarded]) if (!all.some(d => d.serial === s)) this.#forwarded.delete(s);
     // Only the devices this session holds: another session's emulator has its own stand and its own forwards.
-    // A phone taken offline (`network offline`) keeps no forwards: they would carry the stand past airplane mode.
+    // A device taken offline (`network offline`) keeps no forwards: they would carry the stand past airplane mode.
     const online = all.filter(d => this.#leases.holds('android', d.serial, d.instance) && !this.#offline.has(d.serial));
     const verify = force || Date.now() - this.#lastForwardCheck > 30_000;
     if (verify) this.#lastForwardCheck = Date.now();
@@ -1741,7 +1741,7 @@ export class Engine {
     return applied;
   }
 
-  /** Phones on airplane mode through `network offline`: their stand forwards stay removed until online. */
+  /** Phones and emulators on airplane mode through `network offline`: their stand forwards stay removed until online. */
   readonly #offline = new Set<string>();
   /** Serials whose forwards go through the runner's relay instead of `adb reverse`. */
   readonly #relayed = new Set<string>();
@@ -2953,10 +2953,9 @@ export class Engine {
       const profile = req(p, 'profile') as NetworkProfile;
       const applied = await t.a.network(t.id, profile);
       const android = this.android;
-      const phone = android && !(await android.devices()).find(d => d.serial === t.id)?.emulator;
-      if (!android || !phone || (profile !== 'offline' && profile !== 'online')) return {serial: t.id, applied};
-      // A phone reaches the stand through adb reverse over USB, which airplane mode does not cut: the forwards go too,
-      // and stay gone until online.
+      if (!android || (profile !== 'offline' && profile !== 'online')) return {serial: t.id, applied};
+      // A phone or an emulator reaches the stand through adb reverse, which airplane mode does not cut: the forwards
+      // go too, and stay gone until online.
       const ports = exposedPorts(this.config);
       if (profile === 'offline') {
         this.#offline.add(t.id);
@@ -2964,7 +2963,7 @@ export class Engine {
         const had = await android.reverseList(t.id).catch(() => [] as number[]);
         const mine = ports.filter(x => had.includes(x));
         for (const x of mine) await android.adb(['reverse', '--remove', `tcp:${x}`], t.id).catch(() => undefined);
-        return {serial: t.id, applied: mine.length ? `${applied} · stand forwards ${mine.join(', ')} removed (USB carries them past airplane mode)` : applied};
+        return {serial: t.id, applied: mine.length ? `${applied} · stand forwards ${mine.join(', ')} removed (adb carries them past airplane mode)` : applied};
       }
       this.#offline.delete(t.id);
       const back = (await this.ensureForwards(true).catch(() => [])).filter(a => a.serial === t.id).flatMap(a => a.ports);
