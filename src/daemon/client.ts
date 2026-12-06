@@ -215,7 +215,13 @@ const startDaemon = async (file: string, stateDir: string): Promise<DaemonClient
     child.on('exit', () => (exited = true));
   } else {
     const log = fs.openSync(logFile, 'a');
-    const child = spawn(process.execPath, [daemonEntry(), '--config', file], {cwd: path.dirname(file), detached: true, stdio: ['ignore', log, log], windowsHide: true});
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(process.execPath, [daemonEntry(), '--config', file], {cwd: path.dirname(file), detached: true, stdio: ['ignore', log, log], windowsHide: true});
+    } finally {
+      // The daemon has its own copy of the log's descriptor: this process (an MCP server that lives on) lets go of its own.
+      fs.closeSync(log);
+    }
     child.unref();
     child.on('exit', () => (exited = true));
   }
