@@ -29,12 +29,29 @@ const placed = (snap: Snapshot): Map<string, number> => {
 /** The least rows a screen seen before shares with this one, moved by the same distance, to be taken as the same list. */
 const SHARED_MIN = 2;
 
+/** The distance most of the rows two screens share moved between them (the list's scroll); undefined when too few. */
+const shiftOf = (before: Snapshot, now: Snapshot): number | undefined => {
+  const here = placed(now);
+  const moves = new Map<number, number>();
+  for (const [k, top] of placed(before)) {
+    const at = here.get(k);
+    if (at !== undefined) moves.set(at - top, (moves.get(at - top) ?? 0) + 1);
+  }
+  const [shift, count] = [...moves].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+  return count < SHARED_MIN ? undefined : shift;
+};
+
+/** How far a list moved between two reads of the screen, as a distance: undefined when they share too few rows. */
+export const scrolledBy = (before: Snapshot, now: Snapshot): number | undefined => {
+  const shift = shiftOf(before, now);
+  return shift === undefined ? undefined : Math.abs(shift);
+};
+
 /**
  * Which way to scroll for `selector`, not on `now`: `up` when a screen seen before shows it above what is on the
  * screen now, `down` when below, undefined when no screen seen before shows it with rows of this one.
  */
 export const sideOf = (seen: Snapshot[], now: Snapshot, selector: string, height: number): 'up' | 'down' | undefined => {
-  const here = placed(now);
   for (let i = seen.length - 1; i >= 0; i--) {
     const before = seen[i]!;
     let index: number | undefined;
@@ -45,13 +62,8 @@ export const sideOf = (seen: Snapshot[], now: Snapshot, selector: string, height
     }
     if (index === undefined) continue;
     // The distance most shared rows moved: the list's scroll since. Rows that stayed put (a title bar) are fewer.
-    const moves = new Map<number, number>();
-    for (const [k, top] of placed(before)) {
-      const at = here.get(k);
-      if (at !== undefined) moves.set(at - top, (moves.get(at - top) ?? 0) + 1);
-    }
-    const [shift, count] = [...moves].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
-    if (count < SHARED_MIN) continue;
+    const shift = shiftOf(before, now);
+    if (shift === undefined) continue;
     const top = before.nodes[index]!.b[1] + shift;
     // On the screen's span but not in sight now: under a bar at that end.
     return top < height / 2 ? 'up' : 'down';

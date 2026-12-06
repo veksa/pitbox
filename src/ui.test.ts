@@ -3492,6 +3492,14 @@ describe('a target off the screen, seen on it before', () => {
     expect(sideOf([buildSnapshot(app, screen(3000))], top, 'text=Row 35', 2400)).toBeUndefined();
   });
 
+  it('tells how far a list moved between two reads, by the rows they share, the title bar aside', async () => {
+    const {scrolledBy} = await import('./ui/seen.ts');
+    expect(scrolledBy(buildSnapshot(app, screen(0)), buildSnapshot(app, screen(30)))).toBe(30);
+    expect(scrolledBy(buildSnapshot(app, screen(500)), buildSnapshot(app, screen(480)))).toBe(20);
+    expect(scrolledBy(buildSnapshot(app, screen(0)), buildSnapshot(app, screen(0)))).toBe(0);
+    expect(scrolledBy(buildSnapshot(app, screen(0)), buildSnapshot(app, screen(3000)))).toBeUndefined();
+  });
+
   it('is scrolled to that way first by a press, not down to the end of the list and back', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     let offset = 0;

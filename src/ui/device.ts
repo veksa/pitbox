@@ -11,7 +11,7 @@ import type {AppEvent} from '../drivers/android/events.ts';
 import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
-import {SEEN_KEPT, sideOf} from './seen.ts';
+import {scrolledBy, SEEN_KEPT, sideOf} from './seen.ts';
 import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
 import {backButton, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
@@ -62,6 +62,20 @@ const STILL_MS = 2500;
 const SCROLLED_MS = 4000;
 /** How many swipes each way a press looks down and up the screen's list for a target that is not on screen. */
 const SCROLL_FIND = 8;
+/**
+ * How long a list swiped to find a target is watched as it glides on. A swipe's fling carries the list two to three
+ * times as far as the finger went, for about 2.5 s: the screen is read meanwhile and the search ends as soon as the
+ * target is in sight, else the next swipe goes once the glide has slowed this long (a swipe on a list still gliding
+ * waits for it inside XCUITest anyway).
+ */
+const GLIDE_MS = 1500;
+/** How long a gliding list is given between two reads of the screen while a search watches it. */
+const GLIDE_LOOK_MS = 120;
+/**
+ * A list that moved less than this between two reads glides on too slowly to matter: what is left of the glide is a
+ * few rows at most, and the next swipe takes it up as a finger would.
+ */
+const GLIDE_SLOW_PX = 20;
 /** How long a button of the shell's alert that was pressed may stay on screen (its alert closing) before the press counts as dropped. */
 const ALERT_GONE_MS = 1000;
 /** Between two looks at a system alert's button before it is tapped, and how long it may take to stand still. */
@@ -332,6 +346,25 @@ export class DeviceUi {
     const app = await this.#hooks.appQuiet?.(Math.min(quietMs, QUIET_MS), timeoutMs);
     if (app) return app.idle;
     return (await this.#call<{idle: boolean}>('idle', {quiet: quietMs, timeout: timeoutMs}, timeoutMs + 5000)).idle;
+  }
+
+  /**
+   * The screen after a swipe of a search, read as the list glides on: at once when it shows the target, else once
+   * the list stops, slows down (`GLIDE_SLOW_PX`) or has glided `GLIDE_MS`. The caller makes sure a target seen is
+   * still before a tap.
+   */
+  async #glide(selector: string, area?: TapArea): Promise<Snapshot> {
+    const end = Date.now() + GLIDE_MS;
+    let last: Snapshot | undefined;
+    for (;;) {
+      // The app's probe says when the list stops; without one, two reads of the screen that agree.
+      const app = await this.#hooks.appQuiet?.(QUIET_MS, GLIDE_LOOK_MS);
+      if (!app) await new Promise(r => setTimeout(r, GLIDE_LOOK_MS));
+      const snap = await this.snapshot();
+      const slow = !!last && (sameScreen(last, snap) || (scrolledBy(last, snap) ?? Infinity) < GLIDE_SLOW_PX);
+      if (app?.idle || slow || Date.now() >= end || inSight(snap, selector, area)) return snap;
+      last = snap;
+    }
   }
 
   async #untilStill(snap: Snapshot): Promise<Snapshot> {
@@ -1521,10 +1554,10 @@ export class DeviceUi {
       let moved = 0;
       for (let i = 0; i < SCROLL_FIND && !inSight(snap, selector, area); i++) {
         const prev = snap.lines.join('\n');
-        await this.#call('swipe', await this.#dirCoords(dir === 'down' ? 'up' : 'down', snap), 12_000);
-        await this.#quiet(200, 1500);
+        // The list may still glide from the swipe before: the next one takes it up, as a finger would.
+        await this.#call('swipe', {...(await this.#dirCoords(dir === 'down' ? 'up' : 'down', snap)), gliding: true}, 12_000);
         swipes++;
-        snap = await this.snapshot();
+        snap = await this.#glide(selector, area);
         if (snap.lines.join('\n') === prev) break;
         moved++;
       }
@@ -1589,9 +1622,8 @@ export class DeviceUi {
     const area = await this.#tapArea();
     for (let i = 0; i < max && !inSight(snap, selector, area); i++) {
       const prev = snap.lines.join('\n');
-      await this.#call('swipe', await this.#dirCoords(swipeDir, snap, within), 12_000);
-      await this.#quiet(200, 1500);
-      snap = await this.snapshot();
+      await this.#call('swipe', {...(await this.#dirCoords(swipeDir, snap, within)), gliding: true}, 12_000);
+      snap = await this.#glide(selector, area);
       if (snap.lines.join('\n') === prev) break;
     }
     if (!matches(snap, selector)) throw new Error(`scrolled ${direction} (the finger swiping ${swipeDir}) but "${selector}" never appeared`);

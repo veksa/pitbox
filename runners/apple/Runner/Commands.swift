@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 17
+let runnerVersion = 18
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -776,7 +776,9 @@ final class Commands {
     }
     #endif
     #if os(iOS)
-    Quiescence.beforeEvent(front(req).0)
+    // A swipe of a search catches the list still gliding from the one before, as a finger would: waiting for the
+    // app first would wait out the glide (about 2 s after a fling).
+    if !(req["gliding"] as? Bool ?? false) { Quiescence.beforeEvent(front(req).0) }
     #endif
     let from = coordinate(req, x: "x1", y: "y1")
     let to = coordinate(req, x: "x2", y: "y2")
