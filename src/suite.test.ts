@@ -98,6 +98,35 @@ describe('flows that passed', () => {
     fs.rmSync(dir, {recursive: true, force: true});
   });
 
+  it('of a flow that names its files stand for those files only, whatever else changes or is committed', async () => {
+    const {codeFingerprint} = await import('./flows/passed.ts');
+    const dir = repo();
+    fs.mkdirSync(path.join(dir, 'src', 'cart'));
+    fs.writeFileSync(path.join(dir, 'src', 'cart', 'cart.ts'), 'export const total = 0;\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'cart');
+    const covers = ['src/cart/**'];
+    const first = await codeFingerprint(dir, [], covers);
+    fs.writeFileSync(path.join(dir, 'src', 'app.ts'), 'export const a = 3;\n');
+    git(dir, 'commit', '-q', '-am', 'elsewhere');
+    expect(await codeFingerprint(dir, [], covers)).toBe(first);
+    fs.writeFileSync(path.join(dir, 'src', 'cart', 'cart.ts'), 'export const total = 1;\n');
+    const edited = await codeFingerprint(dir, [], covers);
+    expect(edited).not.toBe(first);
+    git(dir, 'commit', '-q', '-am', 'cart edit');
+    // The same files committed as they were in the working tree: the pass of the edit stays apart from the first.
+    expect(await codeFingerprint(dir, [], covers)).not.toBe(first);
+    fs.writeFileSync(path.join(dir, 'src', 'cart', 'new.ts'), 'x\n');
+    expect(await codeFingerprint(dir, [], covers)).not.toBe(await codeFingerprint(dir, [], ['src/other/**']));
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+
+  it('read the files a flow and its sub-flows cover from their comments', async () => {
+    const {flowCovers} = await import('./flows/passed.ts');
+    expect(flowCovers(['# covers: src/cart/**, src/api/cart.ts\nopen', '_sign-in\n# Covers: src/auth/** src/api/cart.ts'])).toEqual(['src/api/cart.ts', 'src/auth/**', 'src/cart/**']);
+    expect(flowCovers(['open\npress id=a'])).toBeUndefined();
+  });
+
   it('count the flows a flow runs, theirs too, once each', async () => {
     const {flowsRun} = await import('./flows/passed.ts');
     const files: Record<string, string> = {'_sign-in': 'run _otp\nfill id=u x', _otp: 'fill id=code 1', _cart: 'run _sign-in'};

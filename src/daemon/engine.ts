@@ -2,7 +2,7 @@
 // The CLI and the MCP server call these methods over the daemon's RPC.
 
 import {flowTags, junitReport, pickFlows, runShards, type SuiteFlow} from '../flows/suite.ts';
-import {codeFingerprint, flowsRun, passKey, PassedFlows} from '../flows/passed.ts';
+import {codeFingerprint, flowCovers, flowsRun, passKey, PassedFlows} from '../flows/passed.ts';
 import {parseLocation, routeSummary, RouteMover, type LatLon} from '../drivers/location.ts';
 import {simPrefs} from '../drivers/apple/simPrefs.ts';
 import {WebRunner, type WebDialogs} from '../drivers/web/runner.ts';
@@ -585,18 +585,21 @@ export class Engine {
   }
 
   /**
-   * The device a suite runs a flow on and the app build on it, as one string: the model and system, and the app's
-   * version and install time (Android) or its bundle's place and time (a simulator, where a reinstall moves it).
-   * Undefined when either cannot be read (a web or Mac app, a physical iPhone): a pass there is not kept.
+   * The device a suite runs a flow on and the app build on it: `exact`, the model and system with the app's version
+   * and install time (Android) or its bundle's place and time (a simulator, where a reinstall moves it); `app`, the
+   * same without the install (for a flow that names the files it covers). Undefined when either cannot be read (a
+   * web or Mac app, a physical iPhone): a pass there is not kept.
    */
-  async #appBuild(device?: string): Promise<string | undefined> {
+  async #appBuild(device?: string): Promise<{exact: string; app: string} | undefined> {
     try {
       const t = await this.#target(device);
       if (t.platform === 'android') {
         const pkg = this.config.app?.android;
         if (!pkg) return undefined;
         const out = await t.a.shell(t.id, `getprop ro.product.model; getprop ro.build.fingerprint; dumpsys package ${pkg} | grep -E "versionCode=|lastUpdateTime="`, 15_000);
-        return /lastUpdateTime=/.test(out) ? out.replace(/\s+/g, ' ').trim() : undefined;
+        if (!/lastUpdateTime=/.test(out)) return undefined;
+        const lines = out.split('\n').map(l => l.trim()).filter(Boolean);
+        return {exact: lines.join(' '), app: lines.filter(l => !/lastUpdateTime=/.test(l)).join(' ')};
       }
       const bundle = this.config.app?.apple;
       if (!bundle || !this.#isLocalApple(t.s)) return undefined;
@@ -604,7 +607,8 @@ export class Engine {
       if (!sim || isPhysical(sim)) return undefined;
       const app = (await t.s.simctl(['get_app_container', t.id, bundle, 'app'], {timeoutMs: 20_000})).stdout.trim();
       const info = app ? fs.statSync(path.join(app, 'Info.plist'), {throwIfNoEntry: false}) : undefined;
-      return info ? `${sim.deviceType ?? sim.name.replace(/ \(pitbox \d+\)$/, '')} ${sim.runtime} ${app} ${info.mtimeMs} ${info.size}` : undefined;
+      const model = `${sim.deviceType ?? sim.name.replace(/ \(pitbox \d+\)$/, '')} ${sim.runtime}`;
+      return info ? {exact: `${model} ${app} ${info.mtimeMs} ${info.size}`, app: `${model} ${bundle}`} : undefined;
     } catch {
       return undefined;
     }
@@ -3652,11 +3656,21 @@ export class Engine {
       // A flow that passed over this same code, app build and device model is not run again (fresh=true runs all).
       const passed = new PassedFlows(this.#loaded.stateDir);
       const leave = [path.relative(this.#loaded.root, this.#flowsDir()), path.relative(this.#loaded.root, this.#loaded.stateDir)].filter(l => l && !l.startsWith('..'));
-      const code = bool(p, 'fresh') ? undefined : await codeFingerprint(this.#loaded.root, leave);
-      const builds = new Map<string, Promise<string | undefined>>();
+      // The code fingerprinted once per set of covered files (the whole of it for flows that name none).
+      const codes = new Map<string, Promise<string | undefined>>();
+      const code = (covers?: string[]) => {
+        const k = covers?.join('\n') ?? '';
+        if (!codes.has(k)) codes.set(k, codeFingerprint(this.#loaded.root, leave, covers));
+        return codes.get(k)!;
+      };
+      const builds = new Map<string, Promise<{exact: string; app: string} | undefined>>();
+      const fresh = bool(p, 'fresh');
       const results = await runShards(picked, devices, async (f, device) => {
-        const build = code ? await (builds.get(device ?? '') ?? builds.set(device ?? '', this.#appBuild(device)).get(device ?? ''))! : undefined;
-        const key = code && build ? passKey({code, device: build, flow: f.source, runs: flowsRun(f.source, n => this.#loadFlow(n)), params, version: VERSION}) : undefined;
+        const runs = flowsRun(f.source, n => this.#loadFlow(n));
+        const covers = flowCovers([f.source, ...runs]);
+        const at = fresh ? undefined : await code(covers);
+        const build = at ? await (builds.get(device ?? '') ?? builds.set(device ?? '', this.#appBuild(device)).get(device ?? ''))! : undefined;
+        const key = at && build ? passKey({code: at, device: covers ? build.app : build.exact, flow: f.source, runs, params, version: VERSION}) : undefined;
         if (key && passed.has(key)) return {ok: true, steps: 0, ms: 0, notes: [], cached: true as const};
         const r = await runFlow(this.#flowHost(device), f.source, params);
         if (key && r.ok) passed.add(key);

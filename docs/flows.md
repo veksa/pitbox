@@ -198,6 +198,11 @@ and its subfolders in one call:
   the device's model and system, and pitbox's version. A suite run again after a fix runs only what failed or what
   the fix touched; the answer lists the skipped ones apart. `--fresh` runs every flow. Outside a git work tree, on a
   physical iPhone and for web and Mac apps nothing is skipped. The passes are kept in `.pitbox/passed-flows.json`.
+- A flow that names the files it exercises, `# covers: src/checkout/**, src/api/cart.ts` (globs from the project's
+  root, in the flow or in a sub-flow it runs), is run again only when those change: an edit or commit elsewhere, or a
+  rebuild of the app with the same version, keeps its pass. The app on the device is taken to be built from the
+  working tree. List what the flow's screens are made of, and the shared code they lean on; a flow without the line
+  stands for all the code.
 
 ## Recording
 

@@ -2,6 +2,10 @@
 // it ran on: its text and the flows it runs, its parameters, the project's code (git's HEAD and every change in the
 // working tree, the flows themselves and pitbox's state folder left out), the app build on the device, the device's
 // model and system, and pitbox's version. Anything of that changed — or unreadable — and the flow runs.
+//
+// A flow that names the files it exercises (`# covers: src/checkout/**`) stands only for those: a change elsewhere
+// leaves its pass, and so does a rebuild of the app (its version must stay); the app on the device is taken to be
+// built from the working tree.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -22,17 +26,21 @@ const CHANGED_MAX = 2000;
  * The project's code as git sees it: HEAD and the content of every file changed or new in the working tree, paths
  * under `leave` (relative to `root`) left out. Undefined outside a git work tree.
  */
-export const codeFingerprint = async (root: string, leave: string[]): Promise<string | undefined> => {
+export const codeFingerprint = async (root: string, leave: string[], covers?: string[]): Promise<string | undefined> => {
   const git = (args: string[]) => run('git', ['-C', root, ...args], {timeoutMs: 30_000});
   const head = await git(['rev-parse', 'HEAD']).catch(() => undefined);
   if (!head || head.code !== 0) return undefined;
-  const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', ...leave.map(l => `:(exclude)${l}`)]);
+  // Covered files: what git holds of them (each file's blob), not the commit, which any change elsewhere moves.
+  const specs = covers ? covers.map(c => `:(glob)${c}`) : ['.'];
+  const held = covers ? await git(['ls-files', '-s', '-z', '--', ...specs]) : head;
+  if (held.code !== 0) return undefined;
+  const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...specs, ...leave.map(l => `:(exclude)${l}`)]);
   if (status.code !== 0) return undefined;
   // Entries are `XY path`, a rename followed by its old path as an entry of its own.
   const entries = status.stdout.split('\0').filter(Boolean);
   if (entries.length > CHANGED_MAX) return undefined;
   const top = (await git(['rev-parse', '--show-toplevel'])).stdout.trim() || root;
-  const parts = [head.stdout.trim()];
+  const parts = [covers ? `covers ${covers.join(',')}` : '', held.stdout.trim()];
   for (const e of entries) {
     const file = path.join(top, e.slice(3));
     let content = '-';
@@ -62,6 +70,16 @@ export const flowsRun = (source: string, load: (name: string) => string, seen = 
     out.push(`${name}\n${text}`, ...flowsRun(text, load, seen));
   }
   return out;
+};
+
+/** A `# covers:` line: the files a flow exercises, as globs from the project's root, by commas or spaces. */
+const COVERS = /^\s*#\s*covers:\s*(.+)$/gim;
+
+/** The files a flow and the flows it runs say they exercise; undefined when none of them says (all the code). */
+export const flowCovers = (texts: string[]): string[] | undefined => {
+  const globs = new Set<string>();
+  for (const t of texts) for (const m of t.matchAll(COVERS)) for (const g of m[1]!.split(/[\s,]+/)) if (g) globs.add(g);
+  return globs.size ? [...globs].sort() : undefined;
 };
 
 /** What a flow's pass stands for, as one key. */
