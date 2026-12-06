@@ -286,6 +286,12 @@ describe('cli', () => {
     expect(failed('matrix', {results: [{ok: true}, {ok: false}]})).toBe(true);
     expect(failed('matrix', {results: [{ok: true}]})).toBe(false);
     expect(failed('up', {services: [{status: 'failed'}]})).toBe(true);
+    // A suite with a failed flow and a project tool that failed fail the command too, or CI goes green.
+    expect(failed('suite', {results: [{ok: true}, {ok: false}], ms: 1})).toBe(true);
+    expect(failed('suite', {results: [{ok: true}], ms: 1})).toBe(false);
+    expect(failed('tool', {code: 2, output: '', ms: 1, timedOut: false})).toBe(true);
+    expect(failed('tool', {code: null, output: '', ms: 1, timedOut: true})).toBe(true);
+    expect(failed('tool', {code: 0, output: '', ms: 1, timedOut: false})).toBe(false);
     expect(failed('press', {})).toBe(false);
   });
 

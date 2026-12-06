@@ -485,10 +485,11 @@ export const micPlaysHere = (value: string): boolean => {
 
 /** A verdict that failed exits non-zero, so a script or a shell `&&` sees it. */
 export const failed = (method: string, result: unknown): boolean => {
-  const r = result as {ok?: boolean; services?: {status: string}[]; results?: {ok: boolean}[]};
+  const r = result as {ok?: boolean; services?: {status: string}[]; results?: {ok: boolean}[]; code?: number | null; timedOut?: boolean};
   if (method === 'up') return !!r.services?.some(s => s.status === 'failed');
   if (method === 'run' || method === 'as' || method === 'push') return r.ok === false;
-  if (method === 'matrix') return !!r.results?.some(v => !v.ok);
+  if (method === 'matrix' || method === 'suite') return !!r.results?.some(v => !v.ok);
+  if (method === 'tool') return r.timedOut === true || (r.code !== undefined && r.code !== 0);
   return false;
 };
 
