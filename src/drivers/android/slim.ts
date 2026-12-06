@@ -137,6 +137,11 @@ export const BOOT_TUNING: {name: string; minSdk: number; command: string; ok: Re
 export const SLIM_SETTINGS: {name: string; ns: 'global' | 'secure' | 'system'; key: string; value: string}[] = [
   // The keyboard's spell checker: a session per text field, under every typed word.
   {name: 'spell check', ns: 'secure', key: 'spell_checker_enabled', value: '0'},
+  // Window, transition and animator animations: every action waits for the screen to settle, and on a phone
+  // emulator a press that opens a screen answers in about 0.36 s without them instead of 0.55–0.9 s.
+  {name: 'animations', ns: 'global', key: 'window_animation_scale', value: '0'},
+  {name: 'animations', ns: 'global', key: 'transition_animation_scale', value: '0'},
+  {name: 'animations', ns: 'global', key: 'animator_duration_scale', value: '0'},
 ];
 
 /** `ns key earlier-value` per setting pitbox changed; `null`: the setting had no value. */
@@ -166,6 +171,9 @@ export const tune = async (shell: Shell): Promise<TuneResult> => {
     } else if (line.startsWith('+')) r.off.push(line.slice(1).trim());
     else if (line.startsWith('-')) r.failed.push(line.slice(1).trim());
   }
+  // Several settings of one name (the three animation scales) are said once; one that failed is not said done.
+  r.failed = [...new Set(r.failed)];
+  r.off = [...new Set(r.off)].filter(n => !r.failed.includes(n));
   return r;
 };
 

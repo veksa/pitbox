@@ -256,8 +256,11 @@ Each slim boot also turns off work that starts on its own in the middle of a run
   API 34 the command takes no `--disable` and would start a run instead; it is not sent there.
 - **Server-pushed feature flags** (`cmd device_config set_sync_disabled_for_tests until_reboot`, API 31 and later),
   as Android's own compatibility tests do: Play services cannot change the device's behaviour mid-run.
-- **The keyboard's spell checker** (`secure spell_checker_enabled 0`). The earlier value is written down
-  (`/data/local/tmp/pitbox-slim-settings`) and a stock boot puts it back.
+- **The keyboard's spell checker** (`secure spell_checker_enabled 0`) and **animations** (`global
+  window_animation_scale`, `transition_animation_scale`, `animator_duration_scale` all 0): every action waits for the
+  screen to settle, and a press that opens a screen answered in about 0.36 s without them instead of 0.55–0.9 s
+  (`settings animations=on` turns them on for one run). The earlier values are written down
+  (`/data/local/tmp/pitbox-slim-settings`) and a stock boot puts them back.
 
 Wi-Fi and Bluetooth scanning are already off in the emulator images. A cold boot (the default) runs `-no-snapshot`:
 `-no-snapshot-load` only skipped loading the quickboot snapshot, and the emulator still wrote the guest's RAM to

@@ -163,14 +163,16 @@ const stubShell = (sdk: number, settings: Record<string, string> = {}) => {
 
 // The tuning script runs in the device's POSIX shell; the stubs need one with POSIX paths, which Windows lacks.
 describe.skipIf(process.platform === 'win32')('slim tuning', () => {
-  it('turns background dexopt, flag sync and the spell checker off; stock puts the setting back', async () => {
-    const d = stubShell(36, {'secure spell_checker_enabled': '1'});
-    expect(await tune(d.shell)).toEqual({off: ['background dexopt', 'flag sync', 'spell check'], failed: []});
+  it('turns background dexopt, flag sync, the spell checker and animations off, said once each; stock puts the settings back', async () => {
+    const d = stubShell(36, {'secure spell_checker_enabled': '1', 'global window_animation_scale': '1.0', 'global transition_animation_scale': '1.0', 'global animator_duration_scale': '1.0'});
+    expect(await tune(d.shell)).toEqual({off: ['background dexopt', 'flag sync', 'spell check', 'animations'], failed: []});
     expect(d.get('secure spell_checker_enabled')).toBe('0');
+    expect(d.get('global window_animation_scale')).toBe('0');
     // A second boot keeps the first earlier value, not the 0 it finds.
     await tune(d.shell);
-    expect(await untune(d.shell)).toBe(1);
+    expect(await untune(d.shell)).toBe(4);
     expect(d.get('secure spell_checker_enabled')).toBe('1');
+    expect(d.get('global animator_duration_scale')).toBe('1.0');
     expect(await untune(d.shell)).toBe(0);
     d.done();
   });
@@ -186,7 +188,7 @@ describe.skipIf(process.platform === 'win32')('slim tuning', () => {
 
   it('never sends bg-dexopt-job before API 34, where it would start a dexopt run', async () => {
     const d = stubShell(33);
-    expect((await tune(d.shell)).off).toEqual(['flag sync', 'spell check']);
+    expect((await tune(d.shell)).off).toEqual(['flag sync', 'spell check', 'animations']);
     expect(d.log()).not.toContain('bg-dexopt-job');
     d.done();
   });
