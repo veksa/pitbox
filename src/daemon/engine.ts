@@ -1831,18 +1831,23 @@ export class Engine {
    */
   async #makeAvdTemplate(a: AndroidDriver, avd: string, opts: {headless?: boolean; gpu?: string; audio?: boolean; camera?: string; slim?: boolean}): Promise<void> {
     if (!Engine.WARM_TEMPLATES || this.config.android?.templates === false) return;
+    // Made in the background, so each reason it is not made goes to the daemon log: never skipped unseen.
+    const skip = (why: string) => this.#log(`avd template of ${avd}: not made, ${why}`);
     const config = a.avdConfigKey(avd);
-    if (!config) return;
+    if (!config) return skip('its config.ini is unreadable');
     const current = (t?: ReturnType<typeof avdTemplateOf>) => !!t && ((t.ready && t.config === config) || (!t.ready && !!t.pid && isAlive(t.pid)));
     if (current(avdTemplateOf(avd))) return;
     const emulators = (await a.devices().catch(() => [])).filter(d => d.emulator).length;
-    if (!Engine.avdTemplateRoom(emulators)) return;
+    if (!Engine.avdTemplateRoom(emulators)) return skip(`no room (${emulators} emulators running, or the machine is loaded); the next copy tries again`);
     const name = avdTemplateName(avd);
     const mode = bootMode(opts);
     const ok = await machineLock('android-boot', async () => {
       const again = avdTemplateOf(avd);
       if (current(again)) return false;
-      if (a.lockedBy(name)) return false;
+      if (a.lockedBy(name)) {
+        skip(`${name} is held by an emulator`);
+        return false;
+      }
       if (a.avdTaken(name)) a.deleteAvd(name);
       a.createLike(avd, name);
       recordAvdTemplate({name, like: avd, config, at: Date.now(), pid: process.pid});

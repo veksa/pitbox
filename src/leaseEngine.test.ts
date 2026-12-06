@@ -601,9 +601,13 @@ describe('emulators', () => {
     Engine.avdTemplateRoom = () => false;
     const a = await session('alice', {android});
     const b = await session('bob', {android});
+    const log: string[] = [];
+    b.logTo(l => log.push(l));
     await a.methods.boot({avd: 'Test_Phone_Lease'});
     expect(await b.methods.boot({avd: 'Test_Phone_Lease'})).toMatchObject({instead: expect.stringMatching(/; created Test_Phone_Lease_pitbox_2 instead$/)});
     expect(android.clonedAvds).toEqual([]);
+    // Not made in the background either, and the daemon log says why.
+    await vi.waitFor(() => expect(log).toContainEqual(expect.stringMatching(/^avd template of Test_Phone_Lease: not made, no room/)));
   });
 
   it('makes the warm template in the background after the first empty copy: booted, quiet, its snapshot saved, shut down', async () => {
