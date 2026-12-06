@@ -173,6 +173,9 @@ export const bundlerProbe = {listeners: portListeners};
 /** Who holds a warm template while it is made: this daemon's process, under no session. */
 const TEMPLATE_HOLDER = () => ({owner: `template:${process.pid}`, label: 'pitbox · warm template', pid: process.pid, pidStart: processStart(process.pid)});
 
+
+/** What the cached UIs of an engine were built from, compared after a config edit. */
+type UiKeys = {app: string; web: Record<string, string>; mac: Record<string, string>};
 export class Engine {
   #loaded: LoadedConfig;
   #mtime: number;
@@ -349,12 +352,48 @@ export class Engine {
   async refresh() {
     const m = fs.statSync(this.#loaded.file).mtimeMs;
     if (m === this.#mtime) return false;
+    const before = this.#uiKeys();
     this.#loaded = await loadConfig({file: this.#loaded.file});
     this.#mtime = m;
+    await this.#dropStaleUis(before);
     await this.#syncDev();
     this.services.setServices(this.#allServices());
     this.actors.setActors(this.config.actors ?? {});
     return true;
+  }
+
+  /** What the cached UIs were built from: the app ids for devices, each web target's and Mac app's own config. */
+  #uiKeys(): UiKeys {
+    const each = (o: Record<string, unknown> | undefined) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k, JSON.stringify(v)]));
+    return {app: JSON.stringify(this.config.app ?? null), web: each(this.config.web), mac: each(this.config.mac)};
+  }
+
+  /**
+   * After a config edit, the UIs built from what changed are stopped and dropped: the next call builds them from
+   * the new config. A runner and a crash watcher keep the bundle id they were made with, so an edited `app.apple`
+   * would otherwise go on driving the old app until the daemon restarts.
+   */
+  async #dropStaleUis(before: UiKeys) {
+    const now = this.#uiKeys();
+    const stale = (id: string) => {
+      if (id.startsWith('web:')) return before.web[id.slice(4)] !== now.web[id.slice(4)];
+      if (id.startsWith('mac:')) return before.mac[id.slice(4)] !== now.mac[id.slice(4)];
+      return before.app !== now.app;
+    };
+    for (const [id, ui] of [...this.#uis]) {
+      if (!stale(id)) continue;
+      this.#uis.delete(id);
+      await ui.stop().catch(() => undefined);
+    }
+    // A runner can live without a UI (a web target's saved storage): it goes too, or the next UI would reuse it.
+    const runners: [string, Map<string, {stop: () => Promise<unknown>}>][] = [['web', this.#webRunners], ['mac', this.#macRunners]];
+    for (const [kind, map] of runners) {
+      for (const [name, r] of [...map]) {
+        if (!stale(`${kind}:${name}`)) continue;
+        map.delete(name);
+        await r.stop().catch(() => undefined);
+      }
+    }
   }
 
   get dev(): DevServer | undefined {

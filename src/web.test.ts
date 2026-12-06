@@ -520,3 +520,26 @@ describe('web emulation', () => {
     expect(await inPage('localStorage.getItem("token")')).toBe('null');
   });
 });
+
+describe('a config edit', () => {
+  it('drops the cached UI built from the part that changed, and keeps the others', {timeout: 30_000}, async () => {
+    const {Engine} = await import('./daemon/engine.ts');
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-uiedit-'));
+    const file = path.join(project, 'pitbox.config.json');
+    const write = (one: string) => fs.writeFileSync(file, JSON.stringify({web: {one: {url: one}, two: {url: 'http://127.0.0.1:9/two'}}}));
+    write('http://127.0.0.1:9/a');
+    const e = await Engine.create(file, undefined, {android: null, apple: null});
+    try {
+      const one = await e.ui('web:one');
+      const two = await e.ui('web:two');
+      write('http://127.0.0.1:9/b');
+      fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
+      expect(await e.refresh()).toBe(true);
+      expect(await e.ui('web:one')).not.toBe(one);
+      expect(await e.ui('web:two')).toBe(two);
+    } finally {
+      await e.stopAll();
+      fs.rmSync(project, {recursive: true, force: true});
+    }
+  });
+});
