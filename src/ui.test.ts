@@ -1062,6 +1062,26 @@ describe('a target with something drawn over its centre', () => {
     expect(r.note).toMatch(/^tapped \d+,\d+: the centre is under @e1 .*Tools/);
   });
 
+  it('is tapped where the screen shows it by fill too, not under the button over its centre', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const field: UiNode = {...profile, c: 'EditText', id: 'name', f: 'ce'};
+    const taps: string[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') taps.push(`${args.x},${args.y}`);
+        if (cmd === 'tree') return {windows: app, nodes: [fab, field]};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        if (cmd === 'text') return {set: true};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).fill('id=name', 'Ada');
+    const [x, y] = taps[0]!.split(',').map(Number) as [number, number];
+    expect(x < 940 || y < 140).toBe(true);
+    expect(x >= 900 && x < 1060 && y >= 100 && y < 260).toBe(true);
+  });
+
   it('is not covered in an iOS shell alert, which the runner lists after the app but which is on top', async () => {
     const {tapPoint} = await import('./ui/snapshot.ts');
     const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: 'Allow?', pkg: 'com.apple.springboard'}];

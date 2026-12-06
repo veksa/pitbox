@@ -1051,7 +1051,9 @@ export class DeviceUi {
     const t = await this.#target(selector);
     const {snap, target, moving} = await this.#steady(selector, t.snap, t.target);
     this.#front(snap);
-    await this.#call('tap', {x: target.x, y: target.y});
+    // Where the screen shows the field, as a press would tap it: a button drawn over its centre would take the tap.
+    const at = target.index !== undefined ? tapPoint(snap, target.index, await this.#tapArea()) : target;
+    await this.#call('tap', {x: at.x, y: at.y});
     if (!this.#runner.waitsForFocus) await this.#call('idle', {quiet: 150, timeout: 1000}, 6000);
     const editable = target.node && (target.node.f ?? '').includes('e');
     let note: string | undefined = moving ? `the field was still moving after ${STEADY_MS / 1000} s: tapped where it was last seen` : undefined;
