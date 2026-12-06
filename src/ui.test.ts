@@ -1445,6 +1445,74 @@ describe('a press that opens a screen sliding in', () => {
   }, 15_000);
 });
 
+describe('a target still moving when it is pressed', () => {
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+  /** A banner whose centre is at `ys[k]` on the k-th read of the tree (the last one from then on), and the taps it got. */
+  const springing = (ys: (k: number) => number, cls = 'Button', f = 'c') => {
+    const taps: string[] = [];
+    let reads = 0;
+    let readsBeforeTap = -1;
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap' || cmd === 'longpress' || cmd === 'doubletap') {
+          taps.push(`${cmd} ${args.x},${args.y}`);
+          if (readsBeforeTap < 0) readsBeforeTap = reads;
+        }
+        if (cmd === 'tree') {
+          const y = ys(reads++);
+          return {windows: app, nodes: [{p: -1, w: 0, c: cls, b: [16, y - 36, 386, y + 36], id: 'push-banner', t: 'Run finished', f}]};
+        }
+        if (cmd === 'info') return {width: 402, height: 874, platform: 'ios'};
+        if (cmd === 'text') return {set: true};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    return {runner, taps, reads: () => readsBeforeTap};
+  };
+  const frames = [198, 316, 100, 100];
+  const seq = (k: number) => frames[Math.min(k, frames.length - 1)]!;
+
+  it('is tapped where it settles, not where the first snapshot caught it on its way in', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const b = springing(seq);
+    const r = await new DeviceUi(b.runner as never).press('id=push-banner');
+    expect(b.taps).toEqual(['tap 201,100']);
+    expect(r.note ?? '').not.toMatch(/still moving/);
+  });
+
+  it('waits for it the same way before a long press and before the tap that focuses a field', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const b = springing(seq);
+    await new DeviceUi(b.runner as never).press('id=push-banner', 'longpress');
+    expect(b.taps).toEqual(['longpress 201,100']);
+    const f = springing(seq, 'TextField', 'e');
+    await new DeviceUi(f.runner as never).fill('id=push-banner', 'Ada');
+    expect(f.taps[0]).toBe('tap 201,100');
+  });
+
+  it('costs a target standing still one more read and no wait', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const b = springing(() => 100);
+    const t0 = Date.now();
+    await new DeviceUi(b.runner as never).press('id=push-banner');
+    expect(b.taps).toEqual(['tap 201,100']);
+    // One read to find it, one to see it where it was.
+    expect(b.reads()).toBe(2);
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+
+  it('is tapped where it was last seen when it never stands still, and the note says so', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const b = springing(k => (k % 2 ? 300 : 200));
+    const r = await new DeviceUi(b.runner as never).press('id=push-banner');
+    expect(b.taps).toHaveLength(1);
+    const last = b.reads() % 2 ? 200 : 300;
+    expect(b.taps[0]).toBe(`tap 201,${last}`);
+    expect(r.note).toMatch(/the target was still moving after 1\.5 s: tapped where it was last seen/);
+  }, 15_000);
+});
+
 describe('a press that starts a navigation after the UI looked quiet', () => {
   it('answers with the screen it led to, not with the first frame of the change', async () => {
     const {DeviceUi} = await import('./ui/device.ts');

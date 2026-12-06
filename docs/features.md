@@ -98,7 +98,11 @@ compact text.
   of it, such as a banner over a large title, is pressed); a
   tap that only closed the keyboard (a list that spends the first tap on it; on iOS the scroller and its scroll
   indicator moving as the keyboard's inset goes still count as only the keyboard) is pressed again where the target is
-  now; with the keyboard up a tap waits for its target to stand still (a form lifting its submit above the keyboard
+  now; a target still moving when it is read (a banner springing in, a toast sliding down) is read again until its
+  frame is where the read before had it, within 2 points, before a press, long press, double tap, a fill's tap, a
+  `touch down` or a mouse right-click or hover goes to it — a still target costs one more read — and one that is still
+  moving after 1.5 s is pressed where it was last seen, with a note saying so (`press x,y` goes where it is told);
+  with the keyboard up a tap waits for its target to stand still (a form lifting its submit above the keyboard
   a moment after a field changed moves it under the finger), so no press is sent twice to make up for a miss; a
   keyboard over the target, once it stands still, is scrolled out from under when the target is in a list, else closed
   with back (never with return, which submits a single-line field's form or types a new line in a multi-line one: on
