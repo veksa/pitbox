@@ -15,6 +15,16 @@ import {rotateLog} from '../util/files.ts';
 /** The daemon answered and said no (as opposed to not answering). */
 export class DaemonError extends Error {}
 
+/**
+ * Work that the daemon bounds itself and that can run for longer than a quarter of an hour: a native build (30 min
+ * by default, more when configured, plus its turn on the machine), an install that builds first, and flows, a
+ * matrix or a whole suite, which have no limit as a whole. A shorter wait here would give up on work still going.
+ */
+const LONG_METHODS = new Set(['build', 'install', 'run', 'matrix', 'suite', 'as']);
+
+/** How long the client waits for a method's answer: hours for the long ones, a quarter of an hour for the rest. */
+export const callTimeoutMs = (method: string): number => (LONG_METHODS.has(method) ? 6 * 60 * 60_000 : 15 * 60_000);
+
 export class DaemonClient {
   readonly info: DaemonInfo;
   /** Something the agent should hear once, with its next answer (a daemon of another version kept as it is). */
@@ -24,7 +34,7 @@ export class DaemonClient {
     this.info = info;
   }
 
-  async call<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = 15 * 60_000): Promise<T> {
+  async call<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = callTimeoutMs(method)): Promise<T> {
     const {status, text} = await post(this.info.port, {'content-type': 'application/json', 'x-pitbox-token': this.info.token, [VERSION_HEADER]: VERSION}, JSON.stringify({method, params}), timeoutMs);
     const body = JSON.parse(text) as {ok: boolean; result?: T; error?: string};
     if (!body.ok) throw new DaemonError(body.error ?? `daemon error (${status})`);

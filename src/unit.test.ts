@@ -1057,3 +1057,12 @@ describe('log rotation', () => {
     fs.rmSync(dir, {recursive: true, force: true});
   });
 });
+
+describe('daemon call timeouts', () => {
+  it('waits hours for a build or a suite and a quarter of an hour for an action', async () => {
+    const {callTimeoutMs} = await import('./daemon/client.ts');
+    expect(callTimeoutMs('suite')).toBeGreaterThan(2 * 60 * 60_000);
+    expect(callTimeoutMs('build')).toBeGreaterThan(2 * 60 * 60_000);
+    expect(callTimeoutMs('press')).toBe(15 * 60_000);
+  });
+});
