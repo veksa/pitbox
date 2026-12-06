@@ -931,7 +931,7 @@ describe('android runner start', () => {
     expect(instrumentCommand(36)).toContain('--no-hidden-api-checks');
     // An unreadable level keeps the option, as before.
     expect(instrumentCommand(Number.NaN)).toContain('--no-hidden-api-checks');
-    expect(instrumentCommand(26)).toMatch(/^rm -f \S+; nohup am instrument -w -r -e port \d+ dev\.pitbox\.runner\/\.RunnerInstrumentation > \S+ 2>&1 &$/);
+    expect(instrumentCommand(26)).toMatch(/^rm -f \S+; nohup am instrument -w -r dev\.pitbox\.runner\/\.RunnerInstrumentation > \S+ 2>&1 &$/);
   });
 });
 

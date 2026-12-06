@@ -54,6 +54,8 @@ const fakeDevice = async (init: Partial<Device> = {}) => {
   const driver = {
     async adb(args: string[]) {
       await pause(20);
+      // The runner serves only adb, on its abstract socket: a forward to a TCP port on the device reaches nothing.
+      if (args[0] === 'forward' && args[1] !== '--remove' && args[2] !== 'localabstract:pitbox-runner') throw new Error(`forward to ${args[2]}`);
       if (args[0] === 'forward') return {code: 0, stdout: args[1] === '--remove' ? '' : `${port}\n`, stderr: ''};
       if (args[0] === 'install') {
         await pause(150);
@@ -84,7 +86,7 @@ const fakeDevice = async (init: Partial<Device> = {}) => {
         dev.out = '';
         setTimeout(() => {
           dev.running = true;
-          dev.out = 'INSTRUMENTATION_STATUS: pitbox=ready 7912\n';
+          dev.out = 'INSTRUMENTATION_STATUS: pitbox=ready @pitbox-runner\n';
         }, 200);
         return '';
       }

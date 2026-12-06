@@ -14,8 +14,9 @@ import {AndroidError} from './error.ts';
 
 export const RUNNER_PACKAGE = 'dev.pitbox.runner';
 /** Must match `versionCode` in runners/android/build.gradle.kts. */
-export const RUNNER_VERSION = 25;
-const DEVICE_PORT = 7912;
+export const RUNNER_VERSION = 26;
+/** The runner's abstract socket on the device: only adb's connections are served (RunnerInstrumentation.kt). */
+const DEVICE_SOCKET = 'pitbox-runner';
 /** The instrumentation's output on the device: its ready line or why it failed. */
 const RUNNER_OUT = '/data/local/tmp/pitbox-runner.out';
 
@@ -57,7 +58,7 @@ type Pending = {resolve: (v: Record<string, unknown>) => void; reject: (e: Error
  */
 export function instrumentCommand(sdk: number): string {
   const hidden = !Number.isFinite(sdk) || sdk >= 28 ? ' --no-hidden-api-checks' : '';
-  return `rm -f ${RUNNER_OUT}; nohup am instrument -w -r${hidden} -e port ${DEVICE_PORT} ${RUNNER_PACKAGE}/.RunnerInstrumentation > ${RUNNER_OUT} 2>&1 &`;
+  return `rm -f ${RUNNER_OUT}; nohup am instrument -w -r${hidden} ${RUNNER_PACKAGE}/.RunnerInstrumentation > ${RUNNER_OUT} 2>&1 &`;
 }
 
 export class AndroidRunner {
@@ -186,7 +187,7 @@ export class AndroidRunner {
   /** Connects to a runner listening on the device; true once it answers. */
   async #connect(): Promise<boolean> {
     if (!this.#hostPort) {
-      const fwd = await this.#driver.adb(['forward', 'tcp:0', `tcp:${DEVICE_PORT}`], this.serial);
+      const fwd = await this.#driver.adb(['forward', 'tcp:0', `localabstract:${DEVICE_SOCKET}`], this.serial);
       this.#hostPort = Number(fwd.stdout.trim());
       if (!this.#hostPort) throw new AndroidError(`adb forward failed: ${fwd.stderr.trim()}`);
     }
