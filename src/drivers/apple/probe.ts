@@ -5,6 +5,7 @@
 // settles as before, by comparing trees.
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,6 +51,38 @@ export const probeSocket = (udid: string, bundle: string): string => {
   const name = `${udid.slice(0, 8)}-${crypto.createHash('sha1').update(bundle).digest('hex').slice(0, 8)}.sock`;
   const home = path.join(pitboxHome(), 'probe', name);
   return Buffer.byteLength(home) <= 103 ? home : path.join(os.tmpdir(), `pitbox-probe-${name}`);
+};
+
+/** The socket of the probe in the app pitbox last launched on each simulator. */
+const launched = new Map<string, string>();
+
+export const rememberProbe = (udid: string, socket: string) => launched.set(udid, socket);
+
+/** Waits for the app pitbox launched last on a simulator to stand still; undefined when its probe cannot tell. */
+export const appQuiet = (udid: string, quietMs: number, timeoutMs: number): Promise<AppQuiet | undefined> => {
+  const socket = launched.get(udid);
+  return socket ? untilAppQuiet(socket, quietMs, timeoutMs) : Promise.resolve(undefined);
+};
+
+/**
+ * Removes the sockets probes left on a simulator (an app killed, not quit, never removes its own): called when it
+ * shuts down or boots, when no app of it runs.
+ */
+export const forgetProbes = (udid: string) => {
+  launched.delete(udid);
+  const prefix = `${udid.slice(0, 8)}-`;
+  for (const [dir, name] of [
+    [path.join(pitboxHome(), 'probe'), prefix],
+    [os.tmpdir(), `pitbox-probe-${prefix}`],
+  ] as const) {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const n of names) if (n.startsWith(name) && n.endsWith('.sock')) fs.rmSync(path.join(dir, n), {force: true});
+  }
 };
 
 export type ProbeState = {app: string; active: boolean; anims: number; transitions: number; lag: number} | {main: 'busy'};

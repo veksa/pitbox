@@ -878,6 +878,27 @@ describe('the probe in an app', () => {
     expect(await askProbe(path.join(os.tmpdir(), `pitbox-no-probe-${process.pid}.sock`), 1000)).toBeUndefined();
   });
 
+  it('leaves no sockets of a simulator behind once it shuts down or boots, and keeps the others', async () => {
+    const {forgetProbes, probeSocket} = await import('./drivers/apple/probe.ts');
+    const was = process.env.PITBOX_HOME;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-home-'));
+    try {
+      process.env.PITBOX_HOME = home;
+      const mine = probeSocket('AAAA1111-0000-0000-0000-000000000000', 'com.example.app');
+      const other = probeSocket('BBBB2222-0000-0000-0000-000000000000', 'com.example.app');
+      fs.mkdirSync(path.dirname(mine), {recursive: true});
+      fs.writeFileSync(mine, '');
+      fs.writeFileSync(other, '');
+      forgetProbes('AAAA1111-0000-0000-0000-000000000000');
+      expect(fs.existsSync(mine)).toBe(false);
+      expect(fs.existsSync(other)).toBe(true);
+    } finally {
+      if (was === undefined) delete process.env.PITBOX_HOME;
+      else process.env.PITBOX_HOME = was;
+      fs.rmSync(home, {recursive: true, force: true});
+    }
+  });
+
   it('keeps its socket path within what a socket takes', async () => {
     const {probeSocket} = await import('./drivers/apple/probe.ts');
     const was = process.env.PITBOX_HOME;
