@@ -10,22 +10,15 @@ import {connect} from './daemon/client.ts';
 import {Activity, watchLoop} from './daemon/activity.ts';
 import {stopWithin} from './daemon/server.ts';
 import {freePort, tcpOpen} from './util/net.ts';
-import {isAlive} from './util/proc.ts';
+import {isAlive, killTreeAndWait} from './util/proc.ts';
 
 const dirs: string[] = [];
 const started: number[] = [];
 
 afterEach(async () => {
-  const pids = started.splice(0);
-  for (const pid of pids) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // gone
-    }
-  }
-  // A daemon holds its project's folder until it is gone, which on Windows keeps the folder from being removed.
-  for (const pid of pids) await until(() => !isAlive(pid), 15_000);
+  // With every process it started: on Windows a killed process's children live on, and a process whose working
+  // directory is the project's folder keeps that folder from being removed.
+  for (const pid of started.splice(0)) await killTreeAndWait(pid, 15_000);
   for (const d of dirs.splice(0)) fs.rmSync(d, {recursive: true, force: true, maxRetries: 20, retryDelay: 250});
 });
 
@@ -88,7 +81,8 @@ describe('a daemon at work', () => {
     await first.call('up', {});
     expect(await tcpOpen(push)).toBe(true);
     expect(await tcpOpen(llm)).toBe(true);
-    process.kill(first.info.pid, 'SIGKILL');
+    // Its whole tree: what it started would otherwise outlive it on Windows and hold the project's folder.
+    await killTreeAndWait(first.info.pid, 15_000);
     expect(await until(async () => !isAlive(first.info.pid) && !(await tcpOpen(push)), 15_000)).toBe(true);
     const next = await connect({config});
     started.push(next.info.pid);
