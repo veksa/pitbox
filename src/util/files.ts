@@ -55,3 +55,14 @@ export const rotateLog = (file: string, maxBytes = 5 * 1024 * 1024): void => {
     // no log yet, or another process rotated it first
   }
 };
+
+/**
+ * `name` resolved under `root`, refused when it leads out of it (`../../.ssh/x`, an absolute path elsewhere): a
+ * file name a caller passes writes in the folder it is meant for, never anywhere on the disk.
+ */
+export const inside = (root: string, name: string, what: string): string => {
+  const file = path.resolve(root, name);
+  const rel = path.relative(path.resolve(root), file);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`${what} must stay inside ${root}: ${name}`);
+  return file;
+};

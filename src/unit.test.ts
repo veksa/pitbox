@@ -1103,3 +1103,14 @@ describe('a command filled from a template', () => {
     }
   });
 });
+
+describe('a file name a caller passes', () => {
+  it('stays inside the folder it is meant for', async () => {
+    const {inside} = await import('./util/files.ts');
+    const root = path.join(os.tmpdir(), 'pitbox-root');
+    expect(inside(root, 'reports/junit.xml', 'a report')).toBe(path.join(root, 'reports', 'junit.xml'));
+    expect(() => inside(root, '../../.ssh/authorized_keys', 'a report')).toThrow(/must stay inside/);
+    expect(() => inside(root, path.join(os.homedir(), '.zshrc'), 'a report')).toThrow(/must stay inside/);
+    expect(() => inside(root, '.', 'a report')).toThrow(/must stay inside/);
+  });
+});

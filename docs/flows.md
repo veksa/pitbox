@@ -189,7 +189,7 @@ and its subfolders in one call:
   own either.
 - `--devices a,b` splits the flows over those devices: each takes the next flow as soon as it is free, so a slow
   flow does not hold the others back. Without it the flows run one after another on the current device.
-- `--junit report.xml` writes a JUnit report (a test case per flow, its failure with the step and error) for CI.
+- `--junit report.xml` writes a JUnit report (a test case per flow, its failure with the step and error) for CI. The path stays inside the project; screenshot and recorded flow names stay in their folders too.
 - The answer is one line of the flows that passed and a line per failure: `✗ checkout on Pixel_8 · 12.3s — line 7
   (press id=pay): nothing matches "id=pay"`. Run the failed one alone for its screen and its suggested fix.
 

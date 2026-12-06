@@ -57,7 +57,7 @@ import {WearRelay} from '../drivers/android/wearRelay.ts';
 import {Activity} from './activity.ts';
 import {VERSION} from './info.ts';
 import {buildInputs, ensureBuild, type NativePlatform} from '../native/builds.ts';
-import {writeWhole} from '../util/files.ts';
+import {inside, writeWhole} from '../util/files.ts';
 
 type Params = Record<string, unknown>;
 
@@ -668,7 +668,7 @@ export class Engine {
   }
 
   #shotFile(name?: string) {
-    return path.join(this.#loaded.stateDir, 'shots', `${name ?? new Date().toISOString().replace(/[:.]/g, '-')}.jpg`);
+    return inside(path.join(this.#loaded.stateDir, 'shots'), `${name ?? new Date().toISOString().replace(/[:.]/g, '-')}.jpg`, 'a screenshot name');
   }
 
   async #goto(device: string | undefined, route: string, params: Record<string, string>) {
@@ -3461,13 +3461,13 @@ export class Engine {
       const devices = (p.devices as string[] | undefined) ?? (str(p, 'device') ? [str(p, 'device')!] : []);
       const t0 = Date.now();
       const results = await runShards(picked, devices, (f, device) => runFlow(this.#flowHost(device), f.source, params));
-      const junit = str(p, 'junit');
+      const junitName = str(p, 'junit');
+      const junit = junitName ? inside(this.#loaded.root, junitName, 'a junit report') : undefined;
       if (junit) {
-        const file = path.resolve(this.#loaded.root, junit);
-        fs.mkdirSync(path.dirname(file), {recursive: true});
-        fs.writeFileSync(file, junitReport(path.basename(dir), results));
+        fs.mkdirSync(path.dirname(junit), {recursive: true});
+        fs.writeFileSync(junit, junitReport(path.basename(dir), results));
       }
-      return {results, ms: Date.now() - t0, ...(junit ? {junit: path.resolve(this.#loaded.root, junit)} : {})};
+      return {results, ms: Date.now() - t0, ...(junit ? {junit} : {})};
     },
 
     goto: async (p: Params) => {
@@ -3507,7 +3507,7 @@ export class Engine {
       const lines = (await this.ui(str(p, 'device'))).stopRecording();
       const name = str(p, 'name');
       if (!name) return {lines};
-      const file = path.resolve(this.#flowsDir(), name.endsWith('.flow') ? name : `${name}.flow`);
+      const file = inside(this.#flowsDir(), name.endsWith('.flow') ? name : `${name}.flow`, 'a recorded flow');
       fs.mkdirSync(path.dirname(file), {recursive: true});
       fs.writeFileSync(file, `${lines.join('\n')}\n`);
       return {file, lines};
