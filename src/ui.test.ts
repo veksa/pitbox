@@ -593,6 +593,14 @@ describe('flows', () => {
     expect(r.timing?.steps[0]).toMatchObject({line: 1, step: '6 press? steps at lines 1-6'});
   });
 
+  it('sets a value from a tool step under a platform prefix or a retry, for the steps after it', async () => {
+    const {host} = fakeHost([['Home']]);
+    host.platform = async () => 'android';
+    const r = await runFlow(host, 'android: tool sql query=ab as two\nretry 2 tool sql query=abc as three\nfill id=x "${two} ${three}"');
+    expect(r).toMatchObject({ok: true, steps: 3});
+    expect(r.notes).toEqual(expect.arrayContaining(['line 1: two = "rows: 2"', 'line 2: three = "rows: 3"']));
+  });
+
   it('presses an optional target when it shows and goes on when it does not', async () => {
     const {host, calls} = fakeHost([['Save Password?', 'Not Now'], ['Home']]);
     const r = await runFlow(host, 'press? text="Not Now" 1\npress? text=Later\nexpect text=Home');

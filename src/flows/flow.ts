@@ -108,8 +108,8 @@ export const substitute = (token: string, params: Record<string, string>, later?
     throw new Error(`missing flow parameter \${${k}}`);
   });
 
-/** The name a `copy … as <name>` or `tool … as <name>` step sets, if it is one. */
-export const setsValue = (raw: string): string | undefined => /^(?:copy|tool)\s.*\sas\s+(\w+)\s*$/.exec(raw.trim())?.[1];
+/** The name a `copy … as <name>` or `tool … as <name>` step sets, if it is one: also under a platform or a retry. */
+export const setsValue = (raw: string): string | undefined => /^(?:\w+:\s+)?(?:retry\s+\d+\s+)?(?:copy|tool)\s.*\sas\s+(\w+)\s*$/.exec(raw.trim())?.[1];
 
 /**
  * A step's tokens with the values set so far: a quoted token takes the value escaped, so a value with quotes or
@@ -172,7 +172,7 @@ export const parseFlow = (source: string, params: Record<string, string> = {}): 
       let [cmd = '', ...args] = tokenize(raw).map(t => substitute(t, params, set));
       const prefix = PLATFORM_PREFIX.exec(cmd)?.[1];
       if (prefix) [cmd = '', ...args] = args;
-      const name = setsValue(raw.replace(/^\w+:\s+/, ''));
+      const name = setsValue(raw);
       if (name && params[name] === undefined) set.add(name);
       return {line, cmd, args, text: raw, ...(prefix ? {only: (prefix === 'apple' ? 'ios' : prefix) as Platform} : {})};
     } catch (e) {
