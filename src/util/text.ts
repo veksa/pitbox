@@ -33,13 +33,5 @@ export const clipLines = (lines: string[], width = 240): string[] => lines.map(l
 
 export const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
-/** Replaces `{key}` placeholders; values go through `quote`. Unknown keys are an error, not an empty string. */
-export const renderTemplate = (template: string, params: Record<string, string | number | undefined>, quote: (v: string) => string): string =>
-  template.replace(/\{(\w+)\}/g, (_, key: string) => {
-    const value = params[key];
-    if (value === undefined) throw new Error(`missing parameter {${key}}`);
-    return quote(String(value));
-  });
-
 /** Placeholder names used in a template, in order of appearance. */
 export const templateParams = (template: string): string[] => [...new Set([...template.matchAll(/\{(\w+)\}/g)].map(m => m[1] as string))];

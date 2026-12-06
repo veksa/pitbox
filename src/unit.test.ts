@@ -14,8 +14,8 @@ import {shownPath} from './format.ts';
 import {composeTarget, fileStack, parseInspect, stackVerdict, type ComposeContainer} from './stand/compose.ts';
 import {parseProbe, probePort} from './stand/health.ts';
 import {orderServices, restartOrder, stopOrder} from './stand/services.ts';
-import {quoteArg} from './util/proc.ts';
-import {renderTemplate, tailLines, templateParams} from './util/text.ts';
+import {fillCommand, quoteArg} from './util/proc.ts';
+import {tailLines, templateParams} from './util/text.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-test-'));
 
@@ -251,8 +251,8 @@ describe('templates and quoting', () => {
     expect(quoteArg('a b', 'cmd')).toBe('"a b"');
   });
   it('fills placeholders and refuses missing ones', () => {
-    expect(renderTemplate('call {req} {json}', {req: 'Ping', json: '{}'}, v => `<${v}>`)).toBe('call <Ping> <{}>');
-    expect(() => renderTemplate('x {y}', {}, v => v)).toThrow(/missing parameter/);
+    expect(fillCommand('call {req} {json}', {req: 'Ping', json: '{}'}, 'sh')).toBe("call Ping '{}'");
+    expect(() => fillCommand('x {y}', {}, 'sh')).toThrow(/missing parameter/);
     expect(templateParams('a {x} {y} {x}')).toEqual(['x', 'y']);
   });
   it('tails and filters lines', () => {
@@ -1087,5 +1087,19 @@ describe('doctor on config keys', () => {
     const r = await runDoctor(ctx, {only: ['config-keys']});
     expect(r.findings).toEqual([expect.objectContaining({rule: 'config-keys', severity: 'warn', message: expect.stringContaining('devServer')})]);
     await expect(runDoctor(ctx, {only: ['config-kyes']})).rejects.toThrow(/no doctor rule config-kyes/);
+  });
+});
+
+describe('a command filled from a template', () => {
+  it.skipIf(process.platform === 'win32')('keeps every value text, inside the template\'s own quotes too', async () => {
+    const {runShell} = await import('./util/proc.ts');
+    // Run as a command, either substitution prints PWNED; kept as text, the output holds only the split word.
+    const evil = `a'b"c $(echo PW''NED) \`echo PW""NED\` \\ end`;
+    for (const template of ['printf %s {v}', "printf %s '{v}'", 'printf %s "{v}"', `node -e "process.stdout.write('{v}'.length + ':' + process.argv.length)"`]) {
+      const cmd = fillCommand(template, {v: evil}, 'sh');
+      const r = await runShell(cmd, {shell: '/bin/sh'});
+      expect(r.stdout, template).not.toContain('PWNED');
+      if (template.startsWith('printf')) expect(r.stdout, template).toBe(evil);
+    }
   });
 });

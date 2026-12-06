@@ -310,7 +310,7 @@ tools: {
 
 | Field | Meaning |
 |---|---|
-| `run` | command with `{param}` placeholders; values are quoted for the shell. `{apple_device}` and `{android_device}` are built in (below) |
+| `run` | command with `{param}` placeholders; values are quoted for the shell where they stand: bare, as one argument; inside the command's own quotes (`'{msg}'`, `"{msg}"`), escaped for those quotes, so a value's quotes or `$(…)` stay text. A value is never an option guard: put `--` before it when the program reads options. `{apple_device}` and `{android_device}` are built in (below) |
 | `params` | every placeholder except the built-in ones must be listed (checked on load), and those cannot be declared. `name: 'description'` is a required parameter. `name: {description, default}` is an optional one: left out, `{name}` becomes the default (quoted), or nothing at all — not even an empty argument — when there is no default. `pitbox tools` marks optional ones with `?` |
 | `description` | shown to agents |
 | `cwd`, `env`, `timeout` | working directory, environment, seconds (default 120) |

@@ -49,6 +49,42 @@ export const quoteArg = (value: string, kind: ShellKind): string => {
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 };
 
+/**
+ * A command line from a template with `{key}` placeholders, each value quoted for where it stands: unquoted, it is
+ * quoted as one argument; inside the template's own quotes (`echo '{msg}'`, `node -e "…'{file}'…"`), it is escaped
+ * for those quotes, so a quote or `$(…)` in the value stays text and never ends them. Unknown keys are an error.
+ */
+export const fillCommand = (template: string, params: Record<string, string | number | undefined>, kind: ShellKind): string => {
+  let out = '';
+  let quote: '' | "'" | '"' = '';
+  for (let i = 0; i < template.length; i++) {
+    const ch = template[i]!;
+    const key = ch === '{' ? /^\{(\w+)\}/.exec(template.slice(i))?.[1] : undefined;
+    if (key !== undefined) {
+      const raw = params[key];
+      if (raw === undefined) throw new Error(`missing parameter {${key}}`);
+      const v = String(raw);
+      if (!quote) out += quoteArg(v, kind);
+      else if (kind === 'cmd') out += v.replace(/"/g, '""');
+      else if (quote === "'") out += v.replace(/'/g, `'\\''`);
+      else out += v.replace(/[\\"$`]/g, m => `\\${m}`);
+      i += key.length + 1;
+      continue;
+    }
+    out += ch;
+    if (quote) {
+      if (ch === quote) quote = '';
+      // A backslash escapes the next character inside POSIX double quotes (and outside any).
+      else if (ch === '\\' && quote === '"' && kind !== 'cmd' && i + 1 < template.length) out += template[++i];
+    } else if (ch === '"' || (ch === "'" && kind !== 'cmd')) {
+      quote = ch;
+    } else if (ch === '\\' && kind !== 'cmd' && i + 1 < template.length) {
+      out += template[++i];
+    }
+  }
+  return out;
+};
+
 export type RunResult = {code: number | null; stdout: string; stderr: string; timedOut: boolean; ms: number; signal?: NodeJS.Signals | null};
 
 /**

@@ -3,8 +3,8 @@
 
 import path from 'node:path';
 import {isDevicePlaceholder, toolParams, type DevicePlaceholder, type ToolConfig} from '../config/schema.ts';
-import {quoteArg, resolveShell, runShell} from '../util/proc.ts';
-import {clipMiddle, renderTemplate, templateParams} from '../util/text.ts';
+import {fillCommand, resolveShell, runShell} from '../util/proc.ts';
+import {clipMiddle, templateParams} from '../util/text.ts';
 import type {StandContext} from './services.ts';
 
 /** The device placeholders a tool's command uses. */
@@ -35,7 +35,7 @@ export const runTool = async (
   }
   // An optional parameter with no value and no default leaves no argument behind, not an empty one.
   const run = tool.run.replace(/\{(\w+)\}/g, (m, key: string) => (dropped.has(key) ? '' : m));
-  const command = renderTemplate(run, filled, v => quoteArg(v, shell.kind));
+  const command = fillCommand(run, filled, shell.kind);
   const r = await runShell(command, {
     cwd: tool.cwd ? path.resolve(ctx.root, tool.cwd) : ctx.root,
     env: {...process.env, ...ctx.env, ...tool.env},

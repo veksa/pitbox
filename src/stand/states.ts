@@ -6,8 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {AndroidDriver} from '../drivers/android/driver.ts';
-import {quoteArg, resolveShell, runShell} from '../util/proc.ts';
-import {renderTemplate} from '../util/text.ts';
+import {fillCommand, resolveShell, runShell} from '../util/proc.ts';
 import {type Exec, exec, pgRestore, pgSave, type PostgresStateConfig, redisFlush, type RedisStateConfig} from './pgState.ts';
 import type {StandContext} from './services.ts';
 
@@ -197,7 +196,7 @@ export class StateStore {
     const template = this.#cfg[kind];
     if (!template) return false;
     const shell = resolveShell(this.#ctx.shell);
-    const cmd = renderTemplate(template, {name, file: this.#file(name)}, v => quoteArg(v, shell.kind));
+    const cmd = fillCommand(template, {name, file: this.#file(name)}, shell.kind);
     const r = await runShell(cmd, {cwd: this.#ctx.root, shell: this.#ctx.shell, timeoutMs: 600_000});
     if (r.code !== 0) throw new Error(`state ${kind} command failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
     return true;

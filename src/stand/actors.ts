@@ -6,8 +6,8 @@ import path from 'node:path';
 import type {ChildProcess} from 'node:child_process';
 import type {ActorConfig} from '../config/schema.ts';
 import {freePort} from '../util/net.ts';
-import {killTree, quoteArg, resolveShell, spawnShell} from '../util/proc.ts';
-import {renderTemplate, tailLines} from '../util/text.ts';
+import {fillCommand, killTree, resolveShell, spawnShell} from '../util/proc.ts';
+import {tailLines} from '../util/text.ts';
 import {waitForProbe} from './health.ts';
 import type {StandContext} from './services.ts';
 
@@ -45,7 +45,7 @@ export class ActorManager {
     if (this.#running.has(name)) return this.#running.get(name)!.state;
     const p = port ?? (await freePort());
     const shell = resolveShell(this.#ctx.shell);
-    const command = renderTemplate(cfg.start, {name, port: p}, v => quoteArg(v, shell.kind));
+    const command = fillCommand(cfg.start, {name, port: p}, shell.kind);
     fs.mkdirSync(path.dirname(this.#logFile(name)), {recursive: true});
     const log = fs.createWriteStream(this.#logFile(name), {flags: 'a'});
     log.write(`\n--- pitbox actor ${name} (${type}) ${new Date().toISOString()} :: ${command}\n`);
