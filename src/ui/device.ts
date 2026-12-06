@@ -46,6 +46,11 @@ const FOLLOW_MS = 1200;
 const LOOK_MS = 80;
 /** How many screens a caller was shown are kept for `snapshot since=`. */
 const SHOWN_KEPT = 8;
+/**
+ * How long after a runner that compares trees calls a new screen quiet its tree may still hold nodes of the screen
+ * it left: measured on iOS up to about 270 ms after a navigation back.
+ */
+const LEFTOVER_MS = 300;
 /** Between two looks while a scrolled list is watched for gliding on: longer than a frame, so a slow glide shows. */
 const STILL_LOOK_MS = 150;
 /** How long a scrolled list is watched for gliding on before it counts as still anyway. */
@@ -488,6 +493,7 @@ export class DeviceUi {
     // Quiet at once: the runner saw no event after the input, so the effect had not begun yet (JS work before a
     // navigation) and the first change seen can be only its first frame.
     const quietAtOnce = r.idle && Date.now() - t < quietMs;
+    const quietEnd = Date.now();
     t = this.#phase('quiet', t);
     // Requests the action started: what they bring shows after they end, so the watch for a late effect starts then.
     const waited = this.#runner.countsRequests ? await this.#requestsEnd(1500) : this.#hooks.networkIdle ? await this.#hooks.networkIdle(1500) : false;
@@ -507,6 +513,19 @@ export class DeviceUi {
       t = this.#phase('stabilise', t);
     }
     let diff = diffSnapshots(before, snap);
+    // A new screen on a runner that settles by comparing trees: a navigation back keeps nodes of the screen it
+    // leaves (its back button, its title) in the tree, frames and all, until a moment after its transition, so two
+    // trees agree on a screen that is about to lose them. Looked at once more after that moment; follows on below
+    // when it changed.
+    let stale = false;
+    if (r.idle && diff.full && before && this.#runner.settlesByTrees) {
+      await new Promise(res => setTimeout(res, Math.max(0, quietEnd + LEFTOVER_MS - Date.now())));
+      const next = await this.snapshot();
+      stale = !sameScreen(next, snap);
+      snap = next;
+      diff = diffSnapshots(before, snap);
+      t = this.#phase('leftover', t);
+    }
     const late = !diff.changed;
     // Nothing changed yet: the screen is looked at again until `graceMs` after the input, so an effect that starts
     // a moment late (a sheet on the next frame, a render after a promise) is in the answer.
@@ -524,7 +543,7 @@ export class DeviceUi {
     // places), so the answer is the screen the action led to; while only lines have gone, the screen it leaves for
     // is not drawn yet and is waited for (up to FOLLOW_MS). A runner whose quiet answer already compared trees
     // after the change needs no second look, unless the change began after that answer.
-    if (diff.changed && (quietAtOnce || late || !this.#runner.settlesByTrees)) {
+    if (diff.changed && (quietAtOnce || late || stale || !this.#runner.settlesByTrees)) {
       const onlyGone = (d: SnapshotDiff) => !d.full && d.lines.every(l => l.startsWith('- '));
       const end = Date.now() + FOLLOW_MS;
       for (;;) {

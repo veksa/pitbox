@@ -3327,3 +3327,42 @@ describe('a fill whose last key makes the app move on', () => {
     expect(f.typed).toEqual(['123456']);
   });
 });
+
+describe('a runner that settles by comparing trees', () => {
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+  const button = (t: string, y: number) => ({p: -1, w: 0, c: 'Button', b: [0, y, 300, y + 40], t, f: 'c'});
+  /** A list screen whose row opens a detail screen; `back` on it returns to the list, its back button left in the tree for `leftMs`. */
+  const navigating = (leftMs: number) => {
+    let screen: 'list' | 'detail' = 'detail';
+    let backAt = 0;
+    const list = [button('General', 100), button('Privacy', 150), button('Display', 200)];
+    const detail = [button('Back', 40), button('About', 100), button('Storage', 150)];
+    return {
+      settlesByTrees: true,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap' && screen === 'detail' && Number(args.y) < 80) [screen, backAt] = ['list', Date.now()];
+        if (cmd === 'tree') {
+          const nodes = screen === 'detail' ? detail : Date.now() - backAt < leftMs ? [button('Back', 40), ...list] : list;
+          return {windows: app, nodes};
+        }
+        if (cmd === 'idle') {
+          // Quiet after the quiet time: the trees it compared agreed.
+          await new Promise(r => setTimeout(r, Number(args.quiet ?? 120) + 10));
+          return {idle: true};
+        }
+        if (cmd === 'info') return {width: 402, height: 874, platform: 'ios'};
+        return {};
+      },
+      stop: async () => undefined,
+    };
+  };
+
+  it('answers a navigation back with the screen it leads to, not one still holding the screen it left', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const ui = new DeviceUi(navigating(250) as never);
+    await ui.snapshot();
+    const r = await ui.press('text=Back');
+    expect(r.diff.lines.join('\n')).toContain('General');
+    expect(r.diff.lines.join('\n')).not.toContain('Back');
+  });
+});
