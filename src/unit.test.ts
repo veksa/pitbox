@@ -443,11 +443,23 @@ describe('the apple runner tree', () => {
     expect(regain).toMatch(/\} else if fields\(like: mark, in: a\)\.isEmpty \{\s+return false\s+\}/);
     // Key by key, each key after the first goes only to the field still there and holding the focus.
     const keys = swift.slice(swift.indexOf('private func typeKeys('), swift.indexOf('struct FieldMark {'));
-    expect(keys).toMatch(/if i > 0 \{\s+switch landing\(field, mark, in: a\) \{\s+case \.there: break/);
+    expect(keys).toMatch(/if i > 0 \{\s+switch beforeKey\(field, mark, in: a\) \{\s+case \.there: break/);
     expect(keys).toMatch(/case \.gone: throw RunnerError\("the field went away after \\\(i\) of \\\(keys\.count\) keys typed one by one: typing stopped, \\\(keys\.count - i\) keys not typed/);
     expect(keys).toMatch(/case \.left: throw RunnerError\("the keyboard focus left the field after \\\(i\) of \\\(keys\.count\) keys[^"]*nothing typed elsewhere"\)/);
     // No key-by-key loop types past these checks.
     expect(swift.match(/for ch in (?:before \+ )?text \{/g) ?? []).toEqual([]);
+  });
+
+  it('looks at a field again for a second before a key-by-key retype gives it up as gone or out of focus', () => {
+    // The key just typed re-renders the field (a controlled input; a secure field masking its last character): one
+    // look meanwhile found neither the focus on it nor the field, and the retype stopped with "the field went away"
+    // on a field that never left.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const look = swift.slice(swift.indexOf('private func beforeKey('), swift.indexOf('struct FieldMark {'));
+    expect(look).toMatch(/private func beforeKey\(_ field: XCUIElement, _ mark: FieldMark, in a: XCUIApplication, steady: TimeInterval = 1\) -> Landing \{/);
+    expect(look).toMatch(/let now = landing\(field, mark, in: a\)/);
+    expect(look).toMatch(/if case \.there = now \{ return now \}/);
+    expect(look).toMatch(/if Date\(\) >= end \{ return now \}\s+Thread\.sleep\(forTimeInterval: 0\.1\)/);
   });
 
   it('reads the focused element as one snapshot, so a field gone meanwhile is no focus rather than a failure', () => {

@@ -109,7 +109,8 @@ compact text.
   once more, and the fill fails naming the field that holds the focus rather than typing there; a field that
   dropped typed keys is typed again key by key, both said in the note — the field is told by its id (without one,
   by its label and placeholder), not by where it is, as a form scrolls it above the keyboard while it is typed into,
-  and a retype whose field lost the focus taps it where it is now before giving up; a fill whose last key makes the
+  and a retype whose field lost the focus taps it where it is now before giving up, while a field one look between two
+  keys misses (the key just typed re-renders it) is looked at again for a second before the retype stops; a fill whose last key makes the
   app move on (an entered code submits itself: the field goes with the screen, or stays and gives up the focus) is
   done, said in the note, and never typed again, while a field gone with keys still to type fails saying how many
   went in; React Native's

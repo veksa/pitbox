@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 8
+let runnerVersion = 9
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -914,7 +914,7 @@ final class Commands {
     let keys = Array(text)
     for (i, ch) in keys.enumerated() {
       if i > 0 {
-        switch landing(field, mark, in: a) {
+        switch beforeKey(field, mark, in: a) {
         case .there: break
         case .gone: throw RunnerError("the field went away after \(i) of \(keys.count) keys typed one by one: typing stopped, \(keys.count - i) keys not typed — the screen changed before the text was in")
         case .left: throw RunnerError("the keyboard focus left the field after \(i) of \(keys.count) keys typed one by one: typing stopped, \(keys.count - i) keys not typed, nothing typed elsewhere")
@@ -922,6 +922,21 @@ final class Commands {
       }
       Quiescence.waiting { field.typeText(String(ch)) }
       Thread.sleep(forTimeInterval: 0.05)
+    }
+  }
+
+  /// Where the field is before the next key typed one by one. One look can miss a field that is there and focused:
+  /// the key just typed re-renders the field (a controlled React Native input; a secure field masking its last
+  /// character), and the focus query and the tree read meanwhile find neither. Looked at again for up to `steady`
+  /// seconds while the field is not there with the focus; the last look is the answer — a screen that changed stays
+  /// changed.
+  private func beforeKey(_ field: XCUIElement, _ mark: FieldMark, in a: XCUIApplication, steady: TimeInterval = 1) -> Landing {
+    let end = Date().addingTimeInterval(steady)
+    while true {
+      let now = landing(field, mark, in: a)
+      if case .there = now { return now }
+      if Date() >= end { return now }
+      Thread.sleep(forTimeInterval: 0.1)
     }
   }
 
