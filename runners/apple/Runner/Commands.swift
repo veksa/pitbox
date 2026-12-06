@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 15
+let runnerVersion = 17
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -820,7 +820,22 @@ final class Commands {
 
   /// Types into a field that has the keyboard focus: what it held first goes, unless the text is appended.
   private func type(_ text: String, into field: XCUIElement, _ req: [String: Any]) throws -> [String: Any] {
-    if !(req["append"] as? Bool ?? false) { try clear(field) }
+    // What the field holds goes with the same event as the text: the cursor to the end, then delete keys ahead of
+    // the text (a fill of a field with text took 6.2 s with the cursor moved twice and the deletes an event of their
+    // own, 3 s this way). A secure field shows only bullets, and goes the careful way. What is left over is caught by
+    // the check after the keys.
+    var erase = ""
+    if !(req["append"] as? Bool ?? false) {
+      let held = shown(field)
+      if field.elementType == .secureTextField {
+        try clear(field)
+      } else if !held.isEmpty {
+        #if os(iOS) || os(visionOS)
+        field.typeKey(.downArrow, modifierFlags: .command)
+        #endif
+        erase = String(repeating: XCUIKeyboardKey.delete.rawValue, count: held.count)
+      }
+    }
     let before = req["append"] as? Bool ?? false ? ((field.value as? String) ?? "") : ""
     // `field` can be the query for the focused element, which types into whichever field holds the focus when the
     // keys go: a retype first checks that the focus is still on this field — by what the field is, not where it is,
@@ -831,7 +846,10 @@ final class Commands {
       return try secureText(field, text, held: before == (field.placeholderValue ?? "") ? 0 : before.count, mark: mark, in: a)
     }
     let issued = Self.issues.count
-    if !text.isEmpty { Quiescence.waiting { field.typeText(text) } }
+    // Typed without XCUITest's waits for the app between the keys, which cost 1.5–2 s for an app that keeps busy
+    // as it is typed into (a search updating its results): a field that dropped keys meanwhile is caught by the check
+    // below and typed again key by key, with the waits.
+    if !(erase + text).isEmpty { field.typeText(erase + text) }
     // All the keys went: the field is read where it is now, by its mark, never through the focus query, which the
     // last key can leave matching nothing (the app went on to another screen) or another field (the app moved the
     // focus on). A field gone, or one that gave the focus up as the last key went in (the app submitted or dismissed),

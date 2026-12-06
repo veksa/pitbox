@@ -468,12 +468,25 @@ describe('the apple runner tree', () => {
     expect(mark).toMatch(/if mark\.alike\(s\) \{ return !mark\.id\.isEmpty \|\| Self\.same\(s\.frame, mark\.frame\) \|\| fields\(like: mark, in: a\)\.count == 1 \}/);
   });
 
+  it('empties a field with the same event as the text, typed without waits, a secure field the careful way', () => {
+    // Moving the cursor twice and deleting as an event of its own, each with XCUITest's waits around it, made a fill
+    // of a field with text take 6 s; the check after the keys still types again key by key, with the waits.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('enum Landing {'));
+    expect(type).toMatch(/if field\.elementType == \.secureTextField \{\s+try clear\(field\)\s+\} else if !held\.isEmpty \{/);
+    expect(type).toMatch(/field\.typeKey\(\.downArrow, modifierFlags: \.command\)\s+#endif\s+erase = String\(repeating: XCUIKeyboardKey\.delete\.rawValue, count: held\.count\)/);
+    expect(type).toMatch(/if !\(erase \+ text\)\.isEmpty \{ field\.typeText\(erase \+ text\) \}/);
+    expect(type).toMatch(/try clear\(field\)\s+try typeKeys\(before \+ text/);
+    const keys = swift.slice(swift.indexOf('private func typeKeys('), swift.indexOf('private func beforeKey('));
+    expect(keys).toMatch(/Quiescence\.waiting \{ field\.typeText\(String\(ch\)\) \}/);
+  });
+
   it('takes a field gone, or one that gave the focus up, once all its keys were typed for a fill done, not a failure', () => {
     // An entered code that submits itself on its last key takes the field away with the screen: the focus query
     // then matches nothing, and reading the field through it failed a fill that had done its work.
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
     const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('enum Landing {'));
-    const burst = type.slice(type.indexOf('field.typeText(text)'));
+    const burst = type.slice(type.indexOf('field.typeText(erase + text)'));
     // After the burst the field is read by its mark, never through the focus query.
     expect(burst).not.toMatch(/field\.value/);
     expect(burst).toMatch(/let now = landing\(field, mark, in: a\)\s+if case \.left\(let s\) = now, \(s\.value as\? String\) == before \+ text \{\s+forgive\(since: issued\)\s+return \["set": true\]\s+\}\s+if let done = movedOn\(now, since: issued\) \{ return done \}/);

@@ -41,8 +41,9 @@ enum Quiescence {
     unsafeBitCast(wait, to: Long.self)(process, long, true, false, true)
   }
 
-  /// Runs `body` with XCUITest's waits as they were. Typing needs them: XCUITest waits for the app between the keys
-  /// it types, and a controlled React Native input that re-renders on every key drops the keys that come faster.
+  /// Runs `body` with XCUITest's waits as they were. Typing again after keys were dropped needs them: XCUITest waits
+  /// for the app between the keys it types, and a controlled React Native input that re-renders on every key can
+  /// drop the keys that come faster.
   static func waiting<T>(_ body: () throws -> T) rethrows -> T {
     let was = restored
     restored = true
