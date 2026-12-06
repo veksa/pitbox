@@ -13,11 +13,11 @@
 // pitbox booted for it is shut down after a grace in which the same session may take it again.
 
 import {execFileSync} from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {isAlive} from '../util/proc.ts';
+import {aside, busy, sleepSync, writeWhole} from '../util/files.ts';
 
 export type Platform = 'android' | 'apple';
 
@@ -221,37 +221,6 @@ export const listLeases = (): (Lease & {stale?: string})[] => {
     const stale = staleReason(l, now);
     return [stale ? {...l, stale} : l];
   });
-};
-
-const aside = (file: string) => `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
-
-/** Replaces a file whole: written aside and renamed in. */
-const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-/**
- * Errors Windows gives for a moment on a name another process has open, is deleting (a file in "delete pending"
- * state keeps its name until the last handle closes) or is renaming: busy, not broken.
- */
-const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
-const busy = (e: unknown) => process.platform === 'win32' && BUSY.has((e as NodeJS.ErrnoException).code ?? '');
-
-const writeWhole = (file: string, content: string) => {
-  fs.mkdirSync(path.dirname(file), {recursive: true});
-  const tmp = `${aside(file)}.tmp`;
-  fs.writeFileSync(tmp, content);
-  // Windows refuses a rename over a file another process is reading at that moment: retried briefly.
-  for (let i = 0; ; i++) {
-    try {
-      fs.renameSync(tmp, file);
-      return;
-    } catch (e) {
-      if (i >= 40 || !busy(e)) {
-        fs.rmSync(tmp, {force: true});
-        throw e;
-      }
-      sleepSync(5 + i * 5);
-    }
-  }
 };
 
 type LockBody = {pid: number; start?: number; at: number};

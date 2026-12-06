@@ -11,6 +11,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pitboxHome, withLock} from '../../lease/lease.ts';
+import {writeWhole} from '../../util/files.ts';
 
 export type Template = {
   udid: string;
@@ -36,12 +37,7 @@ const read = (): Template[] => {
   }
 };
 
-const write = (list: Template[]) => {
-  fs.mkdirSync(path.dirname(file()), {recursive: true});
-  const tmp = `${file()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(list, null, 1));
-  fs.renameSync(tmp, file());
-};
+const write = (list: Template[]) => writeWhole(file(), JSON.stringify(list, null, 1));
 
 export const listTemplates = (): Template[] => read();
 

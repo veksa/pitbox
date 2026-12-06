@@ -18,6 +18,7 @@ import {deviceError, deviceHint, isPhysical, pickTeam, profileExpiry, readSignin
 import {runnerSources, sourceHash, xcodeVersion} from './tools.ts';
 import {muxConnect} from './usbmux.ts';
 import {hid, hidChord} from './hid.ts';
+import {writeWhole} from '../../util/files.ts';
 
 /** Must match `runnerVersion` in runners/apple/Runner/Commands.swift. */
 export const RUNNER_VERSION = 11;
@@ -212,11 +213,7 @@ export const takeKeptRunner = (udid: string): KeptRunner | undefined => {
 };
 
 export const keepRunner = (udid: string, kept: KeptRunner) => {
-  const file = keptRunnerFile(udid);
-  fs.mkdirSync(path.dirname(file), {recursive: true});
-  const tmp = `${file}.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(kept));
-  fs.renameSync(tmp, file);
+  writeWhole(keptRunnerFile(udid), JSON.stringify(kept));
 };
 
 /**

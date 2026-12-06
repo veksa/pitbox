@@ -10,6 +10,7 @@
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import {writeWhole} from '../../util/files.ts';
 
 /** Daemons a slim simulator runs without. Kept on purpose: SpringBoard and the keyboard, notifications and push,
  *  widgets and Live Activities (chronod, liveactivitiesd), location, privacy prompts (tccd), the photo library,
@@ -174,9 +175,7 @@ const readStore = (file: string): Record<string, boolean> | undefined => {
 /** Written whole or not at all: launchd_sim never reads a half-written store. */
 const writeAtomic = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), {recursive: true, mode: 0o700});
-  const tmp = `${file}.pitbox-${process.pid}`;
-  fs.writeFileSync(tmp, text, {mode: 0o644});
-  fs.renameSync(tmp, file);
+  writeWhole(file, text, {mode: 0o644});
 };
 
 /** Labels pitbox disabled, with the value each had before (`null`: no entry). */

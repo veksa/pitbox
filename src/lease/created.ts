@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {pitboxHome, withLock} from './lease.ts';
+import {writeWhole} from '../util/files.ts';
 
 export type Created = {
   udid: string;
@@ -38,27 +39,8 @@ const read = (): Created[] => {
   }
 };
 
-const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-const write = (list: Created[]) => {
-  fs.mkdirSync(path.dirname(file()), {recursive: true});
-  const tmp = `${file()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(list, null, 1));
-  // Windows refuses a rename over a file another process has open for a moment (an antivirus, a reader): retried.
-  for (let i = 0; ; i++) {
-    try {
-      fs.renameSync(tmp, file());
-      return;
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (i >= 20 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) {
-        fs.rmSync(tmp, {force: true});
-        throw e;
-      }
-      sleepSync(25 * (i + 1));
-    }
-  }
-};
+const write = (list: Created[]) => writeWhole(file(), JSON.stringify(list, null, 1));
 
 export const listCreated = (): Created[] => read();
 
