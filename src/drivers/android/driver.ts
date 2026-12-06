@@ -16,6 +16,13 @@ import {summarizeAtrace, type TraceSummary} from './atrace.ts';
 import {connected, paired, parseMdnsServices, type MdnsService} from './wifi.ts';
 
 /**
+ * The folder adb and the emulator start in. The first adb call starts the adb server, which, like the emulator, outlives
+ * the call and serves every project on the machine; started in the daemon's folder (the project's), it would hold
+ * that folder as its working directory, which on Windows cannot be removed or renamed while it lives.
+ */
+const ADB_CWD = os.tmpdir();
+
+/**
  * `instance`: which emulator this is (`pid:<n>`, the emulator process) — a serial is reused by the next emulator on
  * that port, a process is not, and a reboot of the guest keeps it. Undefined for hardware (its serial is its own) and
  * while the device is not online.
@@ -442,17 +449,17 @@ export class AndroidDriver {
   }
 
   adb(args: string[], serial?: string, opts: {timeoutMs?: number; encoding?: 'buffer'} = {}): Promise<RunResult & {buffer?: Buffer}> {
-    return run(this.adbPath, serial ? ['-s', serial, ...args] : args, {timeoutMs: opts.timeoutMs ?? 30_000, ...(opts.encoding ? {encoding: opts.encoding} : {})});
+    return run(this.adbPath, serial ? ['-s', serial, ...args] : args, {cwd: ADB_CWD, timeoutMs: opts.timeoutMs ?? 30_000, ...(opts.encoding ? {encoding: opts.encoding} : {})});
   }
 
   /** A long-running adb command on a device (logcat, screenrecord): the child, which the caller ends. */
   spawnAdb(args: string[], serial: string, opts: SpawnOptions = {}): ChildProcess {
-    return spawn(this.adbPath, ['-s', serial, ...args], opts);
+    return spawn(this.adbPath, ['-s', serial, ...args], {cwd: ADB_CWD, ...opts});
   }
 
   /** Which adb this driver runs and its version (`?` when it does not say). */
   async adbBuild(): Promise<{path: string; version: string}> {
-    const r = await run(this.adbPath, ['version'], {timeoutMs: 5000});
+    const r = await run(this.adbPath, ['version'], {cwd: ADB_CWD, timeoutMs: 5000});
     return {path: this.adbPath, version: /Version (\S+)/.exec(r.stdout)?.[1] ?? '?'};
   }
 
@@ -464,7 +471,7 @@ export class AndroidDriver {
     if (process.platform === 'win32') await run('taskkill', ['/F', '/IM', 'adb.exe'], {timeoutMs: 15_000});
     else await run('pkill', ['-9', '-x', 'adb'], {timeoutMs: 15_000});
     await new Promise(r => setTimeout(r, 800));
-    const r = await run(this.adbPath, ['start-server'], {timeoutMs: 20_000});
+    const r = await run(this.adbPath, ['start-server'], {cwd: ADB_CWD, timeoutMs: 20_000});
     return r.code === 0 ? 'adb restarted' : `adb start-server exited ${r.code}: ${r.stderr.trim()}`;
   }
 
@@ -621,7 +628,7 @@ export class AndroidDriver {
     const lockedNow = lockInstance(avd);
     const earlierInstances = new Set([...seen.filter(d => d.avd === avd && d.instance).map(d => d.instance!), ...this.running().filter(e => e.avd === avd).map(e => e.instance), ...(lockedNow ? [lockedNow] : [])]);
     this.#runningSeen = undefined;
-    const pid = await launchHidden(emulator, args);
+    const pid = await launchHidden(emulator, args, ADB_CWD);
     const starts = new Map<number, number | undefined>();
     if (pid) starts.set(pid, this.#start(pid));
     const timeoutMs = opts.timeoutMs ?? 240_000;

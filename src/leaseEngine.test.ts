@@ -1235,6 +1235,24 @@ esac
   });
 });
 
+describe('android driver: working directory', () => {
+  // The first adb call starts the adb server, which outlives it: started in the project, it would hold the project's
+  // folder, which Windows then refuses to remove or rename.
+  it.skipIf(process.platform === 'win32')("runs adb outside the daemon's folder, so the server it starts never holds the project", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-adbcwd-'));
+    dirs.push(dir);
+    const bin = path.join(dir, 'adb');
+    fs.writeFileSync(bin, '#!/bin/sh\npwd -P\n', {mode: 0o755});
+    const driver = new AndroidDriver(bin);
+    expect((await driver.adb(['devices'])).stdout.trim()).toBe(fs.realpathSync(os.tmpdir()));
+    const child = driver.spawnAdb(['logcat'], 'emulator-5554', {stdio: ['ignore', 'pipe', 'ignore']});
+    let out = '';
+    child.stdout!.on('data', d => (out += d));
+    await new Promise(r => child.on('close', r));
+    expect(out.trim()).toBe(fs.realpathSync(os.tmpdir()));
+  });
+});
+
 describe('android AVD files', () => {
   const previous = {...process.env};
   let home = '';
