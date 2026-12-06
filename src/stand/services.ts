@@ -324,7 +324,7 @@ export class ServiceManager {
     }
     const probe = await waitForProbe(async () => (await this.#check(svc))!, (svc.startTimeout ?? 120) * 1000, {abort: () => failedExit});
     if (!probe.ok) {
-      if (!failedExit && !detachedStart) killTree(child.pid ?? 0);
+      if (!failedExit && !detachedStart && child.pid !== undefined) killTree(child.pid);
       return this.#failed(name, probe.detail);
     }
     // `docker compose up -d --wait && make-bucket`: the probe passes once the containers run, while the rest of the

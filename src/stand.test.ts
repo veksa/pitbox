@@ -41,6 +41,17 @@ describe('services', () => {
     expect(await tcpOpen(a)).toBe(false);
   }, 30_000);
 
+  it('fails a service whose start cannot spawn (its folder gone) at once, and leaves this process alone', async () => {
+    const port = await freePort();
+    const m = new ServiceManager(ctx, {x: {start: server(port), health: `tcp:${port}`, cwd: path.join(dir, 'gone'), startTimeout: 5}});
+    managers.push(m);
+    const t0 = Date.now();
+    const [s] = await m.up();
+    expect(s?.status).toBe('failed');
+    expect(Date.now() - t0).toBeLessThan(4000);
+    expect(m.logTail('x').join('\n')).toMatch(/pitbox: .*ENOENT/);
+  }, 30_000);
+
   it('adopts a service that already answers instead of starting a second one', async () => {
     const port = await freePort();
     const outside = new ServiceManager(ctx, {x: {start: server(port), health: `tcp:${port}`}});

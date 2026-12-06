@@ -2,7 +2,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {failed, parseArgs, standStop, toCall} from './cli.ts';
 import {num} from './daemon/engine.ts';
 import {loadConfig} from './config/load.ts';
@@ -1007,5 +1007,20 @@ describe('a command past its time limit', () => {
     const piped = Date.now();
     await runShell('sleep 6 | cat', {timeoutMs: 800});
     expect(Date.now() - piped).toBeLessThan(4000);
+  });
+});
+
+describe('killing a process tree', () => {
+  it('never takes a pid of 0 or below, which names the caller itself', async () => {
+    const {killTree, killTreeAndWait} = await import('./util/proc.ts');
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      killTree(0);
+      killTree(-1);
+      expect(await killTreeAndWait(0)).toBe(true);
+      expect(kill).not.toHaveBeenCalled();
+    } finally {
+      kill.mockRestore();
+    }
   });
 });

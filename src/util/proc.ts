@@ -199,6 +199,12 @@ export const startService = async (command: string, opts: {cwd: string; env: Rec
     const fd = fs.openSync(opts.logFile, 'a');
     const child = spawnShell(command, {cwd: opts.cwd, env: {...process.env, ...opts.env}, stdio: ['ignore', fd, fd], shell: opts.shell});
     fs.closeSync(fd);
+    // A start that cannot spawn (its folder gone) emits only `error`: it becomes the exit callers wait for, with the
+    // shell's "command not found" code, and the reason goes to the service's log.
+    child.on('error', e => {
+      fs.appendFileSync(opts.logFile, `--- pitbox: ${e.message}\n`);
+      child.emit('exit', 127, null);
+    });
     return child as unknown as ServiceProcess;
   }
   return startHidden(shell.file, shell.args(command), opts);
@@ -240,7 +246,8 @@ export const startHidden = async (file: string, args: string[], opts: {cwd: stri
 /** Kills a process and everything it started. */
 export const killTree = (child: ChildProcess | number) => {
   const pid = typeof child === 'number' ? child : child.pid;
-  if (pid === undefined) return;
+  // 0 and below name the caller's own process group (and -1 every process it may signal): never a tree to end.
+  if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return;
   try {
     if (process.platform === 'win32') {
       spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {windowsHide: true, stdio: 'ignore'});
@@ -316,6 +323,7 @@ export const liveTree = async (root: number, since = 0): Promise<number[]> => {
 
 /** Kills a process tree — including descendants that outlived their root — and waits until it is gone. */
 export const killTreeAndWait = async (pid: number, timeoutMs = 5000, since = 0): Promise<boolean> => {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
   if (process.platform === 'win32') {
     const pids = await liveTree(pid, since);
     if (pids.length) await run('taskkill', ['/T', '/F', ...pids.flatMap(p => ['/PID', String(p)])], {timeoutMs});
