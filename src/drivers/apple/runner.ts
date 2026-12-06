@@ -198,13 +198,17 @@ export const keptRunnerFile = (udid: string) => path.join(pitboxHome(), 'runners
 /** The runner left on the simulator, taken: the record goes whether or not the runner is still there. */
 export const takeKeptRunner = (udid: string): KeptRunner | undefined => {
   const file = keptRunnerFile(udid);
+  // Taken by a rename: of two daemons starting at once on one simulator, only one gets the record.
+  const taken = `${file}.taken-${process.pid}`;
   let text: string;
   try {
-    text = fs.readFileSync(file, 'utf8');
+    fs.renameSync(file, taken);
+    text = fs.readFileSync(taken, 'utf8');
   } catch {
     return undefined;
+  } finally {
+    fs.rmSync(taken, {force: true});
   }
-  fs.rmSync(file, {force: true});
   try {
     const kept = JSON.parse(text) as KeptRunner;
     return Number.isInteger(kept.port) && typeof kept.xctestrun === 'string' && typeof kept.token === 'string' ? kept : undefined;
