@@ -11,7 +11,7 @@ import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
 import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
-import {backButton, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /**
  * What a runner's `text` answers: whether a field took the text, and how. `gone`: the field went away once all the
@@ -53,6 +53,9 @@ const ALERT_GONE_MS = 1000;
 /** Between two looks at a system alert's button before it is tapped, and how long it may take to stand still. */
 const ALERT_LOOK_MS = 150;
 const ALERT_STILL_MS = 2000;
+/** How long `key back` waits for what the app draws over the back button (a toast) to go, and between its looks. */
+const BACK_COVER_MS = 6000;
+const BACK_LOOK_MS = 200;
 /** How long a gesture waits for its target to stop moving (a banner springing in) before it goes where the target last was. */
 const STEADY_MS = 1500;
 /** Between two reads of a target that may still be moving: STEADY_READS of them span STEADY_SPAN_MS. */
@@ -1103,16 +1106,38 @@ export class DeviceUi {
     return {action: 'key', target: keys.join(' '), ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, notes.join('; ')))};
   }
 
-  /** Back where the device has no back key: the navigation bar's back button, or a swipe in from the left edge. */
+  /**
+   * Back where the device has no back key: the navigation bar's back button, or a swipe in from the left edge. A
+   * button the app draws something over (a toast after a save, `overBar`) is not tapped while it is covered — the tap
+   * would go to the toast and the screen stay: the cover is waited for to go, for BACK_COVER_MS at most, and a button
+   * still covered then is gone around with the swipe.
+   */
   async #back(): Promise<string> {
-    const snap = await this.snapshot();
-    const i = backButton(snap);
-    if (i !== undefined) {
+    let snap = await this.snapshot();
+    let i = backButton(snap);
+    const t0 = Date.now();
+    let cover: number | undefined;
+    let waited = false;
+    while (i !== undefined && (cover = overBar(snap, i, tapPoint(snap, i))) !== undefined && Date.now() - t0 < BACK_COVER_MS) {
+      waited = true;
+      await new Promise(r => setTimeout(r, BACK_LOOK_MS));
+      snap = await this.snapshot();
+      i = backButton(snap);
+    }
+    const what = (s: Snapshot, j: number) => {
+      const m = s.nodes[j]!;
+      const name = m.t ?? m.d ?? m.id;
+      return name ? `"${name.length > 40 ? `${name.slice(0, 40)}…` : name}"` : m.c;
+    };
+    let stayed: string | undefined;
+    if (i !== undefined && cover === undefined) {
       const n = snap.nodes[i]!;
       const at = tapPoint(snap, i);
       await this.#call('tap', {x: at.x, y: at.y, ...aim(n, snap)});
-      return `back: pressed the navigation bar's back button${n.t ? ` "${n.t}"` : ''}`;
+      const after = waited ? ` once what covered it went (${((Date.now() - t0) / 1000).toFixed(1)} s)` : '';
+      return `back: pressed the navigation bar's back button${n.t ? ` "${n.t}"` : ''}${after}`;
     }
+    if (i !== undefined && cover !== undefined) stayed = `the back button stayed under ${what(snap, cover)} for ${BACK_COVER_MS / 1000} s`;
     const {width, height} = await this.size();
     const outside = menuOutside(snap, width, height);
     if (outside) {
@@ -1120,7 +1145,7 @@ export class DeviceUi {
       return 'back: a context menu was open, tapped outside it';
     }
     await this.#call('swipe', {x1: 1, y1: Math.round(height / 2), x2: Math.round(width * 0.75), y2: Math.round(height / 2), duration: 300}, 10_300);
-    return 'back: no back button, swiped in from the left edge';
+    return stayed ? `back: ${stayed}: swiped in from the left edge` : 'back: no back button, swiped in from the left edge';
   }
 
   /**

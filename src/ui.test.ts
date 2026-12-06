@@ -2280,6 +2280,71 @@ describe('back where the device has no back key (iOS)', () => {
     expect(calls).toEqual(['swipe {"x1":1,"y1":437,"x2":302,"y2":437,"duration":300}']);
     expect(r.note).toMatch(/swiped in from the left edge/);
   });
+
+  // The tree seen on an iPhone simulator right after a save: the app's root draws a toast over the navigator, listed
+  // ahead of the navigation bar, and it holds the back button's tap point. A tap there went to the toast and the
+  // screen stayed, three runs in three.
+  const toasted: UiNode[] = [
+    {p: -1, w: 0, c: 'Other', b: [0, 0, 390, 124], id: 'notification-list'},
+    {p: 0, w: 0, c: 'Other', b: [12, 47, 378, 117], id: 'toast-success', t: 'Test case created, Test case has been created successfully.'},
+    {p: -1, w: 0, c: 'NavigationBar', b: [0, 47, 390, 101], id: 'Test Case'},
+    {p: 2, w: 0, c: 'Button', b: [16, 47, 116, 91], t: 'Cases', id: 'BackButton', f: 'c'},
+    {p: 2, w: 0, c: 'Text', b: [156, 59, 234, 79], t: 'Test Case'},
+    {p: -1, w: 0, c: 'Other', b: [0, 101, 390, 844], id: 'case-detail-screen'},
+  ];
+
+  it('takes a toast listed ahead of the navigation bar for a cover of its back button, and not the toasts holder', async () => {
+    const {overBar} = await import('./ui/snapshot.ts');
+    expect(overBar(buildSnapshot(app, toasted), 3, {x: 66, y: 69})).toBe(1);
+    // Gone, the holder is left: it shows nothing of its own.
+    expect(overBar(buildSnapshot(app, toasted.filter(n => n.id !== 'toast-success').map(n => ({...n, p: n.p > 1 ? n.p - 1 : n.p}))), 2, {x: 66, y: 69})).toBeUndefined();
+    // Beside the point, it covers nothing there; a control outside any navigation bar is never under such a cover.
+    expect(overBar(buildSnapshot(app, toasted), 3, {x: 66, y: 120})).toBeUndefined();
+    expect(overBar(buildSnapshot(app, toasted), 5, {x: 66, y: 69})).toBeUndefined();
+  });
+
+  const covered = async (gone: number) => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const calls: string[] = [];
+    let reads = 0;
+    let back = false;
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'key' && args.code === 4) throw new Error('key code 4 has no equivalent on this device (home, enter and del do)');
+        if (cmd === 'tap' || cmd === 'swipe') {
+          calls.push(`${cmd} after ${reads} reads`);
+          // A tap on the back button while the toast covers it goes to the toast: the screen stays.
+          if (cmd === 'swipe' || reads >= gone) back = true;
+        }
+        if (cmd === 'tree') {
+          reads++;
+          if (back) return {windows: app, nodes: [{p: -1, w: 0, c: 'Other', b: [0, 101, 390, 844], id: 'cases-screen'}]};
+          return {windows: app, nodes: reads >= gone ? toasted.filter(n => n.id !== 'toast-success').map(n => ({...n, p: n.p > 1 ? n.p - 1 : n.p})) : toasted};
+        }
+        if (cmd === 'info') return {width: 390, height: 844};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    return {ui: new DeviceUi(runner as never), calls};
+  };
+
+  it('presses the back button only once the toast over it has gone', async () => {
+    const {ui, calls} = await covered(4);
+    const r = await ui.key(['back']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^tap after [4-9] reads$/);
+    expect(r.note).toMatch(/pressed the navigation bar's back button "Cases" once what covered it went \(\d+\.\d s\)/);
+    expect(r.note ?? '').not.toMatch(/nothing changed/);
+  });
+
+  it('swipes in from the left edge when the toast stays over the back button', async () => {
+    const {ui, calls} = await covered(Number.POSITIVE_INFINITY);
+    const r = await ui.key(['back']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^swipe /);
+    expect(r.note).toMatch(/the back button stayed under "Test case created, Test case has been cr…" for 6 s: swiped in from the left edge/);
+  }, 15_000);
 });
 
 describe('the step an action answers with', () => {

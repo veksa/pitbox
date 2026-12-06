@@ -164,6 +164,28 @@ export const backButton = (snap: Pick<Snapshot, 'nodes'>): number | undefined =>
   return any >= 0 ? any : undefined;
 };
 /**
+ * What the app draws over a control of a navigation bar at the point `at` (Apple runners): a node listed ahead of the
+ * control's bar that holds the point and shows something — a text, a control, an image. UIKit lists a navigation bar
+ * before its screen's content, so what comes ahead of the bar is drawn by the app's root over the whole navigator: a
+ * toast after a save covers the back button, and a tap there goes to the toast. A container that shows nothing of its
+ * own (the toasts' holder, as wide as the screen) does not count. Undefined when the control is not in a navigation
+ * bar or nothing covers the point.
+ */
+export const overBar = (snap: Pick<Snapshot, 'nodes'>, index: number, at: {x: number; y: number}): number | undefined => {
+  const ancestors = new Set<number>();
+  for (let k = snap.nodes[index]?.p ?? -1, seen = 0; k >= 0 && seen < 64; k = snap.nodes[k]!.p, seen++) ancestors.add(k);
+  const bar = [...ancestors].find(k => snap.nodes[k]!.c === 'NavigationBar');
+  if (bar === undefined) return undefined;
+  const w = snap.nodes[index]!.w;
+  const shows = (m: UiNode) => interactive(m) || !!m.t || !!m.d || /image/i.test(m.c);
+  for (let j = 0; j < bar; j++) {
+    const m = snap.nodes[j]!;
+    if (m.w !== w || ancestors.has(j) || has(m, 's') || !shows(m)) continue;
+    if (at.x >= m.b[0] && at.x < m.b[2] && at.y >= m.b[1] && at.y < m.b[3]) return j;
+  }
+  return undefined;
+};
+/**
  * Where to tap to close a context menu that is all the app shows (iOS hides the app under it from accessibility):
  * the app's tree is then a narrow list of buttons and little else, and a tap outside the menu closes it. Undefined
  * when the screen is not such a menu, or no spot outside it is free.

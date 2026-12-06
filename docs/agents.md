@@ -55,7 +55,7 @@ server keeps its own footprint small: frequent actions have a tool each, rarer o
   start still under way.
   XCUITest cannot hold a finger between calls (`touch`; a held `swipe` can), and `network`, `perf`, display size and animations
   are reported as unsupported. A simulator types on the keyboard layouts it was given (the Mac's own, with "Use the Same Keyboard Language as macOS"), and pitbox does not change them on a base device: on a layout with no keys for some characters (Cyrillic for a Latin password), or under the strong password sheet of a new-password field, a secure `fill` goes in as a paste and its note says how: `pasted from the edit menu` (a long press on the empty field, then its Paste item — around the keyboard, so whatever the layout) or `pasted with ⌘V` (when no menu came up, or the field already held text). A fill that took neither names both tries. iOS has no back key: `key back` does what a person does instead — presses the
-  navigation bar's back button, or swipes in from the left edge when there is none — and its note says which.
+  navigation bar's back button, or swipes in from the left edge when there is none — and its note says which. Something the app draws over the back button (a toast after a save) is waited for to go, up to 6 s, before the press; a button still covered then is gone around with the swipe.
   Apple TV has no touch: drive it with `key`. On iPhone and iPad simulators
   `rotate` turns the device (an error when the app stays as it was), and iPad takes `press kind=right|hover`,
   `swipe via=wheel` and `key keys=["meta+k"]`; the watch takes `swipe via=rotary`. A watch app that talks to its
