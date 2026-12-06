@@ -142,6 +142,20 @@ describe('mac apps', () => {
     }
   });
 
+  it('fails a call at once when the runner binary cannot start, instead of waiting out its timeout', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-mac-runner-'));
+    const runner = new MacRunner('main', {app: 'com.example.app'}, dir, async () => path.join(dir, 'missing-runner'));
+    try {
+      const t0 = Date.now();
+      await expect(runner.call('tree', {}, 10_000)).rejects.toThrow(/could not start/);
+      expect(Date.now() - t0).toBeLessThan(3000);
+      expect(runner.alive).toBe(false);
+    } finally {
+      await runner.stop();
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
   it.skipIf(process.platform === 'win32')('follows the window in front once an action closes the window it followed, and says so', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-mac-runner-'));
     // A stand-in runner for an app with two windows, where ⌘W closes the selected one.

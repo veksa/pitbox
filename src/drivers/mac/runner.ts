@@ -198,6 +198,12 @@ export class MacRunner {
       if (this.#child === child) this.#child = undefined;
       this.#fail(new MacError(`the Mac runner exited (${code ?? 'killed'})${stderr.trim() ? `: ${stderr.trim().split('\n').pop()}` : ''}`));
     });
+    // A binary that cannot start (gone, not executable) emits only `error`, never `exit`: without this the runner
+    // would look alive and every call would wait out its timeout.
+    child.on('error', e => {
+      if (this.#child === child) this.#child = undefined;
+      this.#fail(new MacError(`the Mac runner could not start: ${e.message}`));
+    });
     child.stdin!.on('error', () => undefined);
   }
 
