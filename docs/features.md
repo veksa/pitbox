@@ -95,6 +95,9 @@ compact text.
   tree lists in reading order, not painting order, a cover is only a guess: the tap goes ahead with a note, so a
   button of a sheet over a step is pressed — except a system bar listed after the target, a tab bar, toolbar or
   navigation bar, which the system always draws over its screen's content); a
+  tap that only closed the keyboard (a list that spends the first tap on it; on iOS the scroller and its scroll
+  indicator moving as the keyboard's inset goes still count as only the keyboard) is pressed again where the target is
+  now; a
   keyboard over the target, once it stands still, is scrolled out from under when the target is in a list, else closed
   with back (never with return, which submits a single-line field's form or types a new line in a multi-line one: on
   iOS, which has no back, the action fails with a hint instead); system sheets that cover the app (permission requests, the save

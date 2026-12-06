@@ -1108,8 +1108,12 @@ export const onlyClosedKeyboard = (before: Snapshot, after: Snapshot): boolean =
   const screen = Math.max(0, ...before.nodes.map(n => n.b[3]));
   const imeTop = keyboardTop(before, screen) ?? Infinity;
   const key = (n: UiNode) => `${n.c}|${n.id ?? ''}|${n.t ?? ''}|${n.d ?? ''}|${n.h ?? ''}|${(n.f ?? '').replace(/[FA]/g, '')}`;
+  // iOS's scroll indicators say where their scroller is ("Vertical scroll bar, 2 pages" at "13%"): the keyboard going
+  // takes its inset off the scroller, which moves the content and the indicator with it — the keyboard's doing, not the
+  // tap's, as rows moved by it are. Left out on both sides, like the keyboard's own window.
+  const counted = (s: Snapshot, n: UiNode) => s.windows[n.w]?.type !== 'ime' && !SCROLL_BAR.test(n.t ?? '');
   const left = new Map<string, number>();
-  for (const n of before.nodes) if (before.windows[n.w]?.type !== 'ime') left.set(key(n), (left.get(key(n)) ?? 0) + 1);
+  for (const n of before.nodes) if (counted(before, n)) left.set(key(n), (left.get(key(n)) ?? 0) + 1);
   // Rows shown where the keyboard was belong to a list that scrolls; anything else new there (a note under the
   // control that was pressed, "Saved") is what the tap did.
   const inScroller = (i: number): boolean => {
@@ -1117,7 +1121,7 @@ export const onlyClosedKeyboard = (before: Snapshot, after: Snapshot): boolean =
     return false;
   };
   for (const [i, n] of after.nodes.entries()) {
-    if (after.windows[n.w]?.type === 'ime') continue;
+    if (!counted(after, n)) continue;
     const k = key(n);
     const count = left.get(k) ?? 0;
     if (count > 0) left.set(k, count - 1);

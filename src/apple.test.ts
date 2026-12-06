@@ -357,6 +357,12 @@ describe('apple driver', () => {
     // The field lost its focus and the keyboard is still on its way down: the same.
     const leaving = buildSnapshot([app, {type: 'ime', title: 'keyboard', pkg: 'com.apple.keyboard'}], [list, {...field, f: 'e'}, greet, {p: -1, w: 1, c: 'Keyboard', b: [0, 583, 402, 874]}]);
     expect(onlyClosedKeyboard(up, leaving)).toBe(true);
+    // The keyboard's inset leaves the scroller as it goes: the content and its scroll indicator move ("13%" to
+    // "5%"). Still only the keyboard; a line the tap brought is still the tap's doing.
+    const bar = (d: string) => ({p: 0, w: 0, c: 'Other', b: [396, 0, 402, 874], t: 'Vertical scroll bar, 2 pages', d}) as const;
+    const scrolledUp = buildSnapshot([app, {type: 'ime', title: 'keyboard', pkg: 'com.apple.keyboard'}], [list, field, greet, bar('13%'), {p: -1, w: 1, c: 'Keyboard', b: [0, 583, 402, 874]}]);
+    expect(onlyClosedKeyboard(scrolledUp, buildSnapshot([app], [list, {...field, f: 'e'}, greet, bar('5%')]))).toBe(true);
+    expect(onlyClosedKeyboard(scrolledUp, buildSnapshot([app], [list, {...field, f: 'e'}, greet, bar('5%'), {p: 0, w: 0, c: 'Text', b: [16, 160, 386, 180], t: 'Hello, Ada'}]))).toBe(false);
   });
 
   it('folds a foldable only to a posture it has, and says when the screens did not change', async () => {
