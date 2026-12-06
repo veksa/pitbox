@@ -535,8 +535,15 @@ export class AppleDriver {
     for (const sub of ['Documents', 'Library', 'tmp']) fs.mkdirSync(path.join(dir, sub), {recursive: true});
   }
 
-  /** Where a named copy of an app's data lives on this Mac: next to pitbox's other caches, per simulator or device. */
+  /**
+   * Where a named copy of an app's data lives on this Mac: next to pitbox's other caches, per simulator or device.
+   * Each part is one plain path segment: they come from a remote driver's request too (`serve-devices`), and a part
+   * like `..` would point the save's delete and the restore's copy at any folder of the Mac.
+   */
   #appStateDir(udid: string, bundleId: string, name: string) {
+    for (const [what, v] of [['device id', udid], ['bundle id', bundleId], ['state name', name]] as const) {
+      if (!/^[\w.-]{1,128}$/.test(v) || /^\.+$/.test(v)) throw new AppleError(`${what} must be letters, digits, . _ - (got "${v}")`);
+    }
     return path.join(os.homedir(), 'Library', 'Caches', 'pitbox', 'app-states', udid, bundleId, name);
   }
 
@@ -552,14 +559,14 @@ export class AppleDriver {
    * caller can launch it again.
    */
   async appStateSave(udid: string, bundleId: string, name: string): Promise<{wasRunning: boolean}> {
+    const dest = this.#appStateDir(udid, bundleId, name);
     const wasRunning = (await this.pid(udid, bundleId).catch(() => undefined)) !== undefined;
     await this.stop(udid, bundleId);
     if (physicalUdid(udid)) {
-      await this.physical.containerOut(udid, bundleId, this.#appStateDir(udid, bundleId, name));
+      await this.physical.containerOut(udid, bundleId, dest);
       return {wasRunning};
     }
     const dir = await this.#container(udid, bundleId);
-    const dest = this.#appStateDir(udid, bundleId, name);
     fs.rmSync(dest, {recursive: true, force: true});
     fs.mkdirSync(path.dirname(dest), {recursive: true});
     fs.cpSync(dir, dest, {recursive: true});

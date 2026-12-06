@@ -481,6 +481,19 @@ describe('apple driver', () => {
     }
   });
 
+  it("refuses an app state whose device, bundle or name would leave the state folder, before touching any file", async () => {
+    const d = new AppleDriver();
+    for (const [udid, bundle, name] of [
+      ['../../../..', 'x', 'y'],
+      ['udid', '..', 'y'],
+      ['udid', 'com.example.app', '../../Documents'],
+      ['udid', 'com.example.app', 'a/b'],
+    ]) {
+      await expect(d.appStateDelete(udid!, bundle!, name!)).rejects.toThrow(/must be letters, digits/);
+      await expect(d.appStateRestore(udid!, bundle!, name!)).rejects.toThrow(/must be letters, digits/);
+    }
+  });
+
   it('builds a snapshot from a window without a package', () => {
     const snap = buildSnapshot([{type: 'ime', title: 'keyboard'} as never], [{p: -1, w: 0, c: 'Keyboard', b: [0, 500, 400, 800]}]);
     expect(snap.nodes).toHaveLength(1);
