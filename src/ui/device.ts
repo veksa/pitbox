@@ -768,6 +768,26 @@ export class DeviceUi {
       ({snap, target} = await this.#alertStill(selector, snap, target));
       at = target.index !== undefined ? tapPoint(snap, target.index, area) : target;
     }
+    // With the keyboard up, a form can still scroll a control above it a moment after the step before changed a
+    // field (a validation line that came or went moves the submit, and the form lifts it again): a tap read before
+    // that lands where the control was, and a scroller still moving takes the touch for itself — the control never
+    // gets it, and nothing on the screen says so. The tap waits for the target to stand still, so no press is ever
+    // sent twice to make up for it.
+    if (kind === 'tap' && target.index !== undefined && !/^@e\d+$/.test(selector.trim()) && snap.windows.some(w => w.type === 'ime')) {
+      const still = await this.#untilStill(snap);
+      if (!sameScreen(still, snap)) {
+        try {
+          const moved = resolveTarget(still, selector, QUIET);
+          if (moved.index !== undefined) {
+            snap = still;
+            target = moved;
+            at = tapPoint(snap, moved.index, area);
+          }
+        } catch {
+          // Gone while it moved: the tap goes where it was read, and the press answers what that did.
+        }
+      }
+    }
     this.#front(snap);
     let t = this.#phase('target', t0);
     await this.#call(kind, {x: at.x, y: at.y, ...aim(target.node, snap)});

@@ -1630,6 +1630,53 @@ describe('a keyboard over the target', () => {
     expect(calls).toEqual(['swipe', 'tap 225', 'text']);
   });
 
+  it('taps a control above the keyboard once it stands still, where it ends up, and only once', async () => {
+    // A form lifts its submit above the keyboard a moment after the field before it changed: a tap read before that
+    // landed where the submit was, or on the scroller still moving, and the submit was never pressed.
+    const {DeviceUi} = await import('./ui/device.ts');
+    let reads = 0;
+    const taps: number[] = [];
+    const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 400, 500], f: 's'};
+    const keys: UiNode = {p: -1, w: 1, c: 'Keyboard', b: [0, 300, 400, 500]};
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') taps.push(Number(args.y));
+        if (cmd === 'tree') {
+          reads++;
+          // Read for the tap at 260, then on its way up, then standing at 200.
+          const y = reads === 1 ? 260 : reads === 2 ? 230 : 200;
+          return {windows: [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'ime', title: 'keyboard', pkg: 'com.apple.keyboard'}], nodes: [list, {p: 0, w: 0, c: 'Button', b: [0, y, 400, y + 30], id: 'submit', t: 'Save', f: 'c'}, keys]};
+        }
+        if (cmd === 'info') return {width: 400, height: 500};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).press('id=submit');
+    expect(taps).toEqual([215]);
+  });
+
+  it('presses a still control above the keyboard once, even when the tap shows nothing yet', async () => {
+    // A tap that landed can start a request that draws nothing for a while: never pressed again for that, a second
+    // press would submit twice.
+    const {DeviceUi} = await import('./ui/device.ts');
+    const taps: number[] = [];
+    const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 400, 500], f: 's'};
+    const submit: UiNode = {p: 0, w: 0, c: 'Button', b: [0, 200, 400, 230], id: 'submit', t: 'Save', f: 'c'};
+    const keys: UiNode = {p: -1, w: 1, c: 'Keyboard', b: [0, 300, 400, 500]};
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') taps.push(Number(args.y));
+        if (cmd === 'tree') return {windows: [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'ime', title: 'keyboard', pkg: 'com.apple.keyboard'}], nodes: [list, submit, keys]};
+        if (cmd === 'info') return {width: 400, height: 500};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).press('id=submit');
+    expect(taps).toEqual([215]);
+  });
+
   it('fails where the device has no back (iOS) and the target is in no scroller, never pressing return', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const calls: string[] = [];
