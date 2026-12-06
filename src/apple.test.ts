@@ -165,6 +165,28 @@ describe('apple driver', () => {
     }
   });
 
+  it('takes an installed bundle with the same files, sizes and times for the same build, and no other', async () => {
+    const {sameBundle} = await import('./drivers/apple/driver.ts');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-bundle-'));
+    const a = path.join(root, 'MyApp.app');
+    fs.mkdirSync(path.join(a, 'Frameworks'), {recursive: true});
+    fs.writeFileSync(path.join(a, 'MyApp'), 'binary');
+    fs.writeFileSync(path.join(a, 'Frameworks', 'Lib'), 'lib');
+    const b = path.join(root, 'installed', 'MyApp.app');
+    fs.cpSync(a, b, {recursive: true, preserveTimestamps: true});
+    expect(sameBundle(a, b)).toBe(true);
+    // Rebuilt: the same bytes written again have a new time.
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(a, 'MyApp'), later, later);
+    expect(sameBundle(a, b)).toBe(false);
+    fs.cpSync(a, b, {recursive: true, preserveTimestamps: true});
+    expect(sameBundle(a, b)).toBe(true);
+    fs.writeFileSync(path.join(a, 'Frameworks', 'New'), 'x');
+    expect(sameBundle(a, b)).toBe(false);
+    expect(sameBundle(a, path.join(root, 'missing.app'))).toBe(false);
+    fs.rmSync(root, {recursive: true, force: true});
+  });
+
   it('tells a running app from the Mac process list, not its extensions or another install', async () => {
     const app = '/Users/me/Library/Developer/CoreSimulator/Devices/AAA/data/Containers/Bundle/Application/B1/MyApp.app';
     // The same app on another simulator runs from that simulator's own container.

@@ -215,6 +215,39 @@ export const appProcess = (ps: string, bundle: string): boolean | undefined => {
   });
 };
 
+/**
+ * Whether an installed bundle is a copy of `bundle`: the same files, each with the same size and modification time.
+ * A simulator install copies the bundle as it is, times included, and a build rewrites what it changes: a file
+ * rebuilt has a new time even at the same size.
+ */
+export const sameBundle = (bundle: string, installed: string): boolean => {
+  const list = (root: string) => {
+    const out = new Map<string, string>();
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, {withFileTypes: true})) {
+        const full = path.join(dir, e.name);
+        const rel = path.relative(root, full);
+        if (e.isDirectory()) walk(full);
+        else if (e.isSymbolicLink()) out.set(rel, `-> ${fs.readlinkSync(full)}`);
+        else {
+          const st = fs.statSync(full);
+          // To the millisecond: a copy keeps times at least that well, whatever made it.
+          out.set(rel, `${st.size}:${Math.floor(st.mtimeMs)}`);
+        }
+      }
+    };
+    walk(root);
+    return out;
+  };
+  try {
+    const a = list(bundle);
+    const b = list(installed);
+    return a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
+  } catch {
+    return false;
+  }
+};
+
 /** Files of an app's container reached one by one (a device's, through devicectl): `rel` from the container's root. */
 export type HookFiles = {put(rel: string, text: string): Promise<void>; get(rel: string): Promise<string | undefined>};
 
@@ -491,11 +524,15 @@ export class AppleDriver {
     return {ms: Date.now() - t0, gone: true};
   }
 
-  async install(udid: string, bundle: string): Promise<{ms: number; replaced: boolean; bundleId?: string}> {
+  async install(udid: string, bundle: string): Promise<{ms: number; replaced: boolean; same?: true; bundleId?: string}> {
     if (physicalUdid(udid)) return this.physical.install(udid, bundle);
     if (!fs.existsSync(bundle)) throw new AppleError(`no such file: ${bundle}`);
     if (/\.ipa$/i.test(bundle)) throw new AppleError('an .ipa is a device build', 'simulators take the .app from a simulator build (Products/Debug-iphonesimulator/MyApp.app)');
     const t0 = Date.now();
+    // The very build already installed: nothing to do. An install copies the whole bundle and stops the app.
+    const bundleId = await bundleIdOf(bundle);
+    const installed = bundleId ? (await this.simctl(['get_app_container', udid, bundleId, 'app'], {timeoutMs: 20_000})).stdout.trim() : '';
+    if (installed && sameBundle(bundle, installed)) return {ms: Date.now() - t0, replaced: false, same: true, bundleId};
     for (let attempt = 1; ; attempt++) {
       const r = await this.simctl(['install', udid, bundle], {timeoutMs: 600_000});
       if (r.code === 0) break;
@@ -504,7 +541,7 @@ export class AppleDriver {
       if (attempt === 1 && transientInstallFailure(r)) continue;
       throw new AppleError(`install failed: ${failureText(r)}`, installHint(r, udid, bundle));
     }
-    return {ms: Date.now() - t0, replaced: false, bundleId: await bundleIdOf(bundle)};
+    return {ms: Date.now() - t0, replaced: false, bundleId};
   }
 
   /** Opens an app by bundle id or a deep link URL. `totalMs` is the time until the app process runs. */
