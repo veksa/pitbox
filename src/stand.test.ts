@@ -49,7 +49,8 @@ describe('services', () => {
     const [s] = await m.up();
     expect(s?.status).toBe('failed');
     expect(Date.now() - t0).toBeLessThan(4000);
-    expect(m.logTail('x').join('\n')).toMatch(/pitbox: .*ENOENT/);
+    // ENOENT from spawn on POSIX; CreateProcess's refusal on Windows.
+    expect(m.logTail('x').join('\n')).toMatch(/pitbox: .*(ENOENT|could not start)/);
   }, 30_000);
 
   it('adopts a service that already answers instead of starting a second one', async () => {

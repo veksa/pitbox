@@ -281,7 +281,14 @@ export class ServiceManager {
     // The child writes straight into the log file. Piping through the daemon would tie the service to it: once
     // the daemon exits, the next write hits a closed pipe and the service dies of EPIPE.
     const t0 = Date.now();
-    const child = await startService(svc.start, {cwd, env: {...this.#ctx.env, ...svc.env, FORCE_COLOR: '0'}, logFile, shell: this.#ctx.shell});
+    let child: Awaited<ReturnType<typeof startService>>;
+    try {
+      child = await startService(svc.start, {cwd, env: {...this.#ctx.env, ...svc.env, FORCE_COLOR: '0'}, logFile, shell: this.#ctx.shell});
+    } catch (e) {
+      // Windows starts it through CreateProcess, which refuses at once (its folder gone): the service fails with why.
+      fs.appendFileSync(logFile, `--- pitbox: ${(e as Error).message}\n`);
+      return this.#failed(name, `could not start: ${(e as Error).message}`);
+    }
     const log = {write: (line: string) => fs.appendFileSync(logFile, line)};
     // A start command that exits with 0 launched something in the background (`docker compose up -d`): keep
     // waiting for the probe. Any other exit before the service is healthy is a failure.
