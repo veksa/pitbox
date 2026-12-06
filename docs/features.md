@@ -128,7 +128,13 @@ compact text.
   wait-for-animations is skipped). On iOS the runner skips XCUITest's wait for the app around every event and
   query (pitbox settles by comparing trees instead), taps as one synthesized touch (about 250 ms instead of 400),
   and keeps XCUITest's waits only between the keys it types and before a touch, where an app still animating
-  would drop it.
+  would drop it. An app pitbox launches on an iOS simulator gets a small probe (`runners/apple/Probe`, loaded
+  through `DYLD_INSERT_LIBRARIES`) that says from the app's main thread whether anything still moves — an
+  animation that ends, a view controller transition, a scroll view gliding on, a main thread slow to answer — so an
+  action waits for the app instead of comparing trees, and a target is known to stand still without reading it again
+  (a press on Settings: 0.93 s instead of 1.5 s; a back: 0.83 s instead of 1.16 s). The accessibility tree catches up
+  a read after the app stops (up to about 110 ms), so a changed screen is still looked at once more. Apps launched
+  outside pitbox, and tvOS, watchOS and visionOS apps, settle by trees as before.
 
 ## Checks instead of screenshots
 

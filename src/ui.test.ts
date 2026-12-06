@@ -3377,6 +3377,45 @@ describe('a runner that settles by comparing trees', () => {
     };
   };
 
+  it('with the probe in the app: waits on the app, not the runner, and still answers with the screen a back leads to', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const runner = navigating(100);
+    const idles: unknown[] = [];
+    const call = runner.call;
+    runner.call = async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === 'idle') idles.push(args);
+      return call(cmd, args);
+    };
+    const asked: number[] = [];
+    // The app moves for 60 ms after the tap (its transition), then stands still.
+    const ui = new DeviceUi(runner as never, {
+      appQuiet: async quietMs => {
+        asked.push(quietMs);
+        await new Promise(r => setTimeout(r, 60 + quietMs));
+        return {idle: true, busy: true};
+      },
+    });
+    await ui.snapshot();
+    const t0 = Date.now();
+    const r = await ui.press('text=Back');
+    expect(r.diff.lines.join('\n')).toContain('General');
+    expect(r.diff.lines.join('\n')).not.toContain('Back');
+    expect(idles).toEqual([]);
+    expect(asked.length).toBeGreaterThan(0);
+    // No leftover wait of its own: the tree's lag is covered by one more look.
+    expect(r.phases?.leftover).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+
+  it('without an answer from the probe (none in the app, another app in front) settles by trees as before', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const ui = new DeviceUi(navigating(250) as never, {appQuiet: async () => undefined});
+    await ui.snapshot();
+    const r = await ui.press('text=Back');
+    expect(r.diff.lines.join('\n')).not.toContain('Back');
+    expect(r.phases?.leftover).toBeGreaterThan(0);
+  });
+
   it('answers a navigation back with the screen it leads to, not one still holding the screen it left', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const ui = new DeviceUi(navigating(250) as never);

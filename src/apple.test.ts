@@ -850,3 +850,47 @@ describe('unified log levels', () => {
     expect(logShowLevel(undefined).flags).toEqual(['--info']);
   });
 });
+
+describe('the probe in an app', () => {
+  const still = {app: 'com.example.app', active: true, anims: 0, transitions: 0, lag: 0.3};
+  const asking = (answers: (typeof still | {main: 'busy'} | undefined)[]) => {
+    let i = 0;
+    return async () => answers[Math.min(i++, answers.length - 1)];
+  };
+
+  it('is quiet once the app has been still for the quiet time, and says whether it moved first', async () => {
+    const {untilAppQuiet} = await import('./drivers/apple/probe.ts');
+    expect(await untilAppQuiet('/x.sock', 40, 1000, asking([still]))).toEqual({idle: true, busy: false});
+    const moving = [{...still, anims: 3}, {...still, transitions: 1}, {...still, lag: 120}, {main: 'busy' as const}, still];
+    expect(await untilAppQuiet('/x.sock', 40, 1000, asking(moving))).toEqual({idle: true, busy: true});
+  });
+
+  it('gives up at the time limit while the app keeps moving', async () => {
+    const {untilAppQuiet} = await import('./drivers/apple/probe.ts');
+    expect(await untilAppQuiet('/x.sock', 40, 100, asking([{...still, anims: 1}]))).toEqual({idle: false, busy: true});
+  });
+
+  it('cannot tell without a probe, or with the app behind another', async () => {
+    const {untilAppQuiet, askProbe} = await import('./drivers/apple/probe.ts');
+    expect(await untilAppQuiet('/x.sock', 40, 1000, asking([undefined]))).toBeUndefined();
+    expect(await untilAppQuiet('/x.sock', 40, 1000, asking([{...still, active: false}]))).toBeUndefined();
+    // Nothing listens at the socket (an app killed without removing it): no answer, at once.
+    expect(await askProbe(path.join(os.tmpdir(), `pitbox-no-probe-${process.pid}.sock`), 1000)).toBeUndefined();
+  });
+
+  it('keeps its socket path within what a socket takes', async () => {
+    const {probeSocket} = await import('./drivers/apple/probe.ts');
+    const was = process.env.PITBOX_HOME;
+    try {
+      process.env.PITBOX_HOME = '/Users/someone/.pitbox';
+      expect(probeSocket('306E9A0C-BE58-4C6D-8E7A-2B7840978523', 'com.example.app')).toMatch(/^\/Users\/someone\/\.pitbox\/probe\/306E9A0C-[0-9a-f]{8}\.sock$/);
+      process.env.PITBOX_HOME = `/${'a'.repeat(120)}`;
+      const p = probeSocket('306E9A0C-BE58-4C6D-8E7A-2B7840978523', 'com.example.app');
+      expect(Buffer.byteLength(p)).toBeLessThanOrEqual(103);
+      expect(p.startsWith(os.tmpdir())).toBe(true);
+    } finally {
+      if (was === undefined) delete process.env.PITBOX_HOME;
+      else process.env.PITBOX_HOME = was;
+    }
+  });
+});

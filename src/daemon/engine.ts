@@ -525,6 +525,7 @@ export class Engine {
         return id;
       },
       jsErrors: since => this.#jsErrors(since),
+      ...(t?.platform === 'apple' && this.#isLocalApple(t.s) ? {appQuiet: (quietMs: number, timeoutMs: number) => (t.s as AppleDriver).appQuiet(t.id, quietMs, timeoutMs)} : {}),
       networkIdle: async timeoutMs => {
         const proxy = this.#dev?.proxy;
         if (!proxy || !proxy.apps().length) return false;

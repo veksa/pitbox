@@ -51,6 +51,8 @@ const SHOWN_KEPT = 8;
  * it left: measured on iOS up to about 270 ms after a navigation back.
  */
 const LEFTOVER_MS = 300;
+/** How long an app with pitbox's probe must have nothing animating for a target in it to count as still. */
+const APP_STILL_MS = 50;
 /** Between two looks while a scrolled list is watched for gliding on: longer than a frame, so a slow glide shows. */
 const STILL_LOOK_MS = 150;
 /** How long a scrolled list is watched for gliding on before it counts as still anyway. */
@@ -104,6 +106,11 @@ export type UiHooks = {
   jsErrors?: (since: number) => Promise<AppEvent[]>;
   /** Before a tap, a gesture or the mouse goes to a point: waits out a window still moving there (an app just launched). */
   beforePointer?: () => Promise<void>;
+  /**
+   * Asks the app itself (pitbox's probe in it) to be still for `quietMs`: `busy` when it moved meanwhile. Undefined
+   * when it cannot tell (no probe, another app in front): the screen then settles by the runner's trees.
+   */
+  appQuiet?: (quietMs: number, timeoutMs: number) => Promise<{idle: boolean; busy: boolean} | undefined>;
 };
 
 const quote = (s: string) => JSON.stringify(s);
@@ -489,10 +496,13 @@ export class DeviceUi {
   async #settle(before: Snapshot | undefined, quietMs = QUIET_MS, timeoutMs = 1200, graceMs = GRACE_MS): Promise<{diff: SnapshotDiff; idle: boolean}> {
     const t0 = Date.now();
     let t = t0;
-    const r = await this.#call<{idle: boolean}>('idle', {quiet: quietMs, timeout: timeoutMs}, timeoutMs + 5000);
+    // The app's own word when it has a probe: still once no animation that ends, no transition and no busy main
+    // thread for `quietMs` — the tree read after that is the screen's, with no leftover of the one it left.
+    const app = await this.#hooks.appQuiet?.(quietMs, timeoutMs);
+    const r = app ?? (await this.#call<{idle: boolean}>('idle', {quiet: quietMs, timeout: timeoutMs}, timeoutMs + 5000));
     // Quiet at once: the runner saw no event after the input, so the effect had not begun yet (JS work before a
-    // navigation) and the first change seen can be only its first frame.
-    const quietAtOnce = r.idle && Date.now() - t < quietMs;
+    // navigation) and the first change seen can be only its first frame. The probe tells it outright: nothing moved.
+    const quietAtOnce = app ? !app.busy : r.idle && Date.now() - t < quietMs;
     const quietEnd = Date.now();
     t = this.#phase('quiet', t);
     // Requests the action started: what they bring shows after they end, so the watch for a late effect starts then.
@@ -518,7 +528,7 @@ export class DeviceUi {
     // trees agree on a screen that is about to lose them. Looked at once more after that moment; follows on below
     // when it changed.
     let stale = false;
-    if (r.idle && diff.full && before && this.#runner.settlesByTrees) {
+    if (r.idle && !app && diff.full && before && this.#runner.settlesByTrees) {
       await new Promise(res => setTimeout(res, Math.max(0, quietEnd + LEFTOVER_MS - Date.now())));
       const next = await this.snapshot();
       stale = !sameScreen(next, snap);
@@ -543,7 +553,9 @@ export class DeviceUi {
     // places), so the answer is the screen the action led to; while only lines have gone, the screen it leaves for
     // is not drawn yet and is waited for (up to FOLLOW_MS). A runner whose quiet answer already compared trees
     // after the change needs no second look, unless the change began after that answer.
-    if (diff.changed && (quietAtOnce || late || stale || !this.#runner.settlesByTrees)) {
+    // With the probe: the app is still, but its accessibility tree catches up a read later (measured up to ~110 ms
+    // after a push or a pop ended), so a changed screen is always looked at once more.
+    if (diff.changed && (app || quietAtOnce || late || stale || !this.#runner.settlesByTrees)) {
       const onlyGone = (d: SnapshotDiff) => !d.full && d.lines.every(l => l.startsWith('- '));
       const end = Date.now() + FOLLOW_MS;
       for (;;) {
@@ -1018,6 +1030,15 @@ export class DeviceUi {
     const looks = (): Look[] => this.#reads.map(r => ({sent: r.sent, answered: r.answered, b: find(r.snap)?.node?.b}));
     const seen = this.#seenStill;
     if (seen && Date.now() - seen.at >= STEADY_SPAN_MS && this.#reads.at(-1)?.snap === snap && sameScreen(snap, seen.snap)) return {snap, target, moving: false};
+    // The app's own word: nothing in it animating, no transition, so nothing moves. Moving for a while: the target is
+    // found again in a tree read once it stopped.
+    const app = await this.#hooks.appQuiet?.(APP_STILL_MS, STEADY_MS);
+    if (app) {
+      if (!app.busy) return {snap, target, moving: false};
+      const next = await this.snapshot();
+      const found = find(next);
+      return found ? {snap: next, target: found, moving: !app.idle} : {snap, target, moving: false};
+    }
     const end = Date.now() + STEADY_MS;
     for (;;) {
       if (this.#reads.at(-1)?.snap === snap && standsStill(looks(), Date.now())) return {snap, target, moving: false};

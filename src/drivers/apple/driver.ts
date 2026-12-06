@@ -11,6 +11,7 @@ import {failureText, run, which, type RunResult} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
 
 import {AppleError} from './error.ts';
+import {probeLibrary, probeSocket, untilAppQuiet, type AppQuiet} from './probe.ts';
 import {deviceError, isPhysical, PhysicalDevices, physicalUdid} from './physical.ts';
 import {defaultsArgs, writeSimPrefs, type SimPref} from './simPrefs.ts';
 import {logShowLevel} from './unifiedLog.ts';
@@ -283,8 +284,13 @@ export class AppleDriver {
     return this.physical.pullCrashes(udid, bundleId, dir);
   }
 
-  simctl(args: string[], opts: {timeoutMs?: number; encoding?: 'buffer'; input?: string} = {}): Promise<RunResult & {buffer?: Buffer}> {
-    return run(this.xcrun, ['simctl', ...args], {timeoutMs: opts.timeoutMs ?? 30_000, ...(opts.encoding ? {encoding: opts.encoding} : {}), ...(opts.input !== undefined ? {input: opts.input} : {})});
+  simctl(args: string[], opts: {timeoutMs?: number; encoding?: 'buffer'; input?: string; env?: NodeJS.ProcessEnv} = {}): Promise<RunResult & {buffer?: Buffer}> {
+    return run(this.xcrun, ['simctl', ...args], {
+      timeoutMs: opts.timeoutMs ?? 30_000,
+      ...(opts.encoding ? {encoding: opts.encoding} : {}),
+      ...(opts.input !== undefined ? {input: opts.input} : {}),
+      ...(opts.env ? {env: {...process.env, ...opts.env}} : {}),
+    });
   }
 
   async #ok(args: string[], what: string, timeoutMs = 30_000): Promise<string> {
@@ -554,12 +560,39 @@ export class AppleDriver {
       return {totalMs: Date.now() - t0};
     }
     const args = ['launch', ...(opts.relaunch ? ['--terminate-running-process'] : []), udid, target, ...(opts.args ?? [])];
-    const r = await this.simctl(args, {timeoutMs: 60_000});
+    const probe = await this.#probeFor(udid, target);
+    const r = await this.simctl(args, {timeoutMs: 60_000, ...(probe ? {env: probe.env} : {})});
+    if (probe && r.code === 0) this.#probes.set(udid, probe.socket);
     if (r.code !== 0) {
       throw new AppleError(`launch failed: ${failureText(r, 1)}`, /not installed|FBSOpenApplicationErrorDomain.*4/i.test(r.stderr) ? 'is the app installed? `apps` lists bundle ids' : undefined);
     }
     const pid = /:\s*(\d+)/.exec(r.stdout)?.[1];
     return {totalMs: Date.now() - t0, pid: pid ? Number(pid) : undefined};
+  }
+
+  /** The socket of the probe in the app pitbox last launched on each simulator. */
+  #probes = new Map<string, string>();
+
+  /**
+   * The probe for an app launched on an iOS simulator: the library and where it listens, handed to the app through
+   * simctl's SIMCTL_CHILD_ variables. None for other platforms, or when the library cannot be built (then the app
+   * settles by its trees, as before).
+   */
+  async #probeFor(udid: string, bundle: string): Promise<{socket: string; env: NodeJS.ProcessEnv} | undefined> {
+    const sim = (await this.simulators()).find(s => s.udid === udid);
+    if (!sim || !['phone', 'tablet', 'foldable'].includes(sim.kind)) return undefined;
+    const lib = await probeLibrary().catch(() => undefined);
+    if (!lib) return undefined;
+    const socket = probeSocket(udid, bundle);
+    fs.mkdirSync(path.dirname(socket), {recursive: true});
+    const inherited = process.env.SIMCTL_CHILD_DYLD_INSERT_LIBRARIES;
+    return {socket, env: {SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: inherited ? `${inherited}:${lib}` : lib, SIMCTL_CHILD_PITBOX_PROBE: socket}};
+  }
+
+  /** Waits for the app pitbox launched last on a simulator to stand still; undefined when its probe cannot tell. */
+  async appQuiet(udid: string, quietMs: number, timeoutMs: number): Promise<AppQuiet | undefined> {
+    const socket = this.#probes.get(udid);
+    return socket ? untilAppQuiet(socket, quietMs, timeoutMs) : undefined;
   }
 
   async stop(udid: string, bundleId: string) {

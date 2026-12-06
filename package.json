@@ -29,6 +29,7 @@
     "runners/apple/Audio",
     "runners/apple/Fold",
     "runners/apple/Hid",
+    "runners/apple/Probe",
     "runners/apple/Host",
     "runners/apple/Runner",
     "runners/apple/Mac",
