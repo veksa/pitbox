@@ -3,13 +3,6 @@
 //
 //   hid <udid> key <usage>[+<usage>…] …   each argument a chord of USB HID keyboard usages (page 7, hex): the
 //                                         usages go down in order and come up in reverse, like a person's fingers
-//   hid <udid> tap <x> <y>                a finger's tap at a point of the upright screen, in points
-//   hid <udid> serve                      the same commands one per line on stdin (`tap 120 300`, `key e3+09`),
-//                                         each answered `ok` or `error <why>` on stdout: one client for many events
-//
-// A tap is a third of the time XCUITest takes to synthesize one (about 40 ms against 200 ms here): the touch goes
-// straight to the simulator's digitizer, addressed to its main screen (`0x40000000 | 1`). The digitizer's own
-// target (0x32) takes the message and nothing reaches the screen in Xcode 27.
 //
 // Why not XCUITest: on visionOS `typeKey` reaches UIKit's key commands but not the GameController framework, where
 // a headset app reads the keyboard for its 3D content (an immersive space has no focused view). These events come
@@ -17,9 +10,14 @@
 //
 // The same client takes no game controller in Xcode 27: SimulatorKit builds the message
 // (IndigoHIDMessageForGameControllerEvent) and the simulator accepts it, and nothing reaches the app's controller.
+//
+// Nor taps, though a touch built the way idb builds one (IndigoHIDMessageForMouseNSEvent, target 0x32, two payloads)
+// does reach the screen and costs 25 ms against XCUITest's 200: they cannot share a simulator with the XCUITest
+// runner. Its start attaches the developer tools' digitizer (dtuhidd, `transport:Recap` in backboardd's log), which
+// suppresses the simulator's own touch service; a later Indigo touch reconnects it and backboardd drops it again at
+// once, so every touch after is lost without an error until backboardd restarts (Xcode 27, iOS 27).
 
 import Foundation
-import CoreGraphics
 import ObjectiveC
 
 func fail(_ message: String) -> Never {
@@ -28,7 +26,7 @@ func fail(_ message: String) -> Never {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3 else { fail("usage: hid <udid> key <usage>[+<usage>…] … | tap <x> <y> | serve") }
+guard args.count >= 4 else { fail("usage: hid <udid> key <usage>[+<usage>…] …") }
 let developer = ProcessInfo.processInfo.environment["DEVELOPER_DIR"] ?? "/Applications/Xcode.app/Contents/Developer"
 
 guard dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW) != nil else { fail("CoreSimulator is not installed") }
@@ -42,8 +40,6 @@ func symbol<T>(_ name: String, _ type: T.Type) -> T {
 
 typealias KeyMessage = @convention(c) (UInt32, UInt32) -> UnsafeMutableRawPointer?
 let keyMessage = symbol("IndigoHIDMessageForKeyboardArbitrary", KeyMessage.self)
-typealias MouseMessage = @convention(c) (UnsafeMutablePointer<CGPoint>?, UnsafeMutablePointer<CGPoint>?, UInt32, UInt, CGSize, UInt32) -> UnsafeMutableRawPointer?
-let mouseMessage = symbol("IndigoHIDMessageForMouseNSEvent", MouseMessage.self)
 
 /// The simulator by its UDID, from the device set CoreSimulator keeps for this Xcode.
 func device(_ udid: String) -> NSObject {
@@ -76,12 +72,7 @@ final class Client {
   }
 
   func send(_ message: UnsafeMutableRawPointer?) {
-    if let failure = trySend(message) { fail(failure) }
-  }
-
-  /// Sends one message; the reason when the simulator did not take it.
-  func trySend(_ message: UnsafeMutableRawPointer?) -> String? {
-    guard let message else { return "SimulatorKit made no message" }
+    guard let message else { fail("SimulatorKit made no message") }
     typealias Send = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer, Bool, DispatchQueue?, (@convention(block) (NSError?) -> Void)?) -> Void
     let done = DispatchSemaphore(value: 0)
     var failure: NSError?
@@ -89,76 +80,27 @@ final class Client {
       failure = e
       done.signal()
     }
-    if done.wait(timeout: .now() + 5) == .timedOut { return "the simulator did not take the HID message in 5 s" }
-    if let failure { return "the simulator refused the HID message: \(failure.localizedDescription)" }
-    return nil
+    if done.wait(timeout: .now() + 5) == .timedOut { fail("the simulator did not take the HID message in 5 s") }
+    if let failure { fail("the simulator refused the HID message: \(failure.localizedDescription)") }
   }
 }
 
-let simulator = device(args[1])
-let client = Client(simulator)
+let client = Client(device(args[1]))
 let pause = { (ms: Double) in _ = usleep(UInt32(ms * 1000)) }
 
-/// The upright screen in points, from the device type: its pixels over its scale.
-let screen: CGSize = {
-  guard let type = simulator.value(forKey: "deviceType") as? NSObject, let pixels = (type.value(forKey: "mainScreenSize") as? NSValue)?.sizeValue, let scale = (type.value(forKey: "mainScreenScale") as? NSNumber)?.doubleValue, scale > 0, pixels.width > 0 else { return .zero }
-  return CGSize(width: pixels.width / scale, height: pixels.height / scale)
-}()
-
-/// The main screen, as a touch's target: the digitizer's own (0x32) reaches no screen.
-let mainScreen: UInt32 = 0x4000_0001
-
-/// A touch going down (1) or up (2) at a point of the screen as a fraction of its width and height. SimulatorKit
-/// builds it for a mouse; the fractions are set in both of its payloads (the second is the contact's copy).
-func touch(_ x: Double, _ y: Double, _ phase: UInt) -> UnsafeMutableRawPointer? {
-  var p = CGPoint(x: x, y: y)
-  guard let m = mouseMessage(&p, nil, mainScreen, phase, CGSize(width: 1, height: 1), 0) else { return nil }
-  let inner = Int(m.load(fromByteOffset: 0x18, as: UInt32.self))
-  for payload in [0, inner] {
-    m.storeBytes(of: x, toByteOffset: 0x3c + payload, as: Double.self)
-    m.storeBytes(of: y, toByteOffset: 0x44 + payload, as: Double.self)
-  }
-  return m
-}
-
-/// Runs one command; the reason when it failed.
-func perform(_ words: [String]) -> String? {
-  switch words.first {
-  case "key":
-    for chord in words.dropFirst() {
-      var usages: [UInt32] = []
-      for part in chord.split(separator: "+") {
-        guard let u = UInt32(part, radix: 16) else { return "not a hex usage: \(part)" }
-        usages.append(u)
-      }
-      for u in usages { if let e = client.trySend(keyMessage(u, 1)) { return e } }
-      pause(40)
-      for u in usages.reversed() { if let e = client.trySend(keyMessage(u, 2)) { return e } }
-      pause(60)
+switch args[2] {
+case "key":
+  for chord in args[3...] {
+    let usages = chord.split(separator: "+").map { part -> UInt32 in
+      guard let u = UInt32(part, radix: 16) else { fail("not a hex usage: \(part)") }
+      return u
     }
-    return nil
-  case "tap":
-    guard words.count == 3, let x = Double(words[1]), let y = Double(words[2]) else { return "tap <x> <y>" }
-    guard screen.width > 0 else { return "this simulator's device type has no screen size" }
-    let fx = x / screen.width, fy = y / screen.height
-    guard (0...1).contains(fx), (0...1).contains(fy) else { return "\(Int(x)),\(Int(y)) is off the \(Int(screen.width))x\(Int(screen.height)) screen" }
-    if let e = client.trySend(touch(fx, fy, 1)) { return e }
-    // Down for about a frame, as XCUITest's own tap.
-    pause(20)
-    return client.trySend(touch(fx, fy, 2))
-  default:
-    return "hid <udid> key <usage>[+<usage>…] … | tap <x> <y> | serve"
+    for u in usages { client.send(keyMessage(u, 1)) }
+    pause(40)
+    for u in usages.reversed() { client.send(keyMessage(u, 2)) }
+    pause(60)
   }
+default:
+  fail("hid <udid> key <usage>[+<usage>…] …")
 }
-
-if args[2] == "serve" {
-  setvbuf(stdout, nil, _IOLBF, 0)
-  while let line = readLine() {
-    let words = line.split(separator: " ").map(String.init)
-    if words.isEmpty { continue }
-    if let e = perform(words) { print("error \(e)") } else { print("ok") }
-  }
-  exit(0)
-}
-if let e = perform(Array(args[2...])) { fail(e) }
 print("ok")

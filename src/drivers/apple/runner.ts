@@ -18,11 +18,11 @@ import {AppleError} from './error.ts';
 import {deviceError, deviceHint, isPhysical, pickTeam, profileExpiry, readSigningIdentities, teamSuffix} from './physical.ts';
 import {runnerSources, sourceHash, xcodeVersion} from './tools.ts';
 import {muxConnect} from './usbmux.ts';
-import {hid, hidChord, hidTap} from './hid.ts';
+import {hid, hidChord} from './hid.ts';
 import {writeWhole} from '../../util/files.ts';
 
 /** Must match `runnerVersion` in runners/apple/Runner/Commands.swift. */
-export const RUNNER_VERSION = 16;
+export const RUNNER_VERSION = 15;
 
 const DESTINATIONS: Record<SimKind, string> = {phone: 'iOS Simulator', foldable: 'iOS Simulator', tablet: 'iOS Simulator', tv: 'tvOS Simulator', xr: 'visionOS Simulator', watch: 'watchOS Simulator'};
 
@@ -276,21 +276,6 @@ export const clearStaleRunner = async (driver: Pick<AppleDriver, 'stop'>, udid: 
 
 /** Keys whose meaning the runner keeps on visionOS: home (the Digital Crown), enter and del into a text field. */
 const RUNNER_KEYS = new Set([3, 66, 67]);
-
-/** Simulators pitbox turned off upright: their tree's points are not the digitizer's (the next `rotate 0` undoes it). */
-const turned = new Set<string>();
-
-/** iOS's shell, where its alerts are read: a press there names the button, and the runner presses it by name. */
-const SHELL = 'com.apple.springboard';
-
-/**
- * Whether a tap goes in through the simulator's digitizer: on an iPhone or iPad (a foldable's screens are not its
- * device type's one), not on a button of the shell's alerts, and only while the app's points are the upright
- * screen's — the device not turned by pitbox and the app's last frame taller than wide.
- */
-export const tapsByHardware = (kind: SimKind | undefined, window: unknown, turnedByPitbox: boolean, frame: [number, number] | undefined): boolean =>
-  (kind === 'phone' || kind === 'tablet') && window !== SHELL && !turnedByPitbox && !!frame && frame[0] > 0 && frame[0] <= frame[1];
-
 /** Commands the runner answers itself, without attaching to an app. */
 const RUNNER_ONLY = new Set(['ping', 'shutdown']);
 
@@ -342,10 +327,6 @@ export class AppleRunner {
   readonly #driver: AppleDriver;
   #child?: ChildProcess;
   #kind?: SimKind;
-  /** The app's frame in its last tree (width, height): wider than tall when its points are turned. */
-  #frame?: [number, number];
-  /** A hardware tap failed once: the rest go through XCUITest (said once, in `notices`). */
-  #hidFailed = false;
   #socket?: net.Socket;
   #nextId = 1;
   readonly #pending = new Map<number, Pending>();
@@ -721,19 +702,6 @@ export class AppleRunner {
         return {} as T;
       }
     }
-    if (cmd === 'tap' && (await this.#hardwareTap(args))) return {} as T;
-    if (cmd === 'rotate') {
-      const done = await this.#send<T>(cmd, args, timeoutMs);
-      if (['0', 'auto'].includes(String(args.value))) turned.delete(this.udid);
-      else turned.add(this.udid);
-      return done;
-    }
-    if (cmd === 'tree') {
-      const tree = await this.#send<T>(cmd, args, timeoutMs);
-      const f = (tree as {frame?: unknown}).frame;
-      this.#frame = Array.isArray(f) && f.length === 2 ? [Number(f[0]), Number(f[1])] : undefined;
-      return tree;
-    }
     if (cmd === 'swipe' && Number(args.hold) > 0 && typeof args.shot === 'string') {
       const {shot, ...rest} = args;
       await this.start();
@@ -744,24 +712,6 @@ export class AppleRunner {
       const [done, file] = await Promise.all([this.call<T>(cmd, rest, Math.max(timeoutMs, at + Number(args.hold) + 15_000)), image]);
       return (file ? {...done, shot: file} : done) as T;
     }
-    return this.#send<T>(cmd, args, timeoutMs);
-  }
-
-  /**
-   * A tap on an iPhone or iPad simulator goes in through its digitizer, as a finger's (25 ms against XCUITest's
-   * 200 ms of synthesis): when the app's last tree was upright, so its points are the screen's. A turned app, a
-   * button of the shell's alerts (pressed by name), a physical device or a helper that fails tap through the runner.
-   */
-  async #hardwareTap(args: Record<string, unknown>): Promise<boolean> {
-    if (this.#hidFailed || this.#physical || !tapsByHardware(await this.#simKind(), args.window, turned.has(this.udid), this.#frame)) return false;
-    const why = await hidTap(this.udid, Number(args.x), Number(args.y));
-    if (!why) return true;
-    this.notices.push(`a hardware tap did not go (${why}): taps go through XCUITest from now on`);
-    this.#hidFailed = true;
-    return false;
-  }
-
-  async #send<T extends Record<string, unknown>>(cmd: string, args: Record<string, unknown>, timeoutMs: number): Promise<T> {
     await this.start();
     const id = this.#nextId++;
     const socket = this.#socket;
