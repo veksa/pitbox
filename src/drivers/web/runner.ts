@@ -604,11 +604,17 @@ export class WebRunner {
     const page = await this.page();
     const run = (src: string) =>
       `(async () => { const fmt = ${pitboxFmt.toString()}; let v; try { v = await (0, eval)(${JSON.stringify(src)}); } catch (e) { return {error: e && e.name ? e.name + ': ' + e.message : String(e)}; } const s = fmt(v, 0, []); return {value: s.length > 4000 ? s.slice(0, 4000) + '… (' + s.length + ' chars)' : s}; })()`;
-    const once = (src: string) =>
-      Promise.race([
-        page.evaluate(run(src)) as Promise<{value?: string; error?: string}>,
-        new Promise<{error: string}>(resolve => setTimeout(() => resolve({error: `the promise did not settle in ${Math.round(timeoutMs / 1000)}s`}), timeoutMs)),
-      ]);
+    const once = async (src: string) => {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        return await Promise.race([
+          page.evaluate(run(src)) as Promise<{value?: string; error?: string}>,
+          new Promise<{error: string}>(resolve => (timer = setTimeout(() => resolve({error: `the promise did not settle in ${Math.round(timeoutMs / 1000)}s`}), timeoutMs))),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
     let r = await once(expr);
     if (r.error?.startsWith('SyntaxError') && /\bawait\b/.test(expr)) {
       const wrapped = await once(`(async () => (${expr}))()`);
