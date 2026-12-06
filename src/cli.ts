@@ -450,7 +450,7 @@ export const main = async () => {
   }
   if (cmd === 'mcp') {
     const {startMcp} = await import('./mcp/server.ts');
-    await startMcp({config});
+    await startMcp({config, slim: args.flags.slim === true});
     return;
   }
   if (cmd === 'lease') {

@@ -665,6 +665,40 @@ describe('mcp tools', () => {
     expect(fillRoute('item', 'myapp://item/{id}?d={draft}', Object.fromEntries(Object.entries({id: 42, draft: false}).map(([k, v]) => [k, String(v)])))).toBe('myapp://item/42?d=false');
   });
 
+  it('list in the slim profile a line per tool and bare parameters, the full text on docs tool=<name>', async () => {
+    const {registerTools} = await import('./mcp/server.ts');
+    const {BRIEFS} = await import('./mcp/briefs.ts');
+    const {z} = await import('zod');
+    type Handler = (a: Record<string, unknown>) => Promise<{content: {text: string}[]; isError?: boolean}>;
+    const config = {app: {android: 'com.example.app'}, devserver: {}, actors: {peer: {start: 'x {name} {port}'}}, mocks: {llm: {}}, tools: {sql: {run: 'q {query}', description: 'Query the database (read-only, through the stand\'s replica) and print rows', params: {query: 'SQL'}}}};
+    const list = (slim: boolean) => {
+      const tools = new Map<string, {description: string; size: number; handler: Handler}>();
+      registerTools(
+        {registerTool: (name, def, handler) => tools.set(name, {description: def.description, size: JSON.stringify(z.toJSONSchema(z.object(def.inputSchema))).length + def.description.length, handler: handler as Handler})},
+        config as never,
+        async () => ({call: async () => undefined}),
+        undefined,
+        {},
+        {slim},
+      );
+      return tools;
+    };
+    const full = list(false);
+    const slim = list(true);
+    const size = (m: typeof full) => [...m.values()].reduce((n, t) => n + t.size, 0);
+    expect(size(slim)).toBeLessThan(size(full) * 0.6);
+    // Every pitbox tool has a line of its own; a project's tool gets its text without explanations.
+    for (const name of slim.keys()) if (!name.startsWith('tool_')) expect(BRIEFS[name], name).toBeDefined();
+    expect(slim.get('tool_sql')!.description).toBe('Query the database and print rows More: docs tool=tool_sql.');
+    expect(slim.get('device')!.description).toMatch(/^Devices: list, boot, .* More: docs tool=device\.$/);
+    const doc = await slim.get('docs')!.handler({tool: 'device'});
+    expect(doc.content[0]!.text).toBe(await full.get('docs')!.handler({tool: 'device'}).then(r => r.content[0]!.text));
+    expect(doc.content[0]!.text).toMatch(/leased to this session[\s\S]*\n- action \(required\)[\s\S]*\n- device: serial, AVD/);
+    const unknown = await slim.get('docs')!.handler({tool: 'nope'});
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0]!.text).toMatch(/^no tool "nope": status, stand, /);
+  });
+
   it('tell the agent once what the client noted about the daemon (one of another version kept as it is)', async () => {
     const {registerTools} = await import('./mcp/server.ts');
     type Handler = (a: Record<string, unknown>) => Promise<{content: {text: string}[]}>;

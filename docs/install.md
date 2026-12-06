@@ -32,6 +32,10 @@ pitbox versions — or when it is newer, it is kept as it is and the agent hears
 `pitbox daemon restart` replaces it at once. How an agent should use it:
 [agents.md](agents.md).
 
+`["pitbox", "mcp", "--slim"]` lists each tool with one line of what it does and its parameters by name and type
+only: about 15 KB of schema in every session instead of 26 KB. The agent reads a tool's full text, with what each
+parameter takes, when it needs it: `docs tool=<name>`.
+
 The daemon runs until the stand goes down. `pitbox down` (`stand action=down`) with no services named stops the
 services, gives the devices back and then stops the project's daemon too, with every browser it started for the
 web apps; the command returns once the daemon is gone, and the next command starts a new one. It stays while

@@ -10,6 +10,7 @@ import {connect, refused, resolveProject, type DaemonClient} from '../daemon/cli
 import {stopProjectDaemon, waitDaemonGone} from '../daemon/stop.ts';
 import {VERSION} from '../daemon/info.ts';
 import {formatResult} from '../format.ts';
+import {brief} from './briefs.ts';
 
 type Shape = Record<string, z.ZodType>;
 
@@ -28,13 +29,30 @@ export type LocalHooks = {stopDaemon?: () => Promise<string>; daemonStopping?: (
 /** The method name `stand action=stop` maps to: handled by the MCP server, never sent to the daemon. */
 export const STOP_DAEMON = 'stopDaemon';
 
-export const registerTools = (server: ToolServer, config: PitboxConfig, daemon: () => Promise<Caller>, onError: () => void = () => undefined, hooks: LocalHooks = {}) => {
+/** The method `docs tool=<name>` maps to: the full text of a tool, answered by the MCP server itself. */
+const TOOL_DOC = 'toolDoc';
+
+/** A tool's full text, as `docs tool=<name>` gives it in the slim profile: its description and its parameters. */
+const toolDoc = (description: string, shape: Shape): string =>
+  [description, ...Object.entries(shape).map(([k, v]) => `- ${k}${v.isOptional() ? '' : ' (required)'}${v.description ? `: ${v.description}` : ''}`)].join('\n');
+
+export const registerTools = (server: ToolServer, config: PitboxConfig, daemon: () => Promise<Caller>, onError: () => void = () => undefined, hooks: LocalHooks = {}, opts: {slim?: boolean} = {}) => {
+  const docs = new Map<string, string>();
 
   // `method` may depend on the arguments (tools with an `action`).
   const tool = (name: string, description: string, shape: Shape, method: string | ((a: Record<string, unknown>) => string), map: (a: Record<string, unknown>) => Record<string, unknown> = a => a) => {
-    server.registerTool(name, {description, inputSchema: shape}, async (args: Record<string, unknown>) => {
+    docs.set(name, toolDoc(description, shape));
+    const listed = opts.slim ? `${brief(name, description)}${name === 'docs' ? '' : ' More: docs tool=' + name + '.'}` : description;
+    // Parameters by name and type only: what each takes is in `docs tool=<name>`.
+    const listedShape = opts.slim ? Object.fromEntries(Object.entries(shape).map(([k, v]) => [k, v.description ? v.meta({description: undefined}) : v])) : shape;
+    server.registerTool(name, {description: listed, inputSchema: listedShape}, async (args: Record<string, unknown>) => {
       try {
         const m = typeof method === 'string' ? method : method(args);
+        if (m === TOOL_DOC) {
+          const text = docs.get(String(args.tool));
+          if (!text) throw new Error(`no tool "${String(args.tool)}": ${[...docs.keys()].join(', ')}`);
+          return {content: [{type: 'text' as const, text}]};
+        }
         if (m === STOP_DAEMON) {
           if (!hooks.stopDaemon) throw new Error('stopping the daemon is not available here');
           const text = await hooks.stopDaemon();
@@ -259,10 +277,15 @@ export const registerTools = (server: ToolServer, config: PitboxConfig, daemon: 
 
   // Support
   tool('doctor', 'Known problems with remedies (fix applies them).', {fix: opt.bool(), only: opt.list()}, 'doctor');
-  tool('docs', 'Project documents: list, toc, section <query>, grep <query>, lines from–to.', {name: opt.str(), op: z.enum(['toc', 'section', 'grep', 'lines']).optional(), query: opt.str(), from: opt.num(), to: opt.num()}, 'docs');
+  tool(
+    'docs',
+    "Project documents: list, toc, section <query>, grep <query>, lines from–to. tool=<name>: a pitbox tool's full text and parameters.",
+    {name: opt.str(), op: z.enum(['toc', 'section', 'grep', 'lines']).optional(), query: opt.str(), from: opt.num(), to: opt.num(), tool: opt.str()},
+    a => (a.tool !== undefined ? TOOL_DOC : 'docs'),
+  );
 };
 
-export const startMcp = async (opts: {config?: string} = {}) => {
+export const startMcp = async (opts: {config?: string; slim?: boolean} = {}) => {
   const {file} = resolveProject(opts);
   const {config} = await loadConfig({file});
   const server = new McpServer({name: 'pitbox', version: VERSION});
@@ -276,6 +299,6 @@ export const startMcp = async (opts: {config?: string} = {}) => {
       const r = await waitDaemonGone(c as DaemonClient);
       return r.failed ? r.lines.join('\n') : undefined;
     },
-  });
+  }, {slim: opts.slim});
   await server.connect(new StdioServerTransport());
 };
