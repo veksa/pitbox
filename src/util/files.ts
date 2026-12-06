@@ -41,3 +41,17 @@ export const writeWhole = (file: string, content: string, opts: {mode?: number} 
     }
   }
 };
+
+/**
+ * Keeps a log that something appends to from growing without end: past `maxBytes` it becomes `<file>.1` (the one
+ * before is dropped) and the next writer starts a new file. Called when the writer starts, never under one.
+ */
+export const rotateLog = (file: string, maxBytes = 5 * 1024 * 1024): void => {
+  try {
+    if (fs.statSync(file).size <= maxBytes) return;
+    fs.rmSync(`${file}.1`, {force: true});
+    fs.renameSync(file, `${file}.1`);
+  } catch {
+    // no log yet, or another process rotated it first
+  }
+};

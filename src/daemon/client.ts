@@ -10,6 +10,7 @@ import {isAlive, startHidden} from '../util/proc.ts';
 import {listLeases, withLockAsync} from '../lease/lease.ts';
 import {busyReason, compareVersions, IDLE_MS, type ActivityReport} from './activity.ts';
 import {DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION, VERSION_HEADER, type DaemonInfo} from './info.ts';
+import {rotateLog} from '../util/files.ts';
 
 /** The daemon answered and said no (as opposed to not answering). */
 export class DaemonError extends Error {}
@@ -194,6 +195,7 @@ export const connect = async (opts: {config?: string; cwd?: string; busyWaitMs?:
 /** Starts the project's daemon in the background and waits until it answers. */
 const startDaemon = async (file: string, stateDir: string): Promise<DaemonClient> => {
   const logFile = path.join(stateDir, 'daemon.log');
+  rotateLog(logFile);
   const t0 = Date.now();
   let exited = false;
   if (process.platform === 'win32') {

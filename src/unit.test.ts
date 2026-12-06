@@ -1040,3 +1040,20 @@ describe('stand output', () => {
     expect(down).toContain('⚠ not shut down: Pixel: timed out');
   });
 });
+
+describe('log rotation', () => {
+  it('moves a log past its size aside, once, and leaves a small one', async () => {
+    const {rotateLog} = await import('./util/files.ts');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-rotate-'));
+    const log = path.join(dir, 'daemon.log');
+    fs.writeFileSync(log, 'x'.repeat(200));
+    rotateLog(log, 100);
+    expect(fs.existsSync(log)).toBe(false);
+    expect(fs.readFileSync(`${log}.1`, 'utf8')).toHaveLength(200);
+    fs.writeFileSync(log, 'small');
+    rotateLog(log, 100);
+    expect(fs.readFileSync(log, 'utf8')).toBe('small');
+    rotateLog(path.join(dir, 'missing.log'), 100);
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+});

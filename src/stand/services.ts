@@ -10,7 +10,7 @@ import {isAlive, killTree, killTreeAndWait, liveTree, run, runShell, startServic
 import {tailLines} from '../util/text.ts';
 import {checkStack, composeTarget, startServices, stopServices, type ComposeTarget, type StackVerdict} from './compose.ts';
 import {checkProbe, localProbePort, waitForProbe, type ProbeResult} from './health.ts';
-import {writeWhole} from '../util/files.ts';
+import {rotateLog, writeWhole} from '../util/files.ts';
 import {processStart} from '../lease/lease.ts';
 
 export type ServiceStatus = 'stopped' | 'starting' | 'up' | 'external' | 'down' | 'failed';
@@ -289,6 +289,7 @@ export class ServiceManager {
     }
 
     const logFile = this.logFile(name);
+    rotateLog(logFile);
     fs.appendFileSync(logFile, `\n--- pitbox start ${new Date().toISOString()} :: ${svc.start}\n`);
     // The child writes straight into the log file. Piping through the daemon would tie the service to it: once
     // the daemon exits, the next write hits a closed pipe and the service dies of EPIPE.
