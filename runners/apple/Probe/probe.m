@@ -27,6 +27,10 @@
  */
 static int animating(CALayer *layer) {
   int n = 0;
+  // A scroll view's indicators fading out a while after it stops, and the blur its edges fade in and out as content
+  // passes under a bar (the scroll edge effect): nothing a person reads or acts on moves.
+  NSString *owner = NSStringFromClass([layer.delegate class]);
+  if ([owner containsString:@"ScrollIndicator"] || [owner containsString:@"ScrollEdgeEffect"] || [owner containsString:@"ScrollPocket"]) return 0;
   for (NSString *key in layer.animationKeys) {
     CAAnimation *a = [layer animationForKey:key];
     if (a.repeatCount >= FLT_MAX || a.repeatDuration >= FLT_MAX || isinf(a.duration)) continue;
