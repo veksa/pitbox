@@ -1253,6 +1253,15 @@ describe('android driver: working directory', () => {
   });
 });
 
+describe('android driver: adb shell', () => {
+  it('fails a shell command cut off by its time limit, though it printed part of an answer', async () => {
+    const d = Object.assign(new AndroidDriver(process.execPath), {
+      adb: async () => ({code: null, signal: 'SIGKILL', stdout: 'package:com.example.one\n', stderr: '', timedOut: true, ms: 5000}),
+    });
+    await expect(d.shell('emulator-5554', 'pm list packages', 5000)).rejects.toThrow(/no full answer in 5s/);
+  });
+});
+
 describe('android driver: connect link', () => {
   const driverWith = (answer: (cmd: string) => string) => {
     const cmds: string[] = [];

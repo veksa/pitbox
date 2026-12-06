@@ -480,6 +480,8 @@ export class AndroidDriver {
 
   async shell(serial: string, command: string, timeoutMs = 30_000): Promise<string> {
     const r = await this.adb(['shell', command], serial, {timeoutMs});
+    // Output cut off by the time limit is never an answer: a half `pm list packages` would miss the app.
+    if (r.timedOut) throw new AndroidError(`adb shell gave no full answer in ${Math.round(timeoutMs / 1000)}s: ${command}`);
     if (r.code !== 0 && !r.stdout) throw new AndroidError(`adb shell failed: ${command}\n${r.stderr.trim()}`);
     return r.stdout.replace(/\r/g, '');
   }
