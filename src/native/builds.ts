@@ -442,7 +442,8 @@ export const ensureBuild = async (o: {root: string; app: string; platform: Nativ
   if (cached) return cached;
   const timeoutMs = (o.spec.timeout ?? 1800) * 1000;
   fs.mkdirSync(dir, {recursive: true});
-  const lockName = `build-${o.app.replace(/[^\w.-]/g, '_')}-${o.platform}-${fp.hash}`;
+  const lockOf = (hash: string) => `build-${o.app.replace(/[^\w.-]/g, '_')}-${o.platform}-${hash}`;
+  const lockName = lockOf(fp.hash);
   const tWait = Date.now();
   return machineLock(
     lockName,
@@ -476,14 +477,23 @@ export const ensureBuild = async (o: {root: string; app: string; platform: Nativ
           // is kept under the fingerprint it leaves as well: the next request asks for that one.
           const after = fingerprint(o.root, o.spec, o.inputs, o.toolchain, env).hash;
           if (after !== fp.hash) {
+            // That slot is another fingerprint's: written only under its lock, and a build already there is kept. Its
+            // lock held (a build of it waits for this one's turn) means it is being filled: left to that build.
             const again = path.join(dir, after);
-            const tmp2 = `${again}.tmp-${process.pid}`;
-            fs.rmSync(tmp2, {recursive: true, force: true});
-            fs.mkdirSync(tmp2, {recursive: true});
-            copy(path.join(slot, name), path.join(tmp2, name));
-            fs.writeFileSync(path.join(tmp2, DONE), JSON.stringify(done));
-            fs.rmSync(again, {recursive: true, force: true});
-            fs.renameSync(tmp2, again);
+            await machineLock(
+              lockOf(after),
+              async () => {
+                if (readDone(again) && fs.existsSync(path.join(again, name))) return;
+                const tmp2 = `${again}.tmp-${process.pid}`;
+                fs.rmSync(tmp2, {recursive: true, force: true});
+                fs.mkdirSync(tmp2, {recursive: true});
+                copy(path.join(slot, name), path.join(tmp2, name));
+                fs.writeFileSync(path.join(tmp2, DONE), JSON.stringify(done));
+                fs.rmSync(again, {recursive: true, force: true});
+                fs.renameSync(tmp2, again);
+              },
+              2000,
+            ).catch(() => undefined);
           }
           const dropped = gcBuilds(dir, fp.hash, o.spec.keep).length;
           return {platform: o.platform, fingerprint: fp.hash, reused: false, artifact: path.join(slot, name), ms: Date.now() - t0, builtAt: done.builtAt, buildMs, inputs: fp.files, ...variant, ...(waitedMs > 1000 ? {waitedMs} : {}), ...(dropped ? {dropped} : {})};

@@ -107,6 +107,25 @@ describe('native build cache', () => {
     expect(runs()).toBe(1);
   });
 
+  it("never replaces another session's build already cached under the fingerprint a build leaves", async () => {
+    // One command for both: it adds the line once, and the artifact says which session built it.
+    const tag = path.join(cache, 'tag');
+    const spec = {command: `grep -q pods package.json || printf '\n# pods 1.17' >> package.json; mkdir -p out; cat '${tag}' > out/app.apk`, output: 'out/app.apk'};
+    const build = () => ensureBuild({root, app: 'com.example.app', platform: 'android', spec, inputs: jsAppInputs('android'), cacheRoot: cache});
+    const original = fs.readFileSync(path.join(root, 'package.json'), 'utf8');
+    // Someone built the rewritten inputs already: that slot is theirs and may be in use.
+    write('package.json', `${original}\n# pods 1.17`);
+    fs.mkdirSync(cache, {recursive: true});
+    fs.writeFileSync(tag, 'theirs');
+    const theirs = await build();
+    write('package.json', original);
+    fs.writeFileSync(tag, 'mine');
+    const mine = await build();
+    expect(mine.reused).toBe(false);
+    expect(mine.fingerprint).not.toBe(theirs.fingerprint);
+    expect(fs.readFileSync(theirs.artifact, 'utf8')).toBe('theirs');
+  });
+
   it('another checkout of the same app reuses the build', async () => {
     await build();
     const other = root;
