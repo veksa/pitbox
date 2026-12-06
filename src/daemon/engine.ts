@@ -2119,9 +2119,9 @@ export class Engine {
   async #startMock() {
     const m = this.config.mocks?.llm;
     if (!m) return undefined;
-    if (!this.#mock || this.#mock.port !== m.port) {
+    if (!this.#mock || this.#mock.port !== m.port || this.#mock.host !== (m.host ?? '127.0.0.1')) {
       await this.#mock?.stop();
-      this.#mock = new LlmMock(m.port, m.fixtures ? resolveFrom(this.#loaded.root, m.fixtures) : undefined);
+      this.#mock = new LlmMock(m.port, m.fixtures ? resolveFrom(this.#loaded.root, m.fixtures) : undefined, m.host);
     }
     if (!this.#mock.running) await this.#mock.start();
     return {port: m.port, running: this.#mock.running};

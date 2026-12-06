@@ -354,6 +354,8 @@ mocks: {llm: {port: 4010, fixtures: 'fixtures/llm'}},
 An OpenAI-compatible stand-in (`/v1/chat/completions`, `/v1/models`, streaming or not) started by `up`.
 `fixtures` is a JSON file or a directory of them: `[{"match": "regex", "reply": "text"}]`, matched against
 the last user message; no match answers `mock reply to: …`.
+It listens on 127.0.0.1; a backend in a container reaches the host's address, so set `host: '0.0.0.0'` there.
+Requests from a browser (with an `Origin`) are refused.
 
 ```ts
 mocks: {push: {port: 4980}},   // port default 4980; host default 127.0.0.1

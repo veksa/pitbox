@@ -209,6 +209,8 @@ export const configSchema = z.object({
           port: z.number().int().positive(),
           /** JSON file or directory of JSON files: `[{match: "regex", reply: "text"}]`. */
           fixtures: z.string().optional(),
+          /** Where it listens: 127.0.0.1 by default; `0.0.0.0` for a backend in a container. */
+          host: z.string().optional(),
         })
         .optional(),
       /**

@@ -8,6 +8,9 @@ import http from 'node:http';
 import path from 'node:path';
 import {assertPortFree} from '../util/net.ts';
 
+/** The largest request read: a long conversation fits, an endless body does not tie up the stand. */
+const MAX_BODY = 8 * 1024 * 1024;
+
 export type Fixture = {match: string; reply: string; model?: string};
 
 export const loadFixtures = (location: string | undefined): Fixture[] => {
@@ -54,10 +57,13 @@ export class LlmMock {
 
   readonly port: number;
   readonly fixturesPath?: string;
+  /** Where it listens: 127.0.0.1 unless the config opens it (a backend in a container reaches the host's address). */
+  readonly host: string;
 
-  constructor(port: number, fixturesPath?: string) {
+  constructor(port: number, fixturesPath?: string, host = '127.0.0.1') {
     this.port = port;
     this.fixturesPath = fixturesPath;
+    this.host = host;
   }
 
   get running() {
@@ -71,7 +77,7 @@ export class LlmMock {
     this.#server = http.createServer((req, res) => void this.#handle(req, res));
     await new Promise<void>((resolve, reject) => {
       this.#server!.once('error', reject);
-      this.#server!.listen(this.port, '0.0.0.0', () => resolve());
+      this.#server!.listen(this.port, this.host, () => resolve());
     });
   }
 
@@ -116,6 +122,11 @@ export class LlmMock {
 
   async #handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = req.url ?? '/';
+    // A backend sends no Origin; a web page does, and must not fill the request log the agent reads or use up rules.
+    if (req.headers.origin !== undefined) {
+      res.writeHead(403).end('pitbox: requests from a browser are refused');
+      return;
+    }
     if (req.method === 'GET' && url.endsWith('/models')) {
       res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({object: 'list', data: [{id: 'pitbox-mock', object: 'model'}]}));
       return;
@@ -126,7 +137,16 @@ export class LlmMock {
     }
     this.requests++;
     const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
+    let size = 0;
+    for await (const c of req) {
+      size += (c as Buffer).length;
+      if (size > MAX_BODY) {
+        res.writeHead(413).end('pitbox: request too large');
+        req.destroy();
+        return;
+      }
+      chunks.push(c as Buffer);
+    }
     let body: {messages?: Message[]; stream?: boolean; model?: string};
     try {
       body = JSON.parse(Buffer.concat(chunks).toString('utf8'));

@@ -12,6 +12,7 @@ import {LlmMock} from './stand/llmMock.ts';
 import {isPortForwarder, ServiceManager} from './stand/services.ts';
 import {runTool} from './stand/tools.ts';
 import {freePort, tcpOpen} from './util/net.ts';
+import {lanAddress} from './util/lan.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-stand-'));
 const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
@@ -444,6 +445,21 @@ describe('llm mock', () => {
     expect((await ask('other')).status).toBe(503);
     expect(() => mock.addRule({action: 'reply', match: '(', text: 'x'})).toThrow();
     await mock.stop();
+  });
+
+  it('listens on this machine only by default, and refuses a browser request without logging it', async () => {
+    const port = await freePort();
+    const mock = new LlmMock(port);
+    await mock.start();
+    try {
+      const lan = lanAddress();
+      if (lan) expect(await tcpOpen(port, lan)).toBe(false);
+      const res = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {method: 'POST', headers: {origin: 'https://attacker.example.test'}, body: '{"messages":[{"role":"user","content":"x"}]}'});
+      expect(res.status).toBe(403);
+      expect(mock.log).toHaveLength(0);
+    } finally {
+      await mock.stop();
+    }
   });
 });
 
