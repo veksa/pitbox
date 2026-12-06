@@ -11,7 +11,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {DeviceLeases, sessionLabel, UNLEASED} from './lease/devices.ts';
 import {leaseCommand} from './lease/cli.ts';
 import {forgetCreated, isCreated, recordCreated} from './lease/created.ts';
-import {acquire, DEAD_GRACE_MS, heartbeat, leaseDir, listLeases, parseDuration, parseElapsed, parseStartDate, probe, processStart, readLease, refusal, release, staleReason, withLock, type Holder, type Lease} from './lease/lease.ts';
+import {acquire, DEAD_GRACE_MS, heartbeat, leaseDir, listLeases, parseDuration, parseElapsed, parseStartDate, pitboxHome, probe, processStart, readLease, refusal, release, staleReason, withLock, type Holder, type Lease} from './lease/lease.ts';
 import {availableFromMeminfo, availableFromVmStat, bootWarning} from './lease/resources.ts';
 
 const realProbe = {...probe};
@@ -292,6 +292,27 @@ describe('leases', () => {
       link.mockRestore();
       fs.rmSync(lock, {force: true});
     }
+  });
+
+  it('moves a broken list of created devices aside instead of writing over it, and doctor says so', async () => {
+    const {createdListsAside} = await import('./lease/created.ts');
+    const {createdListAside} = await import('./doctor/rules.ts');
+    const list = path.join(pitboxHome(), 'created-simulators.json');
+    fs.mkdirSync(pitboxHome(), {recursive: true});
+    fs.writeFileSync(list, '[{"udid":"U-OLD","name":"iPhone (pitbox 1)"');
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      recordCreated('U-NEW', 'iPhone (pitbox 2)');
+    } finally {
+      err.mockRestore();
+    }
+    const aside = createdListsAside();
+    expect(aside).toHaveLength(1);
+    expect(fs.readFileSync(aside[0]!, 'utf8')).toContain('U-OLD');
+    expect(isCreated('U-NEW')).toBe(true);
+    expect(await createdListAside.check({} as never)).toEqual([expect.objectContaining({rule: 'created-list', severity: 'warn'})]);
+    forgetCreated('U-NEW');
+    fs.rmSync(aside[0]!);
   });
 
   it('retries writing the created-devices list while Windows holds the file', () => {

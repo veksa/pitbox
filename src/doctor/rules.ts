@@ -12,6 +12,7 @@ import {IDLE_MS, UNVERSIONED} from '../daemon/activity.ts';
 import type {DoctorContext, Finding, Rule} from './types.ts';
 import {allowCleartextInDebug, cleartextOf, detectProject} from '../init/project.ts';
 import {listLeases} from '../lease/lease.ts';
+import {createdListsAside} from '../lease/created.ts';
 import {leaseWarnings} from '../lease/reap.ts';
 import {describeSlim, packageNames, slim, slimList} from '../drivers/android/slim.ts';
 
@@ -652,4 +653,16 @@ export const deviceLeases: Rule = {
     })),
 };
 
-export const builtinRules: Rule[] = [communityCli, bundlerOnLan, adbAvailable, adbServer, adbBinaries, androidDevice, reversePorts, forwardData, systemDialog, ciDevServer, leftoverDisplay, releaseBuild, deviceLocked, physicalApple, cleartext, animations, emulatorSlim, servicesHealthy, dataPartition, metroWindowsWatcher, macPermissions, daemonVersions, webTouch, toolDevices, portBlock, deviceLeases];
+export const createdListAside: Rule = {
+  id: 'created-list',
+  title: 'pitbox knows every simulator and emulator it created',
+  check: async () =>
+    createdListsAside().map(file => ({
+      rule: 'created-list',
+      severity: 'warn' as const,
+      message: `the list of devices pitbox created was broken and is kept as ${file}: the simulators and AVDs on it are no longer deleted on release`,
+      hint: 'delete the devices named "(pitbox N)" or "_pitbox_N" that no session uses (`pitbox lease list`), then the file',
+    })),
+};
+
+export const builtinRules: Rule[] = [communityCli, bundlerOnLan, adbAvailable, adbServer, adbBinaries, androidDevice, reversePorts, forwardData, systemDialog, ciDevServer, leftoverDisplay, releaseBuild, deviceLocked, physicalApple, cleartext, animations, emulatorSlim, servicesHealthy, dataPartition, metroWindowsWatcher, macPermissions, daemonVersions, webTouch, toolDevices, portBlock, deviceLeases, createdListAside];

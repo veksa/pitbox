@@ -30,19 +30,46 @@ export type Created = {
 
 const file = () => path.join(pitboxHome(), 'created-simulators.json');
 
+/**
+ * The list. A file that is not a list (torn by an older pitbox, edited by hand) is moved aside, not read as empty
+ * and written over: the next write would forget every device pitbox made, and nothing would ever delete them.
+ */
 const read = (): Created[] => {
+  let text: string;
   try {
-    const list = JSON.parse(fs.readFileSync(file(), 'utf8')) as Created[];
-    return Array.isArray(list) ? list.filter(c => c && typeof c.udid === 'string') : [];
+    text = fs.readFileSync(file(), 'utf8');
   } catch {
     return [];
   }
+  try {
+    const list = JSON.parse(text) as Created[];
+    if (Array.isArray(list)) return list.filter(c => c && typeof c.udid === 'string');
+  } catch {
+    // moved aside below
+  }
+  const aside = `${file()}.corrupt-${Date.now()}`;
+  try {
+    fs.renameSync(file(), aside);
+    process.stderr.write(`pitbox: ${file()} was not a list of created devices; kept as ${aside}\n`);
+  } catch {
+    // another process moved it first
+  }
+  return [];
 };
-
 
 const write = (list: Created[]) => writeWhole(file(), JSON.stringify(list, null, 1));
 
 export const listCreated = (): Created[] => read();
+
+/** Lists of created devices `read` found broken and moved aside: what pitbox made before them is no longer known. */
+export const createdListsAside = (): string[] => {
+  const base = path.basename(file());
+  try {
+    return fs.readdirSync(path.dirname(file())).filter(f => f.startsWith(`${base}.corrupt-`)).map(f => path.join(path.dirname(file()), f));
+  } catch {
+    return [];
+  }
+};
 
 export const createdEntry = (udid: string): Created | undefined => read().find(c => c.udid === udid);
 
