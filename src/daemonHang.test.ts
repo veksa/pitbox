@@ -15,14 +15,17 @@ import {isAlive} from './util/proc.ts';
 const dirs: string[] = [];
 const started: number[] = [];
 
-afterEach(() => {
-  for (const pid of started.splice(0)) {
+afterEach(async () => {
+  const pids = started.splice(0);
+  for (const pid of pids) {
     try {
       process.kill(pid, 'SIGKILL');
     } catch {
       // gone
     }
   }
+  // A daemon holds its project's folder until it is gone, which on Windows keeps the folder from being removed.
+  for (const pid of pids) await until(() => !isAlive(pid), 15_000);
   for (const d of dirs.splice(0)) fs.rmSync(d, {recursive: true, force: true, maxRetries: 20, retryDelay: 250});
 });
 
@@ -66,7 +69,8 @@ describe('a daemon at work', () => {
     expect(log).not.toMatch(/ ping started/);
   });
 
-  it('stops on SIGTERM and says so in its log', {timeout: 60_000}, async () => {
+  // Windows has no SIGTERM a process can catch: process.kill ends it at once.
+  it.skipIf(process.platform === 'win32')('stops on SIGTERM and says so in its log', {timeout: 60_000}, async () => {
     const config = project({});
     const c = await connect({config});
     started.push(c.info.pid);
