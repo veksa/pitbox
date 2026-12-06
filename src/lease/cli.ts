@@ -14,7 +14,7 @@ import {findConfig} from '../config/load.ts';
 import {acquire, describeHolder, listLeases, parseDuration, processStart, readLease, release, staleReason, type Holder, type Lease, type Platform} from './lease.ts';
 import {describeReaped, leaseWarnings, reapLeases, type Reaped, type Running} from './reap.ts';
 
-export type LeaseFlags = Record<string, string | boolean>;
+export type LeaseFlags = Record<string, string | boolean | string[]>;
 
 type Resolved = {platform: Platform; id: string; name?: string; instance?: string};
 

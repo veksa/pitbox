@@ -120,19 +120,28 @@ leases (no daemon: for scripts and skills that drive a device with simctl or adb
 
 global: --config <file>  --device <serial|avd>  --json`;
 
-type Args = {positional: string[]; flags: Record<string, string | boolean>};
+/** Flags that take a list: given again, they add to it. */
+const LIST_FLAGS = new Set(['mask', 'tags', 'exclude', 'devices', 'only']);
+
+type Args = {positional: string[]; flags: Record<string, string | boolean | string[]>};
 
 export const parseArgs = (argv: string[]): Args => {
   const positional: string[] = [];
-  const flags: Record<string, string | boolean> = {};
+  const flags: Record<string, string | boolean | string[]> = {};
+  // A list flag given again adds to it (`--mask a --mask b`), each value whole: a selector may hold spaces.
+  const set = (k: string, v: string) => {
+    const was = flags[k];
+    if (!LIST_FLAGS.has(k)) flags[k] = v;
+    else flags[k] = [...(Array.isArray(was) ? was : []), v];
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '-n') {
       flags.lines = argv[++i] ?? '';
     } else if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=', 2) as [string, string | undefined];
-      if (v !== undefined) flags[k] = v;
-      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon', 'interactive'].includes(k)) flags[k] = argv[++i]!;
+      if (v !== undefined) set(k, v);
+      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon', 'interactive'].includes(k)) set(k, argv[++i]!);
       else flags[k] = true;
     } else {
       positional.push(a);
@@ -314,7 +323,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'run':
       return {method: 'run', params: {device, flow: rest[0], steps: flags.steps, from: flags.from, params: kv(rest.slice(1))}};
     case 'suite': {
-      const list = (v: unknown) => (typeof v === 'string' ? v.split(',').map(x => x.trim()).filter(Boolean) : undefined);
+      const list = (v: unknown) => (Array.isArray(v) ? v.flatMap(x => String(x).split(',')).map(x => x.trim()).filter(Boolean) : undefined);
       return {method: 'suite', params: {device, dir: rest[0], tags: list(flags.tags), exclude: list(flags.exclude), devices: list(flags.devices), junit: flags.junit, params: kv(rest.slice(1))}};
     }
     case 'matrix':

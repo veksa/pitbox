@@ -1234,3 +1234,12 @@ describe('the notes of a flow', () => {
     expect(out.at(-1)).toBe('… 10 more notes');
   });
 });
+
+describe('a list flag given again', () => {
+  it('adds to the list, each value whole, instead of keeping the last', async () => {
+    const {parseArgs, toCall} = await import('./cli.ts');
+    expect(toCall(parseArgs(['visual', 'home', '--mask', 'id=clock', '--mask', 'text=Live now']))).toMatchObject({params: {masks: ['id=clock', 'text=Live now']}});
+    expect(toCall(parseArgs(['suite', 'flows', '--tags', 'smoke,fast', '--tags=login']))).toMatchObject({params: {tags: ['smoke', 'fast', 'login']}});
+    expect(toCall(parseArgs(['doctor', '--only', 'adb']))).toMatchObject({params: {only: ['adb']}});
+  });
+});
