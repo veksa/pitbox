@@ -46,7 +46,8 @@ android
   perf [reset [trace]]          since reset: frames, memory, the JS thread, React commits, the JS heap; trace adds the platform's trace (Android)
 
 ui (through the on-device runner; every action waits for the UI to settle and prints what changed)
-  snapshot [--system] [--since <hash>]  the screen as short lines with refs (@e12); since a screen: unchanged or its changes
+  snapshot [--system] [--since <hash>] [--grep w] [--in sel] [--interactive]  the screen as short lines with refs (@e12);
+                                since a screen: unchanged or its changes; grep/in/interactive: only those lines
   press|longpress|doubletap <@ref | id=… | text=… | label=… | words | x,y>
   fill <selector> <text> · type <text> · key back|home|up|down|left|right|center|enter|…|<keycode> …
   swipe up|down|left|right|x1,y1,x2,y2 [ms] [--hold ms] · scroll down until <selector>   --hold: the finger stays down at the end, the screen is taken meanwhile
@@ -130,7 +131,7 @@ export const parseArgs = (argv: string[]): Args => {
     } else if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=', 2) as [string, string | undefined];
       if (v !== undefined) flags[k] = v;
-      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon'].includes(k)) flags[k] = argv[++i]!;
+      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon', 'interactive'].includes(k)) flags[k] = argv[++i]!;
       else flags[k] = true;
     } else {
       positional.push(a);
@@ -231,7 +232,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'key':
       return {method: 'uiKey', params: {device, keys: rest}};
     case 'snapshot':
-      return {method: 'snapshot', params: {device, system: flags.system, bounds: flags.bounds, since: flags.since}};
+      return {method: 'snapshot', params: {device, system: flags.system, bounds: flags.bounds, since: flags.since, grep: flags.grep, in: flags.in, interactive: flags.interactive}};
     case 'press':
     case 'longpress':
     case 'doubletap':

@@ -1181,3 +1181,34 @@ export const marksFor = (snap: Snapshot, width: number, height: number, max = 15
   }
   return out;
 };
+
+export type SnapshotFilter = {grep?: string; in?: string; interactive?: boolean};
+
+/**
+ * The lines of a snapshot an agent asked for: those inside a container (`in`, any selector; nodes whose bounds lie
+ * within its bounds), only controls (`interactive`: clickable, editable, scrollable, checkable), and those holding
+ * `grep` (case-insensitive words, or /regex/). Refs stay those of the whole screen, so a press after it works.
+ */
+export const filterSnapshot = (snap: Snapshot, f: SnapshotFilter): string[] => {
+  if (!f.grep && !f.in && !f.interactive) return snap.lines;
+  let box: Bounds | undefined;
+  if (f.in) {
+    const t = resolveTarget(snap, f.in);
+    if (!t.node) throw new Error(`in=${f.in}: no node there`);
+    box = t.node.b;
+  }
+  const re = f.grep ? (/^\/(.+)\/$/.exec(f.grep) ? new RegExp(f.grep.slice(1, -1), 'i') : undefined) : undefined;
+  const words = f.grep && !re ? f.grep.toLowerCase() : undefined;
+  return snap.lines.filter(line => {
+    if (re && !re.test(line)) return false;
+    if (words && !line.toLowerCase().includes(words)) return false;
+    if (!box && !f.interactive) return true;
+    const ref = /^@e\d+/.exec(line)?.[0];
+    const i = ref === undefined ? undefined : snap.refs.get(ref);
+    const n = i === undefined ? undefined : snap.nodes[i];
+    if (!n) return false;
+    if (f.interactive && !interactive(n)) return false;
+    if (box && !(n.b[0] >= box[0] && n.b[1] >= box[1] && n.b[2] <= box[2] && n.b[3] <= box[3])) return false;
+    return true;
+  });
+};

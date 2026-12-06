@@ -1153,3 +1153,28 @@ describe('a snapshot since a screen', () => {
     expect(ui.shownAs(first)).toBeUndefined();
   });
 });
+
+describe('a filtered snapshot', () => {
+  it('keeps the lines inside a container, the controls, or those holding the words, with the screen refs', async () => {
+    const {buildSnapshot, filterSnapshot} = await import('./ui/snapshot.ts');
+    const snap = buildSnapshot(
+      [{type: 'app', title: '', pkg: 'com.example.app'}],
+      [
+        {p: -1, w: 0, c: 'Frame', b: [0, 0, 100, 200], id: 'root'},
+        {p: 0, w: 0, c: 'Frame', b: [0, 0, 100, 50], id: 'header'},
+        {p: 1, w: 0, c: 'Button', b: [0, 0, 50, 50], t: 'Back', f: 'c'},
+        {p: 1, w: 0, c: 'TextView', b: [50, 0, 100, 50], t: 'Title'},
+        {p: 0, w: 0, c: 'Button', b: [0, 100, 100, 150], t: 'Save', f: 'c'},
+      ],
+    );
+    const refOf = (t: string) => snap.lines.find(l => l.includes(`"${t}"`))!;
+    expect(filterSnapshot(snap, {})).toBe(snap.lines);
+    expect(filterSnapshot(snap, {grep: 'save'})).toEqual([refOf('Save')]);
+    expect(filterSnapshot(snap, {grep: '/^@e\\d+ button "(Back|Save)"/'})).toEqual([refOf('Back'), refOf('Save')]);
+    expect(filterSnapshot(snap, {interactive: true})).toEqual([refOf('Back'), refOf('Save')]);
+    const inHeader = filterSnapshot(snap, {in: 'id=header'});
+    expect(inHeader).toContain(refOf('Back'));
+    expect(inHeader).toContain(refOf('Title'));
+    expect(inHeader).not.toContain(refOf('Save'));
+  });
+});

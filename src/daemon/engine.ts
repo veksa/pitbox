@@ -42,7 +42,7 @@ import {formatResult} from '../format.ts';
 import {fillRoute, isAppLink} from '../flows/flow.ts';
 import {DeviceUi, type UiHooks} from '../ui/device.ts';
 import {parseWidget, widget} from '../ui/widget.ts';
-import {diffSnapshots} from '../ui/snapshot.ts';
+import {diffSnapshots, filterSnapshot} from '../ui/snapshot.ts';
 import {AndroidRunner, RUNNER_PACKAGE as ANDROID_RUNNER_PACKAGE} from '../drivers/android/runner.ts';
 import {CrashWatcher} from '../drivers/android/events.ts';
 import {lanAddress} from '../util/lan.ts';
@@ -3235,7 +3235,10 @@ export class Engine {
       const before = since ? ui.shownAs(since) : undefined;
       const diff = before ? diffSnapshots(before, snap) : undefined;
       if (diff && !diff.full) return {diff: diff.lines, since, hash, ...extra};
-      return {lines: snap.lines, hash, ...extra};
+      const filter = {grep: str(p, 'grep'), in: str(p, 'in'), interactive: bool(p, 'interactive')};
+      const lines = filterSnapshot(snap, filter);
+      const of = lines === snap.lines ? {} : {of: snap.lines.length};
+      return {lines, hash, ...of, ...extra};
     },
 
     press: async (p: Params) => (await this.ui(str(p, 'device'))).press(req(p, 'target'), (str(p, 'kind') as 'tap' | 'longpress' | 'doubletap' | undefined) ?? 'tap'),

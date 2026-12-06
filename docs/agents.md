@@ -30,7 +30,7 @@ server keeps its own footprint small: frequent actions have a tool each, rarer o
   settle (and for the app's network, when the dev server injects the in-app channel). An action that changed
   nothing answers 0.6 s after its input: an effect that comes later shows in the next `snapshot` — look before
   pressing again, with `since=<hash>` (the `screen` line of the last snapshot) to get `unchanged` or only the
-  changes — and a flow step whose target it brings waits a second for it. A press whose target has
+  changes; `grep=<words|/re/>`, `in=<selector>` or `interactive` for only those lines of a long screen — and a flow step whose target it brings waits a second for it. A press whose target has
   something painted over its centre (a floating button, an overlay) taps an uncovered part of it and says so in a
   `note`; one covered all over (a floating tab bar over a list's last row) is scrolled out from under it in its
   scroller, or refused with the cover named — never pressed through to the cover. A target further down the list
