@@ -684,6 +684,17 @@ describe('apple runner start without xcodebuild', () => {
   });
 });
 
+describe('apple runner call limits', () => {
+  it('gives an app command time to attach, and a ping or shutdown only its own limit', async () => {
+    const {callLimit} = await import('./drivers/apple/runner.ts');
+    expect(callLimit('tree', 15_000, false)).toBe(120_000);
+    expect(callLimit('tree', 15_000, true)).toBe(30_000);
+    expect(callLimit('tree', 200_000, true)).toBe(200_000);
+    expect(callLimit('shutdown', 3000, true)).toBe(3000);
+    expect(callLimit('ping', 3000, false)).toBe(3000);
+  });
+});
+
 describe('apple runner kept for the next daemon', () => {
   it('leaves a record per simulator that the next start takes once', async () => {
     const {keepRunner, keptRunnerFile, takeKeptRunner} = await import('./drivers/apple/runner.ts');

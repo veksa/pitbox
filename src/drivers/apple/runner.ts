@@ -268,6 +268,16 @@ export const clearStaleRunner = async (driver: Pick<AppleDriver, 'stop'>, udid: 
 
 /** Keys whose meaning the runner keeps on visionOS: home (the Digital Crown), enter and del into a text field. */
 const RUNNER_KEYS = new Set([3, 66, 67]);
+/** Commands the runner answers itself, without attaching to an app. */
+const RUNNER_ONLY = new Set(['ping', 'shutdown']);
+
+/**
+ * How long a runner call may take. The first call into an app attaches XCUITest to it, which takes seconds — on
+ * visionOS, up to a minute — so an app command gets at least that. A ping or a shutdown touches no app and keeps
+ * its own limit: a wedged runner must not hold up a stop, a release or a takeover for minutes.
+ */
+export const callLimit = (cmd: string, timeoutMs: number, answered: boolean): number =>
+  RUNNER_ONLY.has(cmd) ? timeoutMs : Math.max(timeoutMs, answered ? 30_000 : 120_000);
 
 /**
  * The simulator's screen as a downscaled JPEG, taken by simctl from outside the runner (which may be busy holding a
@@ -684,8 +694,7 @@ export class AppleRunner {
     const id = this.#nextId++;
     const socket = this.#socket;
     if (!socket) throw new AppleError('runner not connected');
-    // The first call into an app attaches XCUITest to it, which takes seconds — on visionOS, up to a minute.
-    const limit = Math.max(timeoutMs, this.#answered ? 30_000 : 120_000);
+    const limit = callLimit(cmd, timeoutMs, this.#answered);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
