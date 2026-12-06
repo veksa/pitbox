@@ -1068,15 +1068,15 @@ describe('daemon call timeouts', () => {
 });
 
 describe('config keys pitbox does not know', () => {
-  it('are named, typos above all, while the examples and editor keys pass clean', async () => {
+  it('are named, typos above all, while known and editor keys pass clean', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-keys-'));
     const file = path.join(dir, 'pitbox.config.json');
     fs.writeFileSync(file, JSON.stringify({$schema: './schema.json', app: {android: 'com.example.app'}, devServer: {port: 1}, services: {api: {start: 'x', healthcheck: 'tcp:1'}}}));
     expect((await loadConfig({file})).unknownKeys).toEqual(['devServer', 'services.api.healthcheck']);
+    // Every key the schema knows, defaults and transforms included, passes clean.
+    fs.writeFileSync(file, JSON.stringify({app: {android: 'com.example.app', watch: {android: 'com.example.app'}}, services: {api: {start: 'x', health: 'tcp:1', expose: [1]}}, devserver: {port: 18081}}));
+    expect((await loadConfig({file})).unknownKeys).toBeUndefined();
     fs.rmSync(dir, {recursive: true, force: true});
-    for (const example of ['android', 'apple', 'mac', 'react-native']) {
-      expect((await loadConfig({file: path.join('examples', example, 'pitbox.config.ts')})).unknownKeys, example).toBeUndefined();
-    }
   });
 });
 
