@@ -177,7 +177,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'tools':
       return {method: 'tools', params: {}};
     case 'tool':
-      return {method: 'tool', params: {name: rest[0], params: kv(rest.slice(1))}};
+      return {method: 'tool', params: {name: rest[0], params: kv(rest.slice(1)), device}};
     case 'actors':
       return {method: 'actors', params: {}};
     case 'actor': {

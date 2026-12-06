@@ -80,6 +80,13 @@ class FakeApple {
   stop = async (udid: string) => void this.stopped.push(udid);
   packages = async () => ['com.example.app'];
   screenshot = async (_udid: string, file: string) => ({file});
+  /** What the app-data copies of named states did, as `save|restore <udid> <name>`. */
+  appState: string[] = [];
+  appStateSave = async (udid: string, _bundleId: string, name: string) => {
+    this.appState.push(`save ${udid} ${name}`);
+    return {wasRunning: false};
+  };
+  appStateRestore = async (udid: string, _bundleId: string, name: string) => void this.appState.push(`restore ${udid} ${name}`);
 }
 
 class FakeAndroid {
@@ -649,6 +656,74 @@ describe('project tools on the session device', () => {
     await a.methods.boot({avd: 'Test_Phone_Lease'});
     await expect(run(b, 'reset')).rejects.toThrow(/tool reset runs on \{android_device\}, and this session holds no online Android device/);
     expect(await run(a, 'reset')).toBe('["emulator-5554"]');
+  }, 30_000);
+});
+
+describe('a run on a session that holds several devices', () => {
+  const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
+  const tools = {tools: {where: {run: `${node} -e "console.log(process.argv[1])" {apple_device}`}}};
+
+  /** A session holding an emulator and two simulators, its UI stood in for: each UI call records the device it got. */
+  const holder = async () => {
+    const apple = new FakeApple([{}, {}]);
+    const android = new FakeAndroid();
+    const e = await session('carol', {apple, android}, tools);
+    await e.methods.boot({avd: 'Test_Phone_Lease'});
+    await e.methods.boot({avd: 'U1'});
+    await e.methods.boot({avd: 'U2'});
+    const ui: string[] = [];
+    const stand = new Proxy({}, {get: (_t, k) => (k === 'spent' || k === 'then' ? undefined : k === 'crashesSince' ? async () => [] : k === 'record' ? () => undefined : async () => ({changed: true, lines: [], ms: 1, file: 'shot.jpg'}))});
+    e.ui = async (device?: string) => {
+      ui.push(String(device));
+      return stand as never;
+    };
+    return {e, apple, ui};
+  };
+  type Run = {ok: boolean; failed?: {line: number; error: string}};
+
+  it('sends every step to the device the run names, by its udid, and never asks which one', async () => {
+    const {e, apple, ui} = await holder();
+    await e.methods.stateSave({name: 'seeded', device: 'U2'});
+    const r = (await e.methods.run({device: 'U2', steps: ['state seeded', 'press id=go', 'wait id=home', 'tool where as udid', 'fill id=q "x"', 'state seeded'].join('\n')})) as Run & {notes: string[]};
+    expect(r.failed?.error).toBeUndefined();
+    expect(r.ok).toBe(true);
+    expect(apple.appState).toEqual(['save U2 pitbox-seeded', 'restore U2 pitbox-seeded', 'restore U2 pitbox-seeded']);
+    expect(new Set(ui)).toEqual(new Set(['U2']));
+    // The tool's {apple_device} is the run's simulator, not "several" of the session's.
+    expect(r.notes.join('\n')).toContain('udid = "U2"');
+  }, 30_000);
+
+  it('resolves a device named by a name two simulators share once, and keeps to it for the whole run', async () => {
+    const {e, ui} = await holder();
+    const r = (await e.methods.run({device: 'iPhone 17', steps: 'press id=a\npress id=b\nwait id=c'})) as Run;
+    expect(r.ok).toBe(true);
+    expect(ui.length).toBeGreaterThan(0);
+    // One udid for every step, never the name looked up again.
+    expect(new Set(ui).size).toBe(1);
+    expect(ui[0]).toMatch(/^U[12]$/);
+  }, 30_000);
+
+  it('moves the following steps to the device a `device` step names, by its serial', async () => {
+    const {e, ui} = await holder();
+    const r = (await e.methods.run({device: 'U1', steps: 'press id=a\ndevice Test_Phone_Lease\npress id=b'})) as Run;
+    expect(r.ok).toBe(true);
+    expect([...new Set(ui)]).toEqual(['U1', 'emulator-5554']);
+  }, 30_000);
+
+  it('keeps the "several devices" error for a run that names no device', async () => {
+    const {e} = await holder();
+    const r = (await e.methods.run({steps: 'press id=a'})) as Run;
+    expect(r.ok).toBe(false);
+    expect(r.failed?.error).toMatch(/you hold several devices/);
+    await expect(e.methods.tool({name: 'where'})).rejects.toThrow(/holds several/);
+  }, 30_000);
+
+  it('restores a backend-only state in a run with no device at all', async () => {
+    const e = await session('dave', {apple: new FakeApple([{}]), android: new FakeAndroid()});
+    await e.methods.stateSave({name: 'empty'});
+    const r = (await e.methods.run({steps: 'state empty'})) as Run;
+    expect(r.failed?.error).toBeUndefined();
+    expect(r.ok).toBe(true);
   }, 30_000);
 });
 

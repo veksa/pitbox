@@ -526,52 +526,87 @@ export class Engine {
     }));
   }
 
+  /**
+   * The device a run's steps go to, resolved once: a phone, an emulator or a simulator by its serial or udid, a web or
+   * Mac app by its `web:` / `mac:` name. Named, it is that device (taken for the session on the way); not named, the
+   * one a call without a device means — the session's only device, or the "several devices" error of a top-level call.
+   */
+  async #pinDevice(device?: string): Promise<string> {
+    const mac = await this.#macTarget(device);
+    if (mac) return `mac:${mac}`;
+    const web = await this.#webTarget(device);
+    if (web) return `web:${web}`;
+    return (await this.#target(device)).id;
+  }
+
+  /**
+   * A flow's steps against this engine. The device is resolved once, at the first step that needs one, and every step
+   * after it gets that device by its id: no step resolves a device of its own, so a session holding several never
+   * meets the "which one?" error halfway through a run, and a name that later matches two devices changes nothing.
+   * `device X` in the flow resolves the next one the same way.
+   */
   #flowHost(device?: string, variant?: string): FlowHost {
+    let pinned: Promise<string> | undefined;
+    const at = (): Promise<string> => {
+      pinned ??= this.#pinDevice(device).catch(e => {
+        // Not kept when it fails: the step that asked reports why, and the next one asks again.
+        pinned = undefined;
+        throw e;
+      });
+      return pinned;
+    };
+    // For steps that also run with no device at all (a tool, a backend-only state): the run's device once it has one.
+    const ifAny = async (): Promise<string | undefined> => (device !== undefined || pinned ? at() : undefined);
     return {
       jsErrors: since => this.#jsErrors(since),
       log: line => this.#log(line),
       perf: async (reset, trace) => {
-        const data = await this.methods.perf({device, reset, trace});
+        const data = await this.methods.perf({device: await at(), reset, trace});
         return {data: data as PerfData, text: formatResult('perf', data)};
       },
-      reshape: (op, value) => this.methods[op]({device, value}),
-      capture: (action, params) => this.methods.capture({device, action, ...params}) as Promise<Record<string, unknown>>,
-      // The closures below read `device`, so switching it moves every following step to that device.
+      reshape: async (op, value) => this.methods[op]({device: await at(), value}),
+      capture: async (action, params) => this.methods.capture({device: await at(), action, ...params}) as Promise<Record<string, unknown>>,
       setDevice: async name => {
-        if (!(await this.#macTarget(name)) && !(await this.#webTarget(name))) await this.#target(name);
-        device = name;
+        const id = await this.#pinDevice(name);
+        device = id;
+        pinned = Promise.resolve(id);
       },
-      ui: () => this.ui(device),
+      ui: async () => this.ui(await at()),
       platform: async () => {
-        if (await this.#macTarget(device)) return 'mac';
-        if (await this.#webTarget(device)) return 'web';
-        return (await this.#target(device)).platform === 'apple' ? 'ios' : 'android';
+        const d = await at();
+        if (/^mac:/.test(d)) return 'mac';
+        if (/^web:/.test(d)) return 'web';
+        return (await this.#target(d)).platform === 'apple' ? 'ios' : 'android';
       },
       open: async (target, relaunch, args) => {
-        const open = async () => (await this.methods.open({device, target, relaunch, ...(args ? {args} : {})})) as {totalMs?: number; jsMs?: number};
+        const d = await at();
+        const open = async () => (await this.methods.open({device: d, target, relaunch, ...(args ? {args} : {})})) as {totalMs?: number; jsMs?: number};
         // A link into the app (not a start or a restart): the next step sees what the link did.
-        const r = target?.includes('://') && !relaunch && !args ? await (await this.ui(device)).afterLink(open) : await open();
-        (await this.ui(device)).record(`open${relaunch ? '!' : ''}${target ? ` ${JSON.stringify(target)}` : ''}${Object.entries(args ?? {}).map(([k, v]) => ` ${k}=${JSON.stringify(v)}`).join('')}`);
+        const r = target?.includes('://') && !relaunch && !args ? await (await this.ui(d)).afterLink(open) : await open();
+        (await this.ui(d)).record(`open${relaunch ? '!' : ''}${target ? ` ${JSON.stringify(target)}` : ''}${Object.entries(args ?? {}).map(([k, v]) => ` ${k}=${JSON.stringify(v)}`).join('')}`);
         return {activityMs: r.totalMs, jsMs: r.jsMs};
       },
       goto: async (route, params) => {
-        await this.#goto(device, route, params);
+        await this.#goto(await at(), route, params);
       },
-      signIn: user => runFlow(this.#flowHost(device), this.#loadFlow(this.#needSignIn()), {user}),
-      tool: (name, params) => this.methods.tool({name, params}) as Promise<{code: number | null; output: string}>,
+      signIn: async user => runFlow(this.#flowHost(await at()), this.#loadFlow(this.#needSignIn()), {user}),
+      // A tool's {apple_device} / {android_device} is the run's device on its platform.
+      tool: async (name, params) => this.methods.tool({name, params, device: await ifAny()}) as Promise<{code: number | null; output: string}>,
       loadFlow: name => this.#loadFlow(name),
       shotFile: name => this.#shotFile(name),
-      visual: async (name, masks, target) => (await this.ui(device)).visual(variant ? `${name}@${variant}` : name, this.#visualDir(), {masks, target}),
+      visual: async (name, masks, target) => (await this.ui(await at())).visual(variant ? `${name}@${variant}` : name, this.#visualDir(), {masks, target}),
       state: async name => {
-        await this.methods.stateRestore({name, device});
+        // With no device named and none held, a state is the backend's alone: no device is asked for.
+        await this.methods.stateRestore({name, device: this.#leases.held().length ? await at() : await ifAny()});
       },
       screenshot: async (name, full) => {
+        const d = await at();
         const base = variant ? path.join(variant, name ?? new Date().toISOString().replace(/[:.]/g, '-')) : name;
         if (full) {
           const file = path.join(this.#loaded.stateDir, 'shots', `${base ?? 'screen'}.png`);
-          return ((await this.methods.screenshot({device, file})) as {file: string}).file;
+          return ((await this.methods.screenshot({device: d, file})) as {file: string}).file;
         }
-        return (await (await this.ui(device)).screenshot(this.#shotFile(base))).file;
+        return (await (await this.ui(d)).screenshot(this.#shotFile(base))).file;
       },
     };
   }
@@ -827,6 +862,15 @@ export class Engine {
     }
     const list = mine.map(m => `${m.name ?? m.id} (${m.id})`).join(', ');
     throw new Error(`tool ${tool} runs on ${placeholder}, and this session holds several: ${list}\nhint: \`device action=release device=<id>\` gives back the ones the tool is not for`);
+  }
+
+  /** The phone, emulator or simulator a tool call names, taken for the session; none for a web or Mac app. */
+  async #toolDevice(device?: string): Promise<{platform: 'apple' | 'android'; id: string} | undefined> {
+    if (!device || /^(web|mac)(:|$)/.test(device)) return undefined;
+    const t = await this.#target(device);
+    // A remote Mac's simulator is not this machine's to name to a tool: the session's rule says why.
+    if (t.platform === 'apple' && !this.#isLocalApple(t.s)) return undefined;
+    return {platform: t.platform, id: t.id};
   }
 
   /** `yours`, `held by "…"` or `running, unleased` for device lists; nothing for an idle simulator nobody holds. */
@@ -2452,7 +2496,9 @@ export class Engine {
       if (!tool) throw new Error(`unknown tool: ${name} (known: ${Object.keys(this.config.tools ?? {}).join(', ') || 'none'})`);
       const params = Object.fromEntries(Object.entries((p.params as Params) ?? {}).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]));
       const devices: Partial<Record<DevicePlaceholder, string>> = {};
-      for (const d of toolDevicePlaceholders(tool)) devices[d] = await this.#sessionDevice(DEVICE_PLACEHOLDERS[d], name);
+      // A device named (a flow's run device, `--device`) fills its platform's placeholder; the other is the session's.
+      const named = toolDevicePlaceholders(tool).length ? await this.#toolDevice(str(p, 'device')) : undefined;
+      for (const d of toolDevicePlaceholders(tool)) devices[d] = named?.platform === DEVICE_PLACEHOLDERS[d] ? named.id : await this.#sessionDevice(DEVICE_PLACEHOLDERS[d], name);
       return runTool({root: this.#loaded.root, stateDir: this.#loaded.stateDir, shell: this.config.shell}, name, tool, params, num(p, 'maxChars') ?? 6000, devices);
     },
 

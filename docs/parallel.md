@@ -137,7 +137,9 @@ left to each agent's discipline.
   daemon in the file, which then gives their devices back with its own. On Windows the process list is not read.
 - **Project tools run on the session's device.** A tool's `{apple_device}` / `{android_device}` is the udid or
   serial of the device this session holds on that platform ([config.md](config.md#tools)); with none, or several,
-  the tool is refused rather than pointed at `booted` or the only device adb sees.
+  the tool is refused rather than pointed at `booted` or the only device adb sees. A run's `tool` steps get the
+  run's device. A flow resolves its device once, at its first step that needs one, and every later step goes to it by
+  its udid or serial: a session holding several meets "you hold several devices" only from a call that names none.
 - **Ports are checked, not trusted.** A stand's proxy, push gateway and LLM mock start only on a port nobody
   answers on, and its bundler's port is adopted only from a bundler running in the project: a stand
   never serves, or forwards to, another stand's bundle: every process listening on the port must run in the
