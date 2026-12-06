@@ -1639,6 +1639,7 @@ export class Engine {
     let launch: Launch | undefined;
     let twin: string | undefined;
     let cloned = false;
+    let warm = false;
     let why: string | undefined;
     let mineAlready: AndroidDevice | undefined;
     try {
@@ -1668,6 +1669,7 @@ export class Engine {
         const made = newInstance && !shareable ? this.#createAvd(a, avd, bootMode(opts)) : undefined;
         twin = made?.name;
         cloned = !!made?.cloned;
+        warm = !!made?.snapshot;
         // A copy of a warm template booted the way the template was starts from its snapshot. Any other copy boots
         // from empty data (a first boot, dexopt): more time. Neither saves a snapshot, so shutting it down is quick
         // and deleting it never waits on a snapshot being written.
@@ -1705,10 +1707,14 @@ export class Engine {
       if (twin) await this.#deleteCreatedAvd(a, twin);
       throw new Error(`${(e as Error).message.split('\n')[0]} — the emulator this boot started was shut down again; boot again`);
     }
+    // A copy that was to resume from the template's snapshot and booted cold instead (a guest up longer than the
+    // boot took resumed): said, and the template made again, so the next copy loads one.
+    const cold = warm && !(await this.#resumed(a, r.serial, r.ms));
+    if (cold) forgetAvdTemplate(avdTemplateName(avd));
     const slimmed = await this.#slimEmulator(a, r.serial, opts.slim);
     const forwards = await this.ensureForwards(true).catch(() => []);
     // The next session that needs a copy of this AVD gets a clone of a warm template: made now, in the background.
-    if (twin && !cloned) void this.#makeAvdTemplate(a, avd, opts).catch(() => undefined);
+    if (twin && (!cloned || cold)) void this.#makeAvdTemplate(a, avd, opts).catch(() => undefined);
     return {
       ...r,
       avd: name,
@@ -1716,6 +1722,7 @@ export class Engine {
       ...(slimmed ? {slim: slimmed} : {}),
       ...(why ? {instead: twin ? `${why}; ${cloned ? 'cloned a warm template as' : 'created'} ${twin} instead` : `${why}; started another instance`} : {}),
       ...(r.readOnly ? {note: 'a second instance of the AVD (-read-only): what changes on it is gone when it shuts down'} : {}),
+      ...(cold ? {note: `the warm template's snapshot did not load (another emulator version?): ${name} booted cold; the template is made again`} : {}),
       ...(warning ? {warning} : {}),
     };
   }
@@ -1802,6 +1809,13 @@ export class Engine {
       return undefined;
     }
     return {name, cloned: true, ...(t.mode === mode ? {snapshot: WARM_SNAPSHOT} : {})};
+  }
+
+  /** Whether an emulator resumed from a snapshot: its guest has been up longer than its boot took. */
+  async #resumed(a: AndroidDriver, serial: string, bootMs: number): Promise<boolean> {
+    // Unread (no answer, not a number): taken as resumed, never a false alarm.
+    const m = /^\s*(\d+(?:\.\d+)?)\s/.exec(await a.shell(serial, 'cat /proc/uptime', 10_000).catch(() => ''));
+    return !m || Number(m[1]) * 1000 > bootMs + 5000;
   }
 
   /** Waits until a template's emulator is quiet. Settable for tests. */

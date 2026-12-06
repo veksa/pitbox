@@ -574,6 +574,24 @@ describe('emulators', () => {
     expect(android.devs.map(d => d.avd)).not.toContain('Test_Phone_Lease_pitbox_template');
   });
 
+  it('says when a copy booted cold instead of from the snapshot of the template, and makes the template again', async () => {
+    const android = new FakeAndroid();
+    // The guest has been up 3 s: it started from scratch, not from a snapshot saved a minute into its life.
+    android.shell = async () => '3.10 5.20';
+    android.avdNames.push('Test_Phone_Lease_pitbox_template');
+    recordAvdTemplate({name: 'Test_Phone_Lease_pitbox_template', like: 'Test_Phone_Lease', config: 'config-1', at: 1, ready: true, mode: bootMode({})});
+    Engine.WARM_TEMPLATES = true;
+    Engine.avdTemplateRoom = () => true;
+    Engine.avdTemplateQuiet = async () => undefined;
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    expect(await b.methods.boot({avd: 'Test_Phone_Lease'})).toMatchObject({note: expect.stringMatching(/snapshot did not load .*booted cold; the template is made again/)});
+    await vi.waitFor(() => expect(avdTemplateOf('Test_Phone_Lease')).toMatchObject({ready: true, at: expect.any(Number)}));
+    expect(avdTemplateOf('Test_Phone_Lease')!.at).toBeGreaterThan(1);
+    expect(android.snapshots).toHaveLength(1);
+  });
+
   it('makes an empty copy when the template is older than the AVD it was made from', async () => {
     const android = new FakeAndroid();
     android.avdNames.push('Test_Phone_Lease_pitbox_template');
