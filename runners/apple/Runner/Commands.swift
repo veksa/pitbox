@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 11
+let runnerVersion = 12
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -1158,7 +1158,9 @@ final class Commands {
   /// A system prompt asking to allow the paste (iOS asks for a paste the app starts itself) is allowed.
   private func paste(_ text: String, into field: XCUIElement, mark: FieldMark, menu: Bool, from before: Int, count: () -> Int, in a: XCUIApplication) throws -> (changed: Bool, note: String, via: String) {
     let board = UIPasteboard.general
-    board.string = text
+    // On this device only (no Universal Clipboard to the user's other devices), and gone by itself soon after even if
+    // the runner dies before it clears it: it may be a password.
+    board.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(10)])
     let mine = board.changeCount
     // Its own item reads back without a prompt; a pasteboard that kept something else is not pasted from.
     guard board.string == text else { throw RunnerError("the pasteboard did not take the text to paste: nothing pasted") }

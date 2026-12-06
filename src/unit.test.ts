@@ -403,7 +403,8 @@ describe('the apple runner tree', () => {
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
     const paste = swift.slice(swift.indexOf('private func paste('), swift.indexOf('/// Android key codes'));
     expect(swift).not.toMatch(/let saved = board\.items/);
-    expect(paste).toMatch(/board\.string = text\s+let mine = board\.changeCount/);
+    // On this device only and expiring by itself: it may be a password, and the runner may die before it clears it.
+    expect(paste).toMatch(/board\.setItems\(\[\["public\.utf8-plain-text": text\]\], options: \[\.localOnly: true, \.expirationDate: Date\(\)\.addingTimeInterval\(10\)\]\)\s+let mine = board\.changeCount/);
     expect(paste).toMatch(/guard board\.string == text else \{ throw RunnerError\("the pasteboard did not take the text to paste: nothing pasted"\) \}\s+let via = menu && before == 0 && pasteFromMenu\(mark, in: a\) \? "menu" : "shortcut"\s+if via == "shortcut" \{ Quiescence\.waiting \{ field\.typeKey\(XCUIKeyboardKey\(rawValue: "v"\), modifierFlags: \.command\) \} \}/);
     expect(paste).toMatch(/let end = Date\(\)\.addingTimeInterval\(3\)/);
     expect(paste).toMatch(/while now == before && Date\(\) < end \{/);
