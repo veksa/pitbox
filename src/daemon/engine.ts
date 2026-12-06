@@ -2,6 +2,7 @@
 // The CLI and the MCP server call these methods over the daemon's RPC.
 
 import {flowTags, junitReport, pickFlows, runShards, type SuiteFlow} from '../flows/suite.ts';
+import {codeFingerprint, flowsRun, passKey, PassedFlows} from '../flows/passed.ts';
 import {parseLocation, routeSummary, RouteMover, type LatLon} from '../drivers/location.ts';
 import {simPrefs} from '../drivers/apple/simPrefs.ts';
 import {WebRunner, type WebDialogs} from '../drivers/web/runner.ts';
@@ -581,6 +582,32 @@ export class Engine {
 
   #flowsDir() {
     return path.resolve(this.#loaded.root, this.config.flows ?? 'flows');
+  }
+
+  /**
+   * The device a suite runs a flow on and the app build on it, as one string: the model and system, and the app's
+   * version and install time (Android) or its bundle's place and time (a simulator, where a reinstall moves it).
+   * Undefined when either cannot be read (a web or Mac app, a physical iPhone): a pass there is not kept.
+   */
+  async #appBuild(device?: string): Promise<string | undefined> {
+    try {
+      const t = await this.#target(device);
+      if (t.platform === 'android') {
+        const pkg = this.config.app?.android;
+        if (!pkg) return undefined;
+        const out = await t.a.shell(t.id, `getprop ro.product.model; getprop ro.build.fingerprint; dumpsys package ${pkg} | grep -E "versionCode=|lastUpdateTime="`, 15_000);
+        return /lastUpdateTime=/.test(out) ? out.replace(/\s+/g, ' ').trim() : undefined;
+      }
+      const bundle = this.config.app?.apple;
+      if (!bundle || !this.#isLocalApple(t.s)) return undefined;
+      const sim = (await t.s.simulators()).find(x => x.udid === t.id);
+      if (!sim || isPhysical(sim)) return undefined;
+      const app = (await t.s.simctl(['get_app_container', t.id, bundle, 'app'], {timeoutMs: 20_000})).stdout.trim();
+      const info = app ? fs.statSync(path.join(app, 'Info.plist'), {throwIfNoEntry: false}) : undefined;
+      return info ? `${sim.deviceType ?? sim.name.replace(/ \(pitbox \d+\)$/, '')} ${sim.runtime} ${app} ${info.mtimeMs} ${info.size}` : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   #loadFlow(name: string): string {
@@ -3622,7 +3649,19 @@ export class Engine {
       const params = Object.fromEntries(Object.entries((p.params as Params) ?? {}).map(([k, v]) => [k, String(v)]));
       const devices = (p.devices as string[] | undefined) ?? (str(p, 'device') ? [str(p, 'device')!] : []);
       const t0 = Date.now();
-      const results = await runShards(picked, devices, (f, device) => runFlow(this.#flowHost(device), f.source, params));
+      // A flow that passed over this same code, app build and device model is not run again (fresh=true runs all).
+      const passed = new PassedFlows(this.#loaded.stateDir);
+      const leave = [path.relative(this.#loaded.root, this.#flowsDir()), path.relative(this.#loaded.root, this.#loaded.stateDir)].filter(l => l && !l.startsWith('..'));
+      const code = bool(p, 'fresh') ? undefined : await codeFingerprint(this.#loaded.root, leave);
+      const builds = new Map<string, Promise<string | undefined>>();
+      const results = await runShards(picked, devices, async (f, device) => {
+        const build = code ? await (builds.get(device ?? '') ?? builds.set(device ?? '', this.#appBuild(device)).get(device ?? ''))! : undefined;
+        const key = code && build ? passKey({code, device: build, flow: f.source, runs: flowsRun(f.source, n => this.#loadFlow(n)), params, version: VERSION}) : undefined;
+        if (key && passed.has(key)) return {ok: true, steps: 0, ms: 0, notes: [], cached: true as const};
+        const r = await runFlow(this.#flowHost(device), f.source, params);
+        if (key && r.ok) passed.add(key);
+        return r;
+      });
       const junitName = str(p, 'junit');
       const junit = junitName ? inside(this.#loaded.root, junitName, 'a junit report') : undefined;
       if (junit) {

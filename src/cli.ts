@@ -324,7 +324,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
       return {method: 'run', params: {device, flow: rest[0], steps: flags.steps, from: flags.from, params: kv(rest.slice(1))}};
     case 'suite': {
       const list = (v: unknown) => (Array.isArray(v) ? v.flatMap(x => String(x).split(',')).map(x => x.trim()).filter(Boolean) : undefined);
-      return {method: 'suite', params: {device, dir: rest[0], tags: list(flags.tags), exclude: list(flags.exclude), devices: list(flags.devices), junit: flags.junit, params: kv(rest.slice(1))}};
+      return {method: 'suite', params: {device, dir: rest[0], tags: list(flags.tags), exclude: list(flags.exclude), devices: list(flags.devices), junit: flags.junit, fresh: flags.fresh, params: kv(rest.slice(1))}};
     }
     case 'matrix':
       return {method: 'matrix', params: {device, flow: rest[0], steps: flags.steps, params: kv(rest.slice(1))}};

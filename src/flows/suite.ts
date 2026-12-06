@@ -5,7 +5,7 @@
 import type {FlowResult} from './run.ts';
 
 export type SuiteFlow = {name: string; source: string; tags: string[]};
-export type SuiteResult = {flow: string; device?: string; ok: boolean; ms: number; failed?: string; steps: number};
+export type SuiteResult = {flow: string; device?: string; ok: boolean; ms: number; failed?: string; steps: number; cached?: true};
 
 /** The tags a flow names in a `# tags: a, b` comment among its first lines. */
 export const flowTags = (source: string): string[] => {
@@ -31,7 +31,7 @@ export const pickFlows = (flows: SuiteFlow[], include: string[] = [], exclude: s
  * Runs the flows over the devices: each device takes the next flow as soon as it is free, so a slow flow does not
  * hold the others back. Without devices, one after another on the current one.
  */
-export const runShards = async (flows: SuiteFlow[], devices: (string | undefined)[], run: (flow: SuiteFlow, device: string | undefined) => Promise<FlowResult>): Promise<SuiteResult[]> => {
+export const runShards = async (flows: SuiteFlow[], devices: (string | undefined)[], run: (flow: SuiteFlow, device: string | undefined) => Promise<FlowResult & {cached?: true}>): Promise<SuiteResult[]> => {
   const queue = [...flows];
   const out: SuiteResult[] = [];
   const worker = async (device: string | undefined) => {
@@ -39,7 +39,7 @@ export const runShards = async (flows: SuiteFlow[], devices: (string | undefined
       const t0 = Date.now();
       try {
         const r = await run(f, device);
-        out.push({flow: f.name, ...(device ? {device} : {}), ok: r.ok, ms: r.ms, steps: r.steps, ...(r.failed ? {failed: `line ${r.failed.line} (${r.failed.step}): ${r.failed.error.split('\n')[0]}`} : {})});
+        out.push({flow: f.name, ...(device ? {device} : {}), ok: r.ok, ms: r.ms, steps: r.steps, ...(r.cached ? {cached: true as const} : {}), ...(r.failed ? {failed: `line ${r.failed.line} (${r.failed.step}): ${r.failed.error.split('\n')[0]}`} : {})});
       } catch (e) {
         out.push({flow: f.name, ...(device ? {device} : {}), ok: false, ms: Date.now() - t0, steps: 0, failed: (e as Error).message.split('\n')[0]});
       }

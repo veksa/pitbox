@@ -1,3 +1,7 @@
+import {execFileSync} from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {toCall, parseArgs} from './cli.ts';
 import {formatResult} from './format.ts';
@@ -53,5 +57,80 @@ describe('suites', () => {
       method: 'suite',
       params: {device: undefined, dir: 'checkout', tags: ['smoke', 'pay'], exclude: undefined, devices: ['a', 'b'], junit: 'out/j.xml', params: {user: 'ann'}},
     });
+  });
+});
+
+describe('flows that passed', () => {
+  const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], {stdio: 'pipe'});
+  const repo = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-passed-'));
+    git(dir, 'init', '-q');
+    git(dir, 'config', 'user.email', 'user@example.test');
+    git(dir, 'config', 'user.name', 'Test');
+    git(dir, 'config', 'commit.gpgsign', 'false');
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.mkdirSync(path.join(dir, 'flows'));
+    fs.writeFileSync(path.join(dir, 'src', 'app.ts'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(dir, 'flows', 'home.flow'), 'open\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'init');
+    return dir;
+  };
+
+  it('fingerprint the code: changed by an edit, a new file or a commit, not by the flows or the state folder', async () => {
+    const {codeFingerprint} = await import('./flows/passed.ts');
+    const dir = repo();
+    const leave = ['flows', '.pitbox'];
+    const first = await codeFingerprint(dir, leave);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    fs.writeFileSync(path.join(dir, 'flows', 'home.flow'), 'open\npress id=a\n');
+    fs.mkdirSync(path.join(dir, '.pitbox'));
+    fs.writeFileSync(path.join(dir, '.pitbox', 'passed-flows.json'), '{}');
+    expect(await codeFingerprint(dir, leave)).toBe(first);
+    fs.writeFileSync(path.join(dir, 'src', 'app.ts'), 'export const a = 2;\n');
+    const edited = await codeFingerprint(dir, leave);
+    expect(edited).not.toBe(first);
+    // The same edit twice is the same code; a new file is another.
+    expect(await codeFingerprint(dir, leave)).toBe(edited);
+    fs.writeFileSync(path.join(dir, 'src', 'new.ts'), 'x\n');
+    expect(await codeFingerprint(dir, leave)).not.toBe(edited);
+    expect(await codeFingerprint(fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-nogit-')), leave)).toBeUndefined();
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+
+  it('count the flows a flow runs, theirs too, once each', async () => {
+    const {flowsRun} = await import('./flows/passed.ts');
+    const files: Record<string, string> = {'_sign-in': 'run _otp\nfill id=u x', _otp: 'fill id=code 1', _cart: 'run _sign-in'};
+    const runs = flowsRun('run _sign-in\nretry 3 run _cart\nrun _sign-in', n => files[n] ?? (() => { throw new Error('no'); })());
+    expect(runs.map(r => r.split('\n')[0])).toEqual(['_sign-in', '_otp', '_cart']);
+  });
+
+  it('keep passes across daemons, the oldest dropped past the limit', async () => {
+    const {PassedFlows, passKey} = await import('./flows/passed.ts');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-passes-'));
+    const key = passKey({code: 'c', device: 'Pixel 9 · app 12', flow: 'open', runs: [], params: {user: 'a'}, version: '1.0.0'});
+    expect(passKey({code: 'c', device: 'Pixel 9 · app 12', flow: 'open', runs: [], params: {user: 'b'}, version: '1.0.0'})).not.toBe(key);
+    new PassedFlows(dir).add(key);
+    expect(new PassedFlows(dir).has(key)).toBe(true);
+    expect(new PassedFlows(dir).has('other')).toBe(false);
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+
+  it('are listed apart in the answer, as passes', async () => {
+    const results = [
+      {flow: 'checkout', ok: true, ms: 1200, steps: 5},
+      {flow: 'home', ok: true, ms: 0, steps: 0, cached: true as const},
+      {flow: 'search', ok: false, ms: 900, steps: 3, failed: 'line 2 (press id=q): nothing matches "id=q"'},
+    ];
+    expect(formatResult('suite', {results, ms: 2100}).split('\n')).toEqual([
+      '2/3 flows passed in 2.1s',
+      '✓ checkout',
+      '✓ passed before over this same code, app build and device, not run again (fresh=true runs them): home',
+      '✗ search · 0.9s — line 2 (press id=q): nothing matches "id=q"',
+    ]);
+  });
+
+  it('take fresh from the command line', () => {
+    expect(toCall(parseArgs(['suite', 'flows', '--fresh']))).toMatchObject({method: 'suite', params: {fresh: true}});
   });
 });

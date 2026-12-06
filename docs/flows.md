@@ -192,6 +192,12 @@ and its subfolders in one call:
 - `--junit report.xml` writes a JUnit report (a test case per flow, its failure with the step and error) for CI. The path stays inside the project; screenshot and recorded flow names stay in their folders too.
 - The answer is one line of the flows that passed and a line per failure: `✗ checkout on Pixel_8 · 12.3s — line 7
   (press id=pay): nothing matches "id=pay"`. Run the failed one alone for its screen and its suggested fix.
+- A flow that passed is not run again while nothing it ran on changed: its text and the sub-flows it runs, its
+  parameters, the project's code (git's HEAD and every changed or new file in the working tree, the flows folder and
+  `.pitbox` left out), the app build on the device (Android: its version and install time; a simulator: its bundle),
+  the device's model and system, and pitbox's version. A suite run again after a fix runs only what failed or what
+  the fix touched; the answer lists the skipped ones apart. `--fresh` runs every flow. Outside a git work tree, on a
+  physical iPhone and for web and Mac apps nothing is skipped. The passes are kept in `.pitbox/passed-flows.json`.
 
 ## Recording
 

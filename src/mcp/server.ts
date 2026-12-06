@@ -260,8 +260,8 @@ export const registerTools = (server: ToolServer, config: PitboxConfig, daemon: 
   // Flows — run in the daemon: one call, one verdict.
   tool(
     'run',
-    'Run a flow (file name or inline steps) in the daemon: one verdict; on failure the line, error, a suggested fix, crashes and screen. from: start at that line. matrix: once per config variant. suite=<folder> (. for all flows): every flow there (not _sub-flows), tags/exclude by their `# tags:` line, split over devices=[…] each taking the next free flow, junit=<file> writes a JUnit report; answers one line of passes and a line per failure.',
-    {flow: opt.str(), steps: opt.str(), params, from: opt.num(), matrix: opt.bool(), suite: opt.str(), tags: opt.list(), exclude: opt.list(), devices: opt.list(), junit: opt.str(), device},
+    'Run a flow (file name or inline steps) in the daemon: one verdict; on failure the line, error, a suggested fix, crashes and screen. from: start at that line. matrix: once per config variant. suite=<folder> (. for all flows): every flow there (not _sub-flows), tags/exclude by their `# tags:` line, split over devices=[…] each taking the next free flow, junit=<file> writes a JUnit report; answers one line of passes and a line per failure. A flow that passed over the same code (git), app build and device model is not run again; fresh=true runs every one.',
+    {flow: opt.str(), steps: opt.str(), params, from: opt.num(), matrix: opt.bool(), suite: opt.str(), tags: opt.list(), exclude: opt.list(), devices: opt.list(), junit: opt.str(), fresh: opt.bool(), device},
     a => (a.suite !== undefined ? 'suite' : a.matrix ? 'matrix' : 'run'),
     a => (a.suite !== undefined ? {...a, dir: a.suite} : a),
   );
