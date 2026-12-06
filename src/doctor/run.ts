@@ -16,7 +16,11 @@ export const loadProjectRules = async (root: string, modulePath?: string): Promi
 };
 
 export const runDoctor = async (ctx: DoctorContext, opts: {fix?: boolean; only?: string[]; extra?: Rule[]} = {}): Promise<DoctorReport> => {
-  const rules = [...builtinRules, ...(opts.extra ?? [])].filter(r => !opts.only?.length || opts.only.includes(r.id));
+  const all = [...builtinRules, ...(opts.extra ?? [])];
+  // A rule asked for by a name no rule has is said, not answered with "0 checks passed".
+  const unknown = (opts.only ?? []).filter(id => !all.some(r => r.id === id));
+  if (unknown.length) throw new Error(`no doctor rule ${unknown.join(', ')}; the rules: ${all.map(r => r.id).join(', ')}`);
+  const rules = all.filter(r => !opts.only?.length || opts.only.includes(r.id));
   const results = await Promise.all(
     rules.map(async r => {
       try {

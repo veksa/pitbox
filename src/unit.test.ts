@@ -1086,5 +1086,6 @@ describe('doctor on config keys', () => {
     const ctx = {root: '/work/app', config: {}, unknownKeys: ['devServer'], services: {} as never, exposedPorts: []};
     const r = await runDoctor(ctx, {only: ['config-keys']});
     expect(r.findings).toEqual([expect.objectContaining({rule: 'config-keys', severity: 'warn', message: expect.stringContaining('devServer')})]);
+    await expect(runDoctor(ctx, {only: ['config-kyes']})).rejects.toThrow(/no doctor rule config-kyes/);
   });
 });
