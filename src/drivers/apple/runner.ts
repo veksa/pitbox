@@ -616,7 +616,8 @@ export class AppleRunner {
         });
     s.setNoDelay(true);
     this.#socket = s;
-    s.on('close', () => this.#fail(new AppleError('runner connection closed')));
+    // Only the current connection's end fails the calls: an old one closing late must not fail the new one's.
+    s.on('close', () => this.#socket === s && this.#fail(new AppleError('runner connection closed')));
     s.on('error', e => this.#socket === s && this.#fail(e));
     s.on('data', this.#lines());
   }
@@ -666,7 +667,10 @@ export class AppleRunner {
   #teardown(kill = true) {
     // The relay lives in the runner: a new runner has none until it is asked again.
     this.#closeReverse();
-    this.#socket?.destroy();
+    // Calls still waiting on this connection get no answer from it: they end now, not on their timeout.
+    const socket = this.#socket;
+    if (socket) this.#fail(new AppleError('runner connection closed'));
+    socket?.destroy();
     this.#socket = undefined;
     if (kill && this.#child && this.#child.exitCode === null) this.#child.kill();
     this.#child = undefined;
