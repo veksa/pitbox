@@ -11,6 +11,7 @@ import type {AppEvent} from '../drivers/android/events.ts';
 import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
+import {SEEN_KEPT, sideOf} from './seen.ts';
 import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
 import {backButton, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
@@ -200,6 +201,8 @@ export class DeviceUi {
 
   /** Screens the caller was shown, by their short hash: the last few, for a `snapshot since=<hash>`. */
   readonly #shown = new Map<string, Snapshot>();
+  /** The last distinct screens read, for which way a target not on screen lies (`sideOf`). */
+  readonly #seen: Snapshot[] = [];
 
   /** A short hash of a screen's lines, the screen kept under it for a later `since`. */
   remember(snap: Snapshot): string {
@@ -457,6 +460,10 @@ export class DeviceUi {
     if (this.#runner.app && snap.windows[0]?.pkg === this.#runner.app) this.#appSeen = true;
     this.last = snap;
     this.#reads.push({sent, answered: Date.now(), snap});
+    if (this.#seen.at(-1)?.lines.join('\n') !== snap.lines.join('\n')) {
+      this.#seen.push(snap);
+      if (this.#seen.length > SEEN_KEPT) this.#seen.shift();
+    }
     if (this.#reads.length > READS_KEPT) this.#reads.shift();
     return this.last;
   }
@@ -680,10 +687,12 @@ export class DeviceUi {
       // The same second covers the late effect of the step before (a screen it opens after a request, a system
       // alert, after its own watch for one ended): a target that shows up meanwhile is taken once the screen it
       // came with stands still — a button of an alert still sliding in drops the tap.
+      // A target a screen read before shows further along this list is there to scroll to, not a late effect to wait for.
+      const side = ref || imeShown || !opts.scroll ? undefined : sideOf(this.#seen, snap, selector, (await this.size()).height);
       if (ref || imeShown) {
         if (!imeShown) throw e;
       } else {
-        const end = Date.now() + 1000;
+        const end = side ? 0 : Date.now() + 1000;
         while (!imeShown && !target && Date.now() < end) {
           await new Promise(r => setTimeout(r, 150));
           snap = await this.snapshot();
@@ -698,7 +707,7 @@ export class DeviceUi {
           // A runner reads only what is on the screen (Android: visible to the user; iOS: frames on the screen), so
           // a control further down a list is not in the tree at all: the list is scrolled to it, as a person would.
           if (!opts.scroll || /^\d+,\d+$/.test(selector.trim())) throw e;
-          const found = await this.#scrollToFind(selector, snap);
+          const found = await this.#scrollToFind(selector, snap, side);
           if (!found.target) throw new Error(found.error ?? (e as Error).message);
           return {snap: found.snap, target: found.target, found: found.how};
         }
@@ -1500,13 +1509,15 @@ export class DeviceUi {
    * stops moving, then back up. Only on a screen with a list in the app's window; at most SCROLL_FIND swipes each
    * way. Fails naming how far it looked, with the closest controls of the screen it ends on.
    */
-  async #scrollToFind(selector: string, start: Snapshot): Promise<{snap: Snapshot; target?: Target; how?: string; error?: string}> {
+  async #scrollToFind(selector: string, start: Snapshot, side?: 'up' | 'down'): Promise<{snap: Snapshot; target?: Target; how?: string; error?: string}> {
     const miss = (snap: Snapshot, looked: string) => `nothing matches "${selector}" — ${looked}${missHint(snap, selector).replace(/^ — /, '; ')}`;
     if (!start.nodes.some(n => (n.f ?? '').includes('s') && start.windows[n.w]?.type === 'app')) return {snap: start, error: miss(start, 'and no list on the screen to scroll to it')};
     const area = await this.#tapArea();
     let snap = start;
     let swipes = 0;
-    for (const dir of ['down', 'up'] as const) {
+    // Down first, unless a screen read before shows the target above what is on screen now.
+    const first = side ?? 'down';
+    for (const dir of first === 'up' ? (['up', 'down'] as const) : (['down', 'up'] as const)) {
       let moved = 0;
       for (let i = 0; i < SCROLL_FIND && !inSight(snap, selector, area); i++) {
         const prev = snap.lines.join('\n');

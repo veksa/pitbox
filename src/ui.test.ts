@@ -3456,3 +3456,55 @@ describe('a runner that settles by comparing trees', () => {
     expect(r.diff.lines.join('\n')).not.toContain('Back');
   });
 });
+
+describe('a target off the screen, seen on it before', () => {
+  const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+  const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 1080, 2000], f: 's'};
+  /** A list of 40 rows 100 px high under a title bar, scrolled `offset` px: the rows on the screen are in the tree. */
+  const screen = (offset: number): UiNode[] => [
+    {p: -1, w: 0, c: 'TextView', b: [0, 0, 1080, 100], t: 'Settings'},
+    list,
+    ...Array.from({length: 40}, (_, i) => ({p: 1, w: 0, c: 'Button', b: [0, 100 + i * 100 - offset, 1080, 200 + i * 100 - offset] as [number, number, number, number], t: `Row ${i}`, f: 'c'})).filter(n => n.b[1] >= 100 && n.b[3] <= 2000),
+  ];
+
+  it('lies the way the rows it was seen with moved', async () => {
+    const {sideOf} = await import('./ui/seen.ts');
+    const top = buildSnapshot(app, screen(0));
+    const down = buildSnapshot(app, screen(1500));
+    expect(sideOf([top], down, 'text=Row 2', 2400)).toBe('up');
+    expect(sideOf([down], top, 'text=Row 30', 2400)).toBe('down');
+    // Never seen, or seen with no row in common: unknown.
+    expect(sideOf([top], down, 'text=Row 39', 2400)).toBeUndefined();
+    expect(sideOf([buildSnapshot(app, screen(3000))], top, 'text=Row 35', 2400)).toBeUndefined();
+  });
+
+  it('is scrolled to that way first by a press, not down to the end of the list and back', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    let offset = 0;
+    const swipes: string[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'swipe') {
+          const dy = Number(args.y2) - Number(args.y1);
+          swipes.push(dy > 0 ? 'finger down' : 'finger up');
+          offset = Math.max(0, Math.min(2200, offset - dy));
+        }
+        if (cmd === 'tree') return {windows: app, nodes: screen(offset)};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never);
+    await ui.snapshot();
+    // Scrolled down elsewhere (a press further down, a back to the list): Row 2 is above now.
+    offset = 1500;
+    await ui.snapshot();
+    const t0 = Date.now();
+    await ui.press('text=Row 2');
+    // Known to be up the list: no second's wait for it to show up on its own first.
+    expect(Date.now() - t0).toBeLessThan(1400);
+    expect(swipes[0]).toBe('finger down');
+    expect(swipes).not.toContain('finger up');
+  });
+});
