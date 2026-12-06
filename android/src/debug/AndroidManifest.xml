@@ -11,7 +11,7 @@
       android:exported="false"
       android:initOrder="1000" />
 
-    <!-- pitbox.<applicationId>://connect?devserver=host:port — what `pitbox qr` encodes. -->
+    <!-- pitbox.<applicationId>://connect?devserver=host:port — what `pitbox qr` encodes; asks before it connects. -->
     <activity
       android:name="dev.pitbox.connect.PitboxConnectActivity"
       android:excludeFromRecents="true"
@@ -25,6 +25,15 @@
         <data android:scheme="pitbox.${applicationId}" android:host="connect" />
       </intent-filter>
     </activity>
+
+    <!-- The same screen for pitbox: started by name from adb only (DUMP is the shell's permission), it connects without
+         asking, where the public link above asks the person first. -->
+    <activity-alias
+      android:name="dev.pitbox.connect.PitboxConnectFromAdb"
+      android:exported="true"
+      android:permission="android.permission.DUMP"
+      android:targetActivity="dev.pitbox.connect.PitboxConnectActivity"
+      tools:ignore="ExportedActivity" />
 
     <!-- `pitbox push`: hands an emulated FCM message to the app's own FirebaseMessagingService. Reached only by
          explicit component from adb (the DUMP permission is the shell's, never an installed app's). -->

@@ -22,6 +22,9 @@ import {connected, paired, parseMdnsServices, type MdnsService} from './wifi.ts'
  */
 const ADB_CWD = os.tmpdir();
 
+/** The connect library's adb-only way in (android/src/debug/AndroidManifest.xml): connects without asking. */
+export const CONNECT_ALIAS = 'dev.pitbox.connect.PitboxConnectFromAdb';
+
 /**
  * `instance`: which emulator this is (`pid:<n>`, the emulator process) — a serial is reused by the next emulator on
  * that port, a process is not, and a reboot of the guest keeps it. Undefined for hardware (its serial is its own) and
@@ -921,7 +924,21 @@ export class AndroidDriver {
     }
     let cmd: string;
     let component: string | undefined;
-    if (isUrl) {
+    if (isUrl && pkg && target.toLowerCase().startsWith(`pitbox.${pkg.toLowerCase()}://connect`)) {
+      // The connect library asks the person before a public connect link; started by name from adb (its alias
+      // needs the shell's DUMP permission) it connects at once. A library from before the alias has no such
+      // component: the link goes the public way, which that library takes without asking.
+      const link = `-a android.intent.action.VIEW -d '${target.replace(/'/g, `'\\''`)}'`;
+      const viaAlias = await this.shell(serial, `am start -W -n ${pkg}/${CONNECT_ALIAS} ${link}`, 60_000);
+      if (/does not exist|unable to resolve/i.test(viaAlias)) cmd = `am start -W ${link} ${pkg}`;
+      else {
+        cmd = '';
+        component = `${pkg}/${CONNECT_ALIAS}`;
+        if (/Error:/i.test(viaAlias)) throw new AndroidError(`launch failed: ${viaAlias.trim().split('\n').find(l => /Error/i.test(l))}`);
+        const total = /TotalTime:\s*(\d+)/.exec(viaAlias)?.[1];
+        return {totalMs: total ? Number(total) : undefined, component};
+      }
+    } else if (isUrl) {
       cmd = `am start -W -a android.intent.action.VIEW -d '${target.replace(/'/g, `'\\''`)}'${pkg ? ` ${pkg}` : ''}`;
     } else {
       component = await this.launcherActivity(serial, target);

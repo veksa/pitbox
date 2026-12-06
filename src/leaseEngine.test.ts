@@ -1253,6 +1253,32 @@ describe('android driver: working directory', () => {
   });
 });
 
+describe('android driver: connect link', () => {
+  const driverWith = (answer: (cmd: string) => string) => {
+    const cmds: string[] = [];
+    const d = Object.assign(new AndroidDriver(process.execPath), {
+      shell: async (_serial: string, cmd: string) => {
+        cmds.push(cmd);
+        return answer(cmd);
+      },
+    });
+    return {d, cmds};
+  };
+
+  it('opens the connect link through the adb-only alias, which connects without asking the person', async () => {
+    const {d, cmds} = driverWith(c => (c.startsWith('am start') ? 'Status: ok\nTotalTime: 120\n' : ''));
+    const r = await d.open('emulator-5554', 'pitbox.com.example.app://connect?devserver=localhost:8081', {pkg: 'com.example.app'});
+    expect(cmds.filter(c => c.startsWith('am start'))).toEqual(["am start -W -n com.example.app/dev.pitbox.connect.PitboxConnectFromAdb -a android.intent.action.VIEW -d 'pitbox.com.example.app://connect?devserver=localhost:8081'"]);
+    expect(r).toEqual({totalMs: 120, component: 'com.example.app/dev.pitbox.connect.PitboxConnectFromAdb'});
+  });
+
+  it('opens it the public way in an app whose connect library has no alias yet', async () => {
+    const {d, cmds} = driverWith(c => (c.includes('PitboxConnectFromAdb') ? 'Error type 3\nError: Activity class {com.example.app/dev.pitbox.connect.PitboxConnectFromAdb} does not exist.\n' : c.startsWith('am start') ? 'TotalTime: 90\n' : ''));
+    await d.open('emulator-5554', 'pitbox.com.example.app://connect?devserver=localhost:8081', {pkg: 'com.example.app'});
+    expect(cmds.filter(c => c.startsWith('am start')).at(-1)).toBe("am start -W -a android.intent.action.VIEW -d 'pitbox.com.example.app://connect?devserver=localhost:8081' com.example.app");
+  });
+});
+
 describe('android AVD files', () => {
   const previous = {...process.env};
   let home = '';
