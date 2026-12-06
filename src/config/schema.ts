@@ -253,6 +253,13 @@ export const configSchema = z.object({
        * `false` boots stock and enables again what pitbox disabled. `{keep: [...], disable: [...]}` tunes the list.
        */
       slim: z.union([z.boolean(), z.object({keep: z.array(z.string()).optional(), disable: z.array(z.string()).optional()}).strict()]).optional(),
+      /**
+       * Warm templates (default true): an AVD copy pitbox makes for a session (another holds the AVD asked for) is a
+       * clone of a template of that AVD — booted once until quiet, a snapshot saved, shut down — and starts from the
+       * snapshot in seconds instead of a first boot. The first copy of an AVD is made as before, and its template made
+       * in the background. The AVDs themselves always boot cold: their data is every project's.
+       */
+      templates: z.boolean().optional(),
       /** Extra host ports to forward besides the services' `expose`. */
       reverse: z.array(z.number().int().positive()).optional(),
       /**

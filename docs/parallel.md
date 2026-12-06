@@ -324,6 +324,31 @@ example app, open it and wait for its first screen (the boot also starts the UI 
 What was left of the first screen's time then was the UI runner's start (`xcodebuild test-without-building`,
 15–20 s); it is down to about 3.4 s now ([The UI runner's start](#the-ui-runners-start)).
 
+### Android: warm AVD templates
+
+An AVD can run once (a second instance only `-read-only`), so when another session holds the AVD asked for, pitbox
+makes a copy of it (`<avd>_pitbox_N`), deleted again when it is given back. A copy made from the AVD's config alone
+boots from empty data — a first boot, with its setup and dexopt. So the first time pitbox makes a copy of an AVD, it
+also makes that AVD's **template** in the background: `<avd>_pitbox_template`, booted slim the way that copy was
+(window or headless, GPU, audio, camera), left until its emulator is quiet (under 0.5 cores over 10 s), a snapshot
+saved (`pitbox-warm`, the guest's RAM: about 2.5 GB), and shut down. Every later copy is a clone of its folder
+(copy-on-write on APFS) with the AVD's name changed in the snapshot's hardware record, and boots
+`-snapshot pitbox-warm -no-snapshot-save`: the guest resumes where the template stopped. A snapshot loads only under
+the renderer it was saved with; a copy booted another way starts cold, from data that has settled already.
+
+The AVDs themselves always boot cold: their data (apps installed, settings) is every project's, and loading a
+snapshot would put it back to the moment it was saved. A template is the machine's, written down in
+`~/.pitbox/avd-templates.json`, made again when its AVD changes (another system image), only when the machine has
+room (no boot warning, at most the third emulator running), and under a lease of its own. `devices clean --all`
+deletes it; `android.templates: false` turns templates off.
+
+Measured through pitbox on an Apple-silicon Mac, a Pixel-class phone AVD on API 36, slim, while the AVD ran for
+another session:
+
+| | Copy from the config | Clone of the warm template |
+|---|---|---|
+| Boot | 18.8–20.9 s | 4.6 s (the snapshot loads in 0.4 s) |
+
 ## The UI runner's start
 
 The first UI call on an iOS simulator waits for the XCUITest runner (a boot starts it in the background). Three

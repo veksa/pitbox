@@ -51,6 +51,7 @@ import {run, isAlive} from '../util/proc.ts';
 import {DeviceLeases, type Candidate, type Held} from '../lease/devices.ts';
 import {bootWarning} from '../lease/resources.ts';
 import {forgetTemplate, isTemplate, listTemplates, readSimCpu, recordTemplate, templateName, templateOf, waitQuiet} from '../drivers/apple/templates.ts';
+import {avdTemplateName, avdTemplateOf, bootMode, forgetAvdTemplate, listAvdTemplates, readAvdCpu, recordAvdTemplate, WARM_SNAPSHOT} from '../drivers/android/templates.ts';
 import {acquire as acquireLease, DAEMON_TTL_MS, describeHolder, listLeases, machineLock, processStart, refusal, release as releaseLease, staleReason, withLock, type Lease} from '../lease/lease.ts';
 import {describeReaped, reapLeases, stillBootedByPitbox, type Running} from '../lease/reap.ts';
 import {createdEntry, forgetCreated, isCreated, listCreated, recordCreated, updateCreated, type Created} from '../lease/created.ts';
@@ -1637,6 +1638,7 @@ export class Engine {
     const warning = bootWarning('android', await this.#runningDevices());
     let launch: Launch | undefined;
     let twin: string | undefined;
+    let cloned = false;
     let why: string | undefined;
     let mineAlready: AndroidDevice | undefined;
     try {
@@ -1663,10 +1665,14 @@ export class Engine {
         // one (a normal boot, or one still starting) the session gets an AVD of its own: a copy of this one's config
         // with no data, deleted again when the session gives it back.
         const shareable = running.length > 0 && running.every(d => a.readOnly(d.instance)) && (!locker || a.readOnly(locker));
-        twin = newInstance && !shareable ? this.#createAvd(a, avd) : undefined;
-        // A copy boots from empty data (a first boot, dexopt): more time; and it neither loads nor saves a snapshot,
-        // so shutting it down is quick and deleting it never waits on a snapshot being written.
-        launch = await a.launch(twin ?? avd, {...opts, newInstance: newInstance && !twin, ...(twin ? {noSnapshot: true, timeoutMs: 600_000} : {})}, all);
+        const made = newInstance && !shareable ? this.#createAvd(a, avd, bootMode(opts)) : undefined;
+        twin = made?.name;
+        cloned = !!made?.cloned;
+        // A copy of a warm template booted the way the template was starts from its snapshot. Any other copy boots
+        // from empty data (a first boot, dexopt): more time. Neither saves a snapshot, so shutting it down is quick
+        // and deleting it never waits on a snapshot being written.
+        const copy = made ? (made.snapshot ? {snapshot: made.snapshot, timeoutMs: 600_000} : {noSnapshot: true, timeoutMs: 600_000}) : {};
+        launch = await a.launch(twin ?? avd, {...opts, newInstance: newInstance && !twin, ...copy}, all);
         await a.untilListed(launch);
         // Held for seconds per boot (until the new emulator writes its discovery file): a queue of boots waits its
         // turn instead of being refused.
@@ -1701,12 +1707,14 @@ export class Engine {
     }
     const slimmed = await this.#slimEmulator(a, r.serial, opts.slim);
     const forwards = await this.ensureForwards(true).catch(() => []);
+    // The next session that needs a copy of this AVD gets a clone of a warm template: made now, in the background.
+    if (twin && !cloned) void this.#makeAvdTemplate(a, avd, opts).catch(() => undefined);
     return {
       ...r,
       avd: name,
       forwards,
       ...(slimmed ? {slim: slimmed} : {}),
-      ...(why ? {instead: twin ? `${why}; created ${twin} instead` : `${why}; started another instance`} : {}),
+      ...(why ? {instead: twin ? `${why}; ${cloned ? 'cloned a warm template as' : 'created'} ${twin} instead` : `${why}; started another instance`} : {}),
       ...(r.readOnly ? {note: 'a second instance of the AVD (-read-only): what changes on it is gone when it shuts down'} : {}),
       ...(warning ? {warning} : {}),
     };
@@ -1761,20 +1769,94 @@ export class Engine {
    * A new AVD like `avd` (`<avd>_pitbox_N`, the lowest N from 2 with neither a pointer nor a folder), recorded as
    * pitbox's own before it exists (a sweep forgets a record without an AVD), stamped once made. Runs under the boot lock.
    */
-  #createAvd(a: AndroidDriver, avd: string): string {
+  #createAvd(a: AndroidDriver, avd: string, mode: string): {name: string; cloned: boolean; snapshot?: string} {
     let n = 2;
     while (a.avdTaken(`${avd}_pitbox_${n}`)) n++;
     const name = `${avd}_pitbox_${n}`;
     const id = `android:${name}`;
     recordCreated(id, name, {like: avd, ...this.#createdBy()});
+    let made: {name: string; cloned: boolean; snapshot?: string};
     try {
-      a.createLike(avd, name);
+      made = this.#cloneAvdTemplate(a, avd, name, mode) ?? (a.createLike(avd, name), {name, cloned: false});
     } catch (e) {
       forgetCreated(id);
       throw e;
     }
     updateCreated(id, {stamp: a.avdStamp(name)});
-    return name;
+    return made;
+  }
+
+  /**
+   * A clone of `avd`'s warm template as `name`, when one is ready, made from the AVD as it is now and not running;
+   * undefined otherwise. Its snapshot is loaded only by a boot like the template's. Runs under the boot lock.
+   */
+  #cloneAvdTemplate(a: AndroidDriver, avd: string, name: string, mode: string): {name: string; cloned: true; snapshot?: string} | undefined {
+    if (!Engine.WARM_TEMPLATES || this.config.android?.templates === false) return undefined;
+    const t = avdTemplateOf(avd);
+    if (!t?.ready || !a.avdTaken(t.name)) return undefined;
+    if (t.config !== a.avdConfigKey(avd) || a.lockedBy(t.name)) return undefined;
+    try {
+      a.cloneAvd(t.name, name);
+    } catch {
+      // A clone that fails is no reason to fail the boot: an empty copy as before.
+      return undefined;
+    }
+    return {name, cloned: true, ...(t.mode === mode ? {snapshot: WARM_SNAPSHOT} : {})};
+  }
+
+  /** Waits until a template's emulator is quiet. Settable for tests. */
+  static avdTemplateQuiet: (avd: string) => Promise<unknown> = avd => waitQuiet(() => readAvdCpu(avd), {cores: 0.5});
+  /** Whether the machine has room for a template's background boot: no boot warning, and it would not be a fourth emulator. */
+  static avdTemplateRoom: (running: number) => boolean = running => running < 3 && !bootWarning('android', running);
+
+  /**
+   * Makes `avd`'s warm template: a new AVD like it, booted slim the way `opts` boots, left until it is quiet, a
+   * snapshot saved, shut down. Only when the machine has room, and once per AVD (again when the AVD changed). Held
+   * under a lease meanwhile, so no session takes it; a leftover of a daemon that died making one is deleted by the
+   * next attempt.
+   */
+  async #makeAvdTemplate(a: AndroidDriver, avd: string, opts: {headless?: boolean; gpu?: string; audio?: boolean; camera?: string; slim?: boolean}): Promise<void> {
+    if (!Engine.WARM_TEMPLATES || this.config.android?.templates === false) return;
+    const config = a.avdConfigKey(avd);
+    if (!config) return;
+    const current = (t?: ReturnType<typeof avdTemplateOf>) => !!t && ((t.ready && t.config === config) || (!t.ready && !!t.pid && isAlive(t.pid)));
+    if (current(avdTemplateOf(avd))) return;
+    const emulators = (await a.devices().catch(() => [])).filter(d => d.emulator).length;
+    if (!Engine.avdTemplateRoom(emulators)) return;
+    const name = avdTemplateName(avd);
+    const mode = bootMode(opts);
+    const ok = await machineLock('android-boot', async () => {
+      const again = avdTemplateOf(avd);
+      if (current(again)) return false;
+      if (a.lockedBy(name)) return false;
+      if (a.avdTaken(name)) a.deleteAvd(name);
+      a.createLike(avd, name);
+      recordAvdTemplate({name, like: avd, config, at: Date.now(), pid: process.pid});
+      return true;
+    });
+    if (!ok) return;
+    let serial: string | undefined;
+    let l: Launch | undefined;
+    try {
+      l = await a.launch(name, {headless: opts.headless, gpu: opts.gpu, audio: opts.audio, camera: opts.camera, noSnapshot: true, timeoutMs: 600_000});
+      serial = (await a.untilBooted(l)).serial;
+      // Held apart from every session (whose devices the agent picks from): nobody takes it while it is made.
+      acquireLease('android', serial, TEMPLATE_HOLDER(), {name, ttlMs: DAEMON_TTL_MS});
+      await this.#slimEmulator(a, serial, opts.slim);
+      await Engine.avdTemplateQuiet(name);
+      await a.saveSnapshot(serial, WARM_SNAPSHOT);
+      await a.shutdown(serial);
+      recordAvdTemplate({name, like: avd, config, at: Date.now(), ready: true, mode});
+    } catch {
+      if (serial) await a.shutdown(serial).catch(() => undefined);
+      else if (l) await a.abort(l).catch(() => undefined);
+      await machineLock('android-boot', async () => {
+        if (!a.lockedBy(name)) a.deleteAvd(name);
+        forgetAvdTemplate(name);
+      }).catch(() => undefined);
+    } finally {
+      if (serial) releaseLease('android', serial, l => l.owner === TEMPLATE_HOLDER().owner);
+    }
   }
 
   #bundleId(p: Params, udid?: string): string {
@@ -2840,6 +2922,19 @@ export class Engine {
       // AVD copies: also those made for sessions that keep what they create; never one younger than the grace, one an
       // emulator runs, one a live lease names, or a folder that is no longer the one pitbox made.
       if (this.android) deleted.push(...(await this.#reapCopies(this.android, {clean: {all}})));
+      // AVD templates likewise: the machine's, only `all` deletes them (the next one is made again).
+      const android = this.android;
+      if (all && android)
+        await machineLock('android-boot', async () => {
+          for (const t of listAvdTemplates()) {
+            if (android.lockedBy(t.name) || (!t.ready && t.pid && isAlive(t.pid))) continue;
+            if (android.avdTaken(t.name)) {
+              android.deleteAvd(t.name);
+              deleted.push(t.name);
+            }
+            forgetAvdTemplate(t.name);
+          }
+        });
       const unpaired = await this.#sweepPairs().catch(() => 0);
       return {deleted, ...(unpaired ? {unpaired} : {}), ...(others ? {others} : {})};
     },

@@ -282,17 +282,8 @@ export const createAvdLike = (like: string, name: string) => {
   fs.mkdirSync(dir);
   let wrote = false;
   try {
-    const intoSource = (v: string) => insideFolder(v, source);
-    const lines = config
-      .split('\n')
-      .filter(l => !intoSource(l.slice(l.indexOf('=') + 1).trim()))
-      .map(l => (/^(AvdId|avd\.ini\.displayname)=/.test(l) || (/^avd\.(id|name)=/.test(l) && !l.endsWith('<build>')) ? l.replace(/=.*/, `=${name}`) : l));
-    fs.writeFileSync(path.join(dir, 'config.ini'), lines.join('\n'));
-    const out = ini
-      .split('\n')
-      .map(l => (l.startsWith('path=') ? `path=${dir}` : l.startsWith('path.rel=') ? `path.rel=${path.relative(path.dirname(home), dir).split(path.sep).join('/')}` : l))
-      .join('\n');
-    fs.writeFileSync(pointer, out, {flag: 'wx'});
+    fs.writeFileSync(path.join(dir, 'config.ini'), configFor(config, source, name));
+    fs.writeFileSync(pointer, pointerFor(ini, home, dir), {flag: 'wx'});
     wrote = true;
   } finally {
     if (!wrote) fs.rmSync(dir, {recursive: true, force: true});
@@ -310,6 +301,75 @@ export const insideFolder = (value: string, folder: string, win = process.platfo
   const root = fold(folder);
   const v = fold(value);
   return v === root || v.startsWith(root.endsWith(p.sep) ? root : root + p.sep);
+};
+
+/** An AVD's `config.ini` for a copy named `name`: its names changed, keys that point into the source's folder left out. */
+const configFor = (config: string, source: string, name: string): string =>
+  config
+    .split('\n')
+    .filter(l => !insideFolder(l.slice(l.indexOf('=') + 1).trim(), source))
+    .map(l => (/^(AvdId|avd\.ini\.displayname)=/.test(l) || (/^avd\.(id|name)=/.test(l) && !l.endsWith('<build>')) ? l.replace(/=.*/, `=${name}`) : l))
+    .join('\n');
+
+/** An AVD's pointer file (`<name>.ini`) aimed at the folder `dir`. */
+const pointerFor = (ini: string, home: string, dir: string): string =>
+  ini
+    .split('\n')
+    .map(l => (l.startsWith('path=') ? `path=${dir}` : l.startsWith('path.rel=') ? `path.rel=${path.relative(path.dirname(home), dir).split(path.sep).join('/')}` : l))
+    .join('\n');
+
+/** A snapshot's `hardware.ini` of the AVD `from` for its copy `name`: its name and the paths into its folder. */
+export const renamedHardware = (ini: string, from: string, name: string): string =>
+  ini
+    .split('\n')
+    .map(l => (/^avd\.(id|name)\s*=/.test(l) ? l.replace(/=.*/, `= ${name}`) : l.split(`${path.sep}${from}.avd${path.sep}`).join(`${path.sep}${name}.avd${path.sep}`)))
+    .join('\n');
+
+/**
+ * A copy of the AVD `from` named `name`, data and snapshots included: copy-on-write where the disk can (APFS), so
+ * a template's gigabytes cost nothing until the copy writes. Locks are left behind. Fails when the name is taken; on a
+ * failure, removes only what it created.
+ */
+export const cloneAvd = (from: string, name: string) => {
+  const home = avdHome();
+  const source = avdDir(from);
+  const dir = path.join(home, `${name}.avd`);
+  const pointer = path.join(home, `${name}.ini`);
+  if (fs.existsSync(pointer) || fs.existsSync(dir)) throw new AndroidError(`AVD ${name} exists already`);
+  let wrote = false;
+  try {
+    fs.cpSync(source, dir, {recursive: true, mode: fs.constants.COPYFILE_FICLONE, filter: f => !/\.lock$/.test(f)});
+    fs.writeFileSync(path.join(dir, 'config.ini'), configFor(fs.readFileSync(path.join(source, 'config.ini'), 'utf8'), source, name));
+    // A snapshot keeps the hardware it was saved on, the AVD's name and the paths into its folder among it, and
+    // loads only on the same: renamed, the copy loads it, and its own disk images.
+    const snapshots = path.join(dir, 'snapshots');
+    for (const snap of fs.existsSync(snapshots) ? fs.readdirSync(snapshots) : []) {
+      const hw = path.join(snapshots, snap, 'hardware.ini');
+      if (fs.existsSync(hw)) fs.writeFileSync(hw, renamedHardware(fs.readFileSync(hw, 'utf8'), from, name));
+    }
+    fs.writeFileSync(pointer, pointerFor(fs.readFileSync(path.join(home, `${from}.ini`), 'utf8'), home, dir), {flag: 'wx'});
+    wrote = true;
+  } finally {
+    if (!wrote) fs.rmSync(dir, {recursive: true, force: true});
+  }
+};
+
+/**
+ * What an AVD is made of, as a short hash of its `config.ini` without its names: a template made from it is stale once
+ * this changes (another system image, other hardware).
+ */
+export const avdConfigKey = (name: string): string | undefined => {
+  try {
+    const lines = fs
+      .readFileSync(path.join(avdDir(name), 'config.ini'), 'utf8')
+      .split('\n')
+      .map(l => l.trim())
+      .filter(l => l && !/^(AvdId|avd\.ini\.displayname|avd\.id|avd\.name)=/.test(l))
+      .sort();
+    return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16);
+  } catch {
+    return undefined;
+  }
 };
 
 /** Deletes an AVD pitbox created; refuses while an emulator runs it. */
@@ -364,6 +424,8 @@ export type BootOptions = {
   camera?: string;
   /** The renderer (`-gpu`): `host` draws on the computer's GPU; without it a headless emulator draws on the CPU. */
   gpu?: string;
+  /** Starts from this snapshot of the AVD and saves none (a copy of a warm template). */
+  snapshot?: string;
 };
 
 /** The emulator's command line for a boot, before pitbox's launch marker. */
@@ -372,7 +434,9 @@ export const bootArgs = (avd: string, opts: BootOptions, readOnly: boolean): str
   if (!opts.audio) args.push('-no-audio');
   if (readOnly) args.push('-read-only');
   // A cold boot saves no snapshot either: nothing loads it, and saving writes the guest's RAM (2.5 GB) on every exit.
-  if (opts.noSnapshot || opts.coldBoot !== false) args.push('-no-snapshot');
+  // A copy of a warm template loads the template's snapshot and saves none: the next copy loads the same one.
+  if (opts.snapshot) args.push('-snapshot', opts.snapshot, '-no-snapshot-save');
+  else if (opts.noSnapshot || opts.coldBoot !== false) args.push('-no-snapshot');
   if (opts.wipe) args.push('-wipe-data');
   if (opts.headless) args.push('-no-window');
   if (opts.camera) args.push('-camera-back', opts.camera);
@@ -575,6 +639,23 @@ export class AndroidDriver {
   /** See `deleteAvd`. */
   deleteAvd(name: string) {
     deleteAvd(name);
+  }
+
+  /** See `cloneAvd`. */
+  cloneAvd(from: string, name: string) {
+    cloneAvd(from, name);
+  }
+
+  /** See `avdConfigKey`. */
+  avdConfigKey(name: string): string | undefined {
+    return avdConfigKey(name);
+  }
+
+  /** Saves a snapshot of a running emulator under `name` (the guest's RAM and disk, a few GB). */
+  async saveSnapshot(serial: string, name: string): Promise<void> {
+    await this.adb(['shell', 'sync'], serial, {timeoutMs: 20_000}).catch(() => undefined);
+    const r = await this.adb(['emu', 'avd', 'snapshot', 'save', name], serial, {timeoutMs: 180_000});
+    if (!/^OK/m.test(r.stdout)) throw new AndroidError(`snapshot ${name} not saved: ${`${r.stdout} ${r.stderr}`.trim() || 'no answer'}`);
   }
 
   /** Picks a device: by serial, AVD name or model; the only online device when no selector is given. */

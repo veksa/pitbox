@@ -10,10 +10,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {bundlerProbe, Engine} from './daemon/engine.ts';
-import {AndroidDriver, avdDir, avdLocked, avdStamp, avdTaken, bootArgs, createAvdLike, deleteAvd, insideFolder, killTree, launchedWith, lockPid, type AndroidDevice, type Launch} from './drivers/android/driver.ts';
+import {AndroidDriver, avdConfigKey, avdDir, avdLocked, avdStamp, avdTaken, bootArgs, cloneAvd, createAvdLike, deleteAvd, insideFolder, killTree, launchedWith, lockPid, type AndroidDevice, type Launch} from './drivers/android/driver.ts';
 import {avdHome} from './drivers/android/sdk.ts';
 import type {Simulator} from './drivers/apple/driver.ts';
 import {forgetTemplate, recordTemplate, templateOf} from './drivers/apple/templates.ts';
+import {avdTemplateOf, bootMode, recordAvdTemplate} from './drivers/android/templates.ts';
 import {isCreated, listCreated, recordCreated} from './lease/created.ts';
 import {leaseDir, readLease} from './lease/lease.ts';
 import {PushCenter} from './push/push.ts';
@@ -130,6 +131,18 @@ class FakeAndroid {
     this.avdNames = this.avdNames.filter(n => n !== name);
     this.deletedAvds.push(name);
   };
+  /** AVD -> what its config is made of (`avdConfigKey`). */
+  configs = new Map<string, string>();
+  avdConfigKey = (name: string) => this.configs.get(name) ?? 'config-1';
+  clonedAvds: string[] = [];
+  cloneAvd = (from: string, name: string) => {
+    if (!this.avdNames.includes(from) || this.avdNames.includes(name)) throw new Error('bad clone');
+    this.avdNames.push(name);
+    this.clonedAvds.push(`${from} -> ${name}`);
+  };
+  snapshots: string[] = [];
+  saveSnapshot = async (serial: string, name: string) => void this.snapshots.push(`${serial} ${name}`);
+  shell = async () => '';
   resolve = async (sel?: string) => {
     const hit = this.devs.filter(d => !sel || d.serial === sel || d.avd === sel);
     if (hit.length !== 1) throw new Error(`no online device matches "${sel ?? ''}"`);
@@ -182,12 +195,16 @@ const session = async (name: string, drivers: {android?: FakeAndroid | null; app
   return Engine.create(path.join(dir, 'pitbox.config.json'), undefined, {android: (drivers.android ?? null) as never, apple: (drivers.apple ?? null) as never});
 };
 
+const avdTemplateHooks = {room: Engine.avdTemplateRoom, quiet: Engine.avdTemplateQuiet};
 beforeEach(() => {
   // A created simulator's warm template would boot in the background on the fake: only the tests about it make one.
   Engine.WARM_TEMPLATES = false;
+  Engine.avdTemplateRoom = avdTemplateHooks.room;
+  Engine.avdTemplateQuiet = avdTemplateHooks.quiet;
   fs.rmSync(leaseDir(), {recursive: true, force: true});
   // The created-devices list lives beside the leases: each test starts with none.
   fs.rmSync(path.join(path.dirname(leaseDir()), 'created-simulators.json'), {force: true});
+  fs.rmSync(path.join(path.dirname(leaseDir()), 'avd-templates.json'), {force: true});
 });
 afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, {recursive: true, force: true});
@@ -532,6 +549,67 @@ describe('emulators', () => {
     expect(await b.methods.release({})).toMatchObject({released: 'Test_Phone_Lease_pitbox_2', gone: true});
     expect(android.deletedAvds).toEqual(['Test_Phone_Lease_pitbox_2']);
     expect(android.devs.map(d => d.serial)).toEqual(['emulator-5554']);
+  });
+
+  it('makes a copy of an AVD from its warm template, from the snapshot when booted the same way, never the template itself', async () => {
+    const android = new FakeAndroid();
+    android.avdNames.push('Test_Phone_Lease_pitbox_template');
+    recordAvdTemplate({name: 'Test_Phone_Lease_pitbox_template', like: 'Test_Phone_Lease', config: 'config-1', at: 1, ready: true, mode: bootMode({})});
+    Engine.WARM_TEMPLATES = true;
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    const c = await session('carol', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    const r = (await b.methods.boot({avd: 'Test_Phone_Lease'})) as {avd: string; instead: string};
+    expect(r.avd).toBe('Test_Phone_Lease_pitbox_2');
+    expect(r.instead).toMatch(/cloned a warm template as Test_Phone_Lease_pitbox_2 instead$/);
+    expect(android.clonedAvds).toEqual(['Test_Phone_Lease_pitbox_template -> Test_Phone_Lease_pitbox_2']);
+    expect(android.bootOpts[1]).toMatchObject({snapshot: 'pitbox-warm'});
+    expect(android.bootOpts[1]!.noSnapshot).toBeUndefined();
+    // Booted another way (with audio): the snapshot would not load, so the clone boots cold.
+    await c.methods.boot({avd: 'Test_Phone_Lease', audio: true});
+    expect(android.clonedAvds).toHaveLength(2);
+    expect(android.bootOpts[2]).toMatchObject({noSnapshot: true});
+    expect(android.bootOpts[2]!.snapshot).toBeUndefined();
+    expect(android.devs.map(d => d.avd)).not.toContain('Test_Phone_Lease_pitbox_template');
+  });
+
+  it('makes an empty copy when the template is older than the AVD it was made from', async () => {
+    const android = new FakeAndroid();
+    android.avdNames.push('Test_Phone_Lease_pitbox_template');
+    android.configs.set('Test_Phone_Lease', 'config-2');
+    recordAvdTemplate({name: 'Test_Phone_Lease_pitbox_template', like: 'Test_Phone_Lease', config: 'config-1', at: 1, ready: true, mode: bootMode({})});
+    Engine.WARM_TEMPLATES = true;
+    Engine.avdTemplateRoom = () => false;
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    expect(await b.methods.boot({avd: 'Test_Phone_Lease'})).toMatchObject({instead: expect.stringMatching(/; created Test_Phone_Lease_pitbox_2 instead$/)});
+    expect(android.clonedAvds).toEqual([]);
+  });
+
+  it('makes the warm template in the background after the first empty copy: booted, quiet, its snapshot saved, shut down', async () => {
+    const android = new FakeAndroid();
+    Engine.WARM_TEMPLATES = true;
+    Engine.avdTemplateRoom = () => true;
+    let quiet: () => void = () => undefined;
+    Engine.avdTemplateQuiet = () => new Promise<void>(r => (quiet = r));
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    await b.methods.boot({avd: 'Test_Phone_Lease', headless: true});
+    await vi.waitFor(() => expect(android.devs.map(d => d.avd)).toContain('Test_Phone_Lease_pitbox_template'));
+    expect(avdTemplateOf('Test_Phone_Lease')).toMatchObject({pid: process.pid});
+    expect(avdTemplateOf('Test_Phone_Lease')?.ready).toBeUndefined();
+    // Held by the template maker: no session takes it while it is made.
+    const serial = android.devs.find(d => d.avd === 'Test_Phone_Lease_pitbox_template')!.serial;
+    expect(readLease('android', serial)?.owner).toMatch(/^template:/);
+    expect(android.bootOpts.at(-1)).toMatchObject({headless: true, noSnapshot: true});
+    quiet();
+    await vi.waitFor(() => expect(avdTemplateOf('Test_Phone_Lease')).toMatchObject({ready: true, config: 'config-1', mode: bootMode({headless: true, gpu: 'host'})}));
+    expect(android.snapshots).toEqual([`${serial} pitbox-warm`]);
+    expect(android.devs.map(d => d.avd)).not.toContain('Test_Phone_Lease_pitbox_template');
+    expect(readLease('android', serial)).toBeUndefined();
   });
 
   it('boots with audio only when asked, and refuses to pass its own silent emulator off as one with audio', async () => {
@@ -1427,6 +1505,38 @@ describe('android AVD files', () => {
     deleteAvd('Phone_pitbox_3');
     expect(fs.readdirSync(avds).sort()).toEqual(['Phone.ini', 'Phone_pitbox_2.avd']);
     expect(fs.existsSync(path.join(elsewhere, 'config.ini'))).toBe(true);
+  });
+
+  it('clones a template with its data and snapshot under the new name, leaving its locks behind', () => {
+    const avds = path.join(home, 'avds-clone');
+    fs.mkdirSync(path.join(avds, 'Phone_pitbox_template.avd', 'snapshots', 'pitbox-warm'), {recursive: true});
+    process.env.ANDROID_AVD_HOME = avds;
+    const tpl = path.join(avds, 'Phone_pitbox_template.avd');
+    fs.writeFileSync(path.join(avds, 'Phone_pitbox_template.ini'), `avd.ini.encoding=UTF-8\npath=${tpl}\npath.rel=avd/Phone_pitbox_template.avd\n`);
+    fs.writeFileSync(path.join(tpl, 'config.ini'), `AvdId=Phone_pitbox_template\navd.ini.displayname=Phone_pitbox_template\nhw.lcd.density=420\n`);
+    fs.writeFileSync(path.join(tpl, 'userdata-qemu.img.qcow2'), 'data');
+    fs.writeFileSync(path.join(tpl, 'snapshots', 'pitbox-warm', 'ram.bin'), 'ram');
+    const hw = (avd: string) => `hw.cpu.ncore = 4\navd.name = ${avd}\navd.id = ${avd}\ndisk.dataPartition.path = ${path.join(avds, '..', path.basename(avds), `${avd}.avd`, 'userdata-qemu.img')}\n`;
+    fs.writeFileSync(path.join(tpl, 'snapshots', 'pitbox-warm', 'hardware.ini'), hw('Phone_pitbox_template'));
+    fs.writeFileSync(path.join(tpl, 'multiinstance.lock'), '123');
+    cloneAvd('Phone_pitbox_template', 'Phone_pitbox_2');
+    const dir = path.join(avds, 'Phone_pitbox_2.avd');
+    expect(fs.readFileSync(path.join(dir, 'config.ini'), 'utf8')).toBe('AvdId=Phone_pitbox_2\navd.ini.displayname=Phone_pitbox_2\nhw.lcd.density=420\n');
+    expect(fs.readFileSync(path.join(dir, 'snapshots', 'pitbox-warm', 'ram.bin'), 'utf8')).toBe('ram');
+    // The snapshot names the copy: the emulator loads it only on the hardware it was saved on, names and paths included.
+    expect(fs.readFileSync(path.join(dir, 'snapshots', 'pitbox-warm', 'hardware.ini'), 'utf8')).toBe(hw('Phone_pitbox_2'));
+    expect(fs.readFileSync(path.join(tpl, 'snapshots', 'pitbox-warm', 'hardware.ini'), 'utf8')).toBe(hw('Phone_pitbox_template'));
+    expect(fs.readFileSync(path.join(dir, 'userdata-qemu.img.qcow2'), 'utf8')).toBe('data');
+    expect(fs.existsSync(path.join(dir, 'multiinstance.lock'))).toBe(false);
+    expect(fs.readFileSync(path.join(avds, 'Phone_pitbox_2.ini'), 'utf8')).toContain(`path=${dir}`);
+    // The same make-up under another name: the same key.
+    expect(avdConfigKey('Phone_pitbox_2')).toBe(avdConfigKey('Phone_pitbox_template'));
+    expect(() => cloneAvd('Phone_pitbox_template', 'Phone_pitbox_2')).toThrow(/exists already/);
+  });
+
+  it('boots a copy of a template from its snapshot without saving one, any other boot cold', () => {
+    expect(bootArgs('Phone_pitbox_2', {snapshot: 'pitbox-warm'}, false)).toEqual(['-avd', 'Phone_pitbox_2', '-no-boot-anim', '-no-audio', '-snapshot', 'pitbox-warm', '-no-snapshot-save']);
+    expect(bootArgs('Phone', {}, false)).toContain('-no-snapshot');
   });
 });
 
