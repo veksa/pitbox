@@ -1262,6 +1262,29 @@ describe('android driver: adb shell', () => {
   });
 });
 
+describe('android driver: screenshots', () => {
+  it('asks which screen is lit once on a phone of one screen, and on every shot of a foldable', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-shot-'));
+    const screen = (id: string, state: string) => `  DisplayDeviceInfo{"Built-in Screen": uniqueId="local:${id}", 1080 x 2400, state ${state}, x}\n`;
+    const shot = (dump: string) => {
+      const asked: string[] = [];
+      const d = Object.assign(new AndroidDriver(process.execPath), {
+        shell: async (_s: string, cmd: string) => (asked.push(cmd), dump),
+        adb: async (args: string[]) => (asked.push(args.join(' ')), {code: 0, stdout: '', stderr: '', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]), ms: 1}),
+      });
+      return {d, asked};
+    };
+    const phone = shot(screen('1', 'ON'));
+    for (let i = 0; i < 3; i++) await phone.d.screenshot('emulator-5554', path.join(dir, 'a.png'));
+    expect(phone.asked.filter(c => c === 'dumpsys display')).toHaveLength(1);
+    const fold = shot(screen('1', 'OFF') + screen('2', 'ON'));
+    for (let i = 0; i < 2; i++) await fold.d.screenshot('emulator-5556', path.join(dir, 'b.png'));
+    expect(fold.asked.filter(c => c === 'dumpsys display')).toHaveLength(2);
+    expect(fold.asked.at(-1)).toBe('exec-out screencap -d 2 -p');
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+});
+
 describe('android driver: connect link', () => {
   const driverWith = (answer: (cmd: string) => string) => {
     const cmds: string[] = [];

@@ -436,6 +436,8 @@ export class AndroidDriver {
   readonly #kill: (pid: number) => void;
   readonly #start: (pid: number) => number | undefined;
   readonly #cacheMs: number;
+  /** Devices known to have one physical screen: their screenshots need no look at which screen is lit. */
+  readonly #oneScreen = new Set<string>();
   readonly #playProtect: {pollMs: number; waitMs: number};
 
   /** `adbPath`, `runningDirs`, `alive`, `kill`, `start`, `cacheMs` and `playProtect` stand in for the machine's (tests). */
@@ -1107,7 +1109,9 @@ export class AndroidDriver {
   async screenshot(serial: string, file: string): Promise<{file: string; bytes: number}> {
     // A foldable has two screens and screencap takes the first one, lit or not: the screen that is on is asked
     // for by its id.
-    const screens = physicalDisplays(await this.shell(serial, 'dumpsys display').catch(() => ''));
+    // A phone's screens do not change while it runs: one with a single screen is not asked again.
+    const screens = this.#oneScreen.has(serial) ? [] : physicalDisplays(await this.shell(serial, 'dumpsys display').catch(() => ''));
+    if (screens.length === 1) this.#oneScreen.add(serial);
     const lit = screens.find(d => d.on);
     const display = screens.length > 1 && lit ? ['-d', lit.id] : [];
     const r = await this.adb(['exec-out', 'screencap', ...display, '-p'], serial, {timeoutMs: 20_000, encoding: 'buffer'});
