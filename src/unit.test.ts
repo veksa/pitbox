@@ -1180,3 +1180,14 @@ describe('a filtered snapshot', () => {
     expect(inHeader).not.toContain(refOf('Save'));
   });
 });
+
+describe('a command that prints more than run keeps', () => {
+  it('keeps the last part of each stream and says how much went', async () => {
+    const {run} = await import('./util/proc.ts');
+    const r = await run(process.execPath, ['-e', "process.stdout.write('a'.repeat(5000) + 'END'); process.stderr.write('e'.repeat(3000))"], {keepBytes: 1000});
+    expect(r.stdout).toHaveLength(1000);
+    expect(r.stdout.endsWith('aEND')).toBe(true);
+    expect(r.stderr).toMatch(/^\[pitbox: the first 4003 bytes of stdout were dropped, only the last 1000 kept\]\n\[pitbox: the first 2000 bytes of stderr were dropped/);
+    expect(r.stderr.endsWith('e'.repeat(1000))).toBe(true);
+  });
+});

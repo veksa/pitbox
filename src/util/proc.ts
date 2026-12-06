@@ -101,14 +101,50 @@ export const failureText = (r: Pick<RunResult, 'code' | 'stdout' | 'stderr' | 't
 };
 
 /** Runs an executable directly (no shell) and collects its output. */
-export const run = (file: string, args: string[], opts: {cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; encoding?: BufferEncoding | 'buffer'} = {}): Promise<RunResult & {buffer?: Buffer}> =>
+/**
+ * How much of each stream `run` keeps: a command that prints more (a build's log, a log stream left on) keeps its last
+ * part, where its errors are, instead of the daemon's memory filling up.
+ */
+export const RUN_KEEP_BYTES = 64 * 1024 * 1024;
+
+/** A stream's chunks kept up to `max` bytes, the oldest dropped first; `cut` counts what was dropped. */
+const keeper = (max: number) => {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let cut = 0;
+  return {
+    push(d: Buffer) {
+      chunks.push(d);
+      size += d.length;
+      while (size > max && chunks.length) {
+        const over = size - max;
+        const first = chunks[0]!;
+        if (first.length <= over) {
+          chunks.shift();
+          size -= first.length;
+          cut += first.length;
+        } else {
+          chunks[0] = first.subarray(over);
+          size -= over;
+          cut += over;
+        }
+      }
+    },
+    get cut() {
+      return cut;
+    },
+    all: () => Buffer.concat(chunks),
+  };
+};
+
+export const run = (file: string, args: string[], opts: {cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; encoding?: BufferEncoding | 'buffer'; keepBytes?: number} = {}): Promise<RunResult & {buffer?: Buffer}> =>
   new Promise(resolve => {
     const t0 = performance.now();
     // Its own process group on POSIX, so a timeout kills what it started too (a shell's pipeline, gradlew's
     // daemon client): killing the group of a child that shares the caller's group is refused.
     const child = spawn(file, args, {cwd: opts.cwd, env: opts.env ?? process.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
+    const out = keeper(opts.keepBytes ?? RUN_KEEP_BYTES);
+    const err = keeper(opts.keepBytes ?? RUN_KEEP_BYTES);
     let timedOut = false;
     let grace: NodeJS.Timeout | undefined;
     const timer = opts.timeoutMs
@@ -130,12 +166,13 @@ export const run = (file: string, args: string[], opts: {cwd?: string; env?: Nod
     child.on('close', (code, signal) => {
       if (timer) clearTimeout(timer);
       if (grace) clearTimeout(grace);
-      const buffer = Buffer.concat(out);
+      const buffer = out.all();
+      const cut = (what: string, n: number) => (n ? `[pitbox: the first ${n} bytes of ${what} were dropped, only the last ${opts.keepBytes ?? RUN_KEEP_BYTES} kept]\n` : '');
       resolve({
         code,
         signal,
         stdout: opts.encoding === 'buffer' ? '' : buffer.toString(opts.encoding ?? 'utf8'),
-        stderr: Buffer.concat(err).toString('utf8'),
+        stderr: cut('stdout', out.cut) + cut('stderr', err.cut) + err.all().toString('utf8'),
         timedOut,
         ms: Math.round(performance.now() - t0),
         ...(opts.encoding === 'buffer' ? {buffer} : {}),
