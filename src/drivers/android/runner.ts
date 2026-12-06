@@ -35,6 +35,9 @@ const TRANSITION_PAUSE_MS = 150;
  * and reading it): asked once more after a pause, instead of failing the command (`open`, `press`, `fill`) that
  * needed it. A second failure is the answer.
  */
+/** The connection a call waited on was closed to start the runner again. */
+class RunnerRestarted extends AndroidError {}
+
 export const retriedRead = (cmd: string, e: unknown): boolean =>
   READS.has(cmd) && e instanceof AndroidError && /^runner: NullPointerException\b/.test(e.message);
 
@@ -248,6 +251,8 @@ export class AndroidRunner {
   }
 
   #teardown() {
+    // Calls still waiting on this connection get no answer from it: they end now, not on their timeout.
+    this.#fail(new RunnerRestarted('runner connection closed for a restart'));
     this.#socket?.destroy();
     this.#socket = undefined;
     if (this.#hostPort) void this.#driver.adb(['forward', '--remove', `tcp:${this.#hostPort}`], this.serial).catch(() => undefined);
@@ -260,9 +265,15 @@ export class AndroidRunner {
     try {
       answer = await this.#send<T>(cmd, args, timeoutMs);
     } catch (e) {
-      if (!retriedRead(cmd, e)) throw e;
-      await new Promise(r => setTimeout(r, TRANSITION_PAUSE_MS));
-      answer = await this.#send<T>(cmd, args, timeoutMs);
+      // A read cut off by a restart another call began (the tree went dead) is asked again of the new runner.
+      if (e instanceof RunnerRestarted && READS.has(cmd)) {
+        await this.start();
+        answer = await this.#send<T>(cmd, args, timeoutMs);
+      } else {
+        if (!retriedRead(cmd, e)) throw e;
+        await new Promise(r => setTimeout(r, TRANSITION_PAUSE_MS));
+        answer = await this.#send<T>(cmd, args, timeoutMs);
+      }
     }
     if (!deadTree(cmd, answer)) {
       // A page's ids are a bonus to the tree: a WebView that does not answer leaves it as the runner read it.
@@ -270,8 +281,12 @@ export class AndroidRunner {
       return answer;
     }
     // Useless to every daemon connected to it, so restarting it cuts nobody off from anything that works.
-    this.#teardown();
-    await machineLock(`runner-${leaseKey('android', this.serial)}`, () => this.#launch());
+    // One restart for every call that read the dead tree: a second would leave the first one's socket open.
+    if (!this.#starting) {
+      this.#teardown();
+      this.#starting = machineLock(`runner-${leaseKey('android', this.serial)}`, () => this.#launch()).finally(() => (this.#starting = undefined));
+    }
+    await this.#starting;
     return this.#send<T>(cmd, args, timeoutMs);
   }
 

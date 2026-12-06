@@ -144,6 +144,21 @@ describe('the android runner on a device several daemons use', () => {
 describe('the android runner while windows are in transition', () => {
   const npe = {ok: false, error: "NullPointerException: Attempt to invoke interface method 'int java.util.List.size()' on a null object reference"};
 
+  it('restarts a runner whose tree went dead once for all the reads that saw it', async () => {
+    const {dev, driver, close} = await fakeDevice({version: RUNNER_VERSION, running: true});
+    closers.push(close);
+    // The first runner reads no windows (its UiAutomation died); the one started after it reads the screen.
+    dev.answer = () => (dev.launches === 0 ? ({ok: true, windows: []} as never) : ({ok: true, windows: [{type: 'app'}]} as never));
+    const r = new AndroidRunner(driver, 'emulator-5554');
+    try {
+      const all = await Promise.all([r.call('tree'), r.call('tree'), r.call('tree')]);
+      expect(all.every(t => (t.windows as unknown[]).length === 1)).toBe(true);
+      expect(dev.launches).toBe(1);
+    } finally {
+      await r.stop();
+    }
+  }, 30_000);
+
   it('asks a read the framework failed on a null list once more instead of failing the command', async () => {
     const asked: string[] = [];
     const {driver, close} = await fakeDevice({
