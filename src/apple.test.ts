@@ -481,7 +481,7 @@ describe('apple driver', () => {
     }
   });
 
-  it("refuses an app state whose device, bundle or name would leave the state folder, before touching any file", async () => {
+  it.skipIf(process.platform !== 'darwin')("refuses an app state whose device, bundle or name would leave the state folder, before touching any file", async () => {
     const d = new AppleDriver();
     for (const [udid, bundle, name] of [
       ['../../../..', 'x', 'y'],
