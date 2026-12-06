@@ -1223,3 +1223,14 @@ describe('install from a subfolder', () => {
     }
   });
 });
+
+describe('the notes of a flow', () => {
+  it('list 20 at most, with how many more there were', async () => {
+    const {formatResult} = await import('./format.ts');
+    const notes = Array.from({length: 30}, (_, i) => `note ${i}`);
+    const out = formatResult('run', {ok: true, steps: 30, ms: 1000, notes} as never).split('\n');
+    expect(out).toContain('note 19');
+    expect(out).not.toContain('note 20');
+    expect(out.at(-1)).toBe('… 10 more notes');
+  });
+});
