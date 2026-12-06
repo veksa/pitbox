@@ -4,7 +4,7 @@ import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {fillRoute, isAppLink, parseFlow, tokenize, validateFlow} from './flows/flow.ts';
 import {runFlow, type FlowHost} from './flows/run.ts';
-import type {DeviceUi, Spent} from './ui/device.ts';
+import {WaitTimeout, type DeviceUi, type Spent} from './ui/device.ts';
 import {fmtFlow} from './format.ts';
 import {intentExtras} from './drivers/android/driver.ts';
 import {buildSnapshot, closest, diffSnapshots, resolveTarget, selectorFor, type UiNode, type UiWindow} from './ui/snapshot.ts';
@@ -352,7 +352,8 @@ describe('flows', () => {
       fill: async (sel: string, text: string) => void calls.push(`fill ${sel} ${text}`),
       wait: async (sel: string, o: {gone?: boolean}) => {
         const found = snapshotOf().lines.some(l => l.includes(sel.replace(/^text=/, '').replace(/"/g, '')));
-        if (found === !!o.gone) throw new Error(`timed out waiting for ${sel}`);
+        if (sel.includes('broken')) throw new Error('the runner went away');
+        if (found === !!o.gone) throw new WaitTimeout(`timed out waiting for ${sel}`);
         return {ms: 0, snapshot: snapshotOf()};
       },
       focus: async () => ({}),
@@ -590,6 +591,13 @@ describe('flows', () => {
     const r = await runFlow(host, 'press? text="Not Now" 1\npress? text=Later\nexpect text=Home');
     expect(r).toMatchObject({ok: true, steps: 3});
     expect(calls).toEqual(['press text="Not Now"']);
+  });
+
+  it('fails an optional press whose wait broke for another reason than the target not showing', async () => {
+    const {host, calls} = fakeHost([['Home']]);
+    const r = await runFlow(host, 'press? text=broken 1\nexpect text=Home');
+    expect(r).toMatchObject({ok: false, failed: {line: 1, error: expect.stringMatching(/runner went away/)}});
+    expect(calls).toEqual([]);
   });
 
   it('folds, rotates and re-windows the device as flow steps', async () => {

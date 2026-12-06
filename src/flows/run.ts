@@ -1,7 +1,7 @@
 // Executes a flow against a host (the daemon's engine). Stops at the first failing step and reports it with
 // what is on screen, so the caller can act without taking another snapshot.
 
-import type {DeviceUi, Spent, Tally} from '../ui/device.ts';
+import {WaitTimeout, type DeviceUi, type Spent, type Tally} from '../ui/device.ts';
 import {closest, matches, resolveTarget, type Snapshot} from '../ui/snapshot.ts';
 import {checkBudgets, parseBudget, type PerfData} from './budget.ts';
 import {fillValues, kvArgs, parseFlow, parseSwipe, setsValue, sleepMs, unquote, validateFlow, type Platform, type Step} from './flow.ts';
@@ -331,8 +331,10 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       const ui = await host.ui();
       try {
         await ui.wait(selector, {timeoutMs: seconds(hasTimeout ? last : undefined, 3)});
-      } catch {
-        return;
+      } catch (e) {
+        // Only a sheet that did not show is skipped: a bad selector, a dead runner or a lost device fail the step.
+        if (e instanceof WaitTimeout) return;
+        throw e;
       }
       pressNote(s, await ui.press(selector, 'tap'), notes);
       return;

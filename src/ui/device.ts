@@ -13,6 +13,9 @@ import {awaitFocus} from './focus.ts';
 import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
 import {backButton, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
+/** A wait whose target never came (or never went) in its time: the one failure an optional step skips on. */
+export class WaitTimeout extends Error {}
+
 /**
  * What a runner's `text` answers: whether a field took the text, and how. `gone`: the field went away once all the
  * keys were typed; `left`: it stayed but gave up the keyboard focus as the last key went in — either way the app moved
@@ -1501,7 +1504,7 @@ export class DeviceUi {
           : permission
             ? ` — a permission request is on top: "${permission}" (press its Allow or Deny, or grant it before: settings grant=<permission>)`
             : opts.gone ? '' : missHint(snap, selector);
-        throw new Error(`timed out after ${Math.round((opts.timeoutMs ?? 10_000) / 1000)}s waiting for ${opts.gone ? `"${selector}" to go` : `"${selector}"`}${why}`);
+        throw new WaitTimeout(`timed out after ${Math.round((opts.timeoutMs ?? 10_000) / 1000)}s waiting for ${opts.gone ? `"${selector}" to go` : `"${selector}"`}${why}`);
       }
       await new Promise(r => setTimeout(r, 300));
       snap = await this.snapshot();
