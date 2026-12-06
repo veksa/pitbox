@@ -14,7 +14,9 @@ final class RunnerTests: XCTestCase {
     let env = ProcessInfo.processInfo.environment
     let port = UInt16(env["PITBOX_PORT"] ?? "") ?? 7913
     NSLog("pitbox: starting on port %d", Int(port))
-    let server = try Server(port: port)
+    // Without a token from the host nobody can drive it: a random one no host knows.
+    let token = env["PITBOX_TOKEN"].flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+    let server = try Server(port: port, token: token)
     NSLog("pitbox=ready port=%d", Int(port))
     Quiescence.skip()
     let commands = Commands()

@@ -4,6 +4,7 @@
 // physical device the runner is signed with the Mac's Apple Development team and its port is reached through usbmuxd.
 
 import {spawn, type ChildProcess} from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -21,7 +22,7 @@ import {hid, hidChord} from './hid.ts';
 import {writeWhole} from '../../util/files.ts';
 
 /** Must match `runnerVersion` in runners/apple/Runner/Commands.swift. */
-export const RUNNER_VERSION = 12;
+export const RUNNER_VERSION = 13;
 
 const DESTINATIONS: Record<SimKind, string> = {phone: 'iOS Simulator', foldable: 'iOS Simulator', tablet: 'iOS Simulator', tv: 'tvOS Simulator', xr: 'visionOS Simulator', watch: 'watchOS Simulator'};
 
@@ -190,7 +191,7 @@ let developerDir: Promise<string> | undefined;
  * A runner a stopping daemon left running for the next one on the simulator: its port and the build it runs. Kept
  * in a file per simulator under PITBOX_HOME, so the next daemon, of any project on the Mac, finds it.
  */
-export type KeptRunner = {port: number; xctestrun: string; version: number; at: number};
+export type KeptRunner = {port: number; xctestrun: string; version: number; at: number; token: string};
 
 export const keptRunnerFile = (udid: string) => path.join(pitboxHome(), 'runners', `${udid}.json`);
 
@@ -206,14 +207,15 @@ export const takeKeptRunner = (udid: string): KeptRunner | undefined => {
   fs.rmSync(file, {force: true});
   try {
     const kept = JSON.parse(text) as KeptRunner;
-    return Number.isInteger(kept.port) && typeof kept.xctestrun === 'string' ? kept : undefined;
+    return Number.isInteger(kept.port) && typeof kept.xctestrun === 'string' && typeof kept.token === 'string' ? kept : undefined;
   } catch {
     return undefined;
   }
 };
 
+/** It holds the runner's token: readable by this user only. */
 export const keepRunner = (udid: string, kept: KeptRunner) => {
-  writeWhole(keptRunnerFile(udid), JSON.stringify(kept));
+  writeWhole(keptRunnerFile(udid), JSON.stringify(kept), {mode: 0o600});
 };
 
 /**
@@ -321,6 +323,11 @@ export class AppleRunner {
   /** The build the running runner came from, for the record a stopping daemon leaves. */
   #xctestrun?: string;
   #port?: number;
+  /**
+   * The secret every request carries, given to the runner at its start: its port is open to every process on the
+   * Mac (a simulator) or to every app on the device's loopback (a physical one), and it drives the whole UI.
+   */
+  #token = crypto.randomBytes(16).toString('hex');
   /** Whether the device is a physical one: its runner is signed by a team and reached through usbmuxd. */
   #physical = false;
   /** The runner app's bundle id on this device (a team's own on a physical one). */
@@ -450,6 +457,8 @@ export class AppleRunner {
     const kept = physical ? undefined : takeKeptRunner(this.udid);
     if (kept && !old && kept.xctestrun === xctestrun && kept.version === RUNNER_VERSION && (await tcpOpen(kept.port, '127.0.0.1', 500))) {
       const t0 = Date.now();
+      const own = this.#token;
+      this.#token = kept.token;
       await this.#connect(kept.port).catch(() => undefined);
       if (this.alive && (await this.call<{version?: number}>('ping', {}, 3000).catch(() => ({version: undefined}))).version === RUNNER_VERSION) {
         this.#direct = true;
@@ -459,6 +468,7 @@ export class AppleRunner {
         return this.#afterStart();
       }
       this.#teardown(false);
+      this.#token = own;
     }
     await clearStaleRunner(this.#driver, this.udid, old, this.#runnerId);
     const port = await freePort();
@@ -483,7 +493,7 @@ export class AppleRunner {
       await clearStaleRunner(this.#driver, this.udid);
     }
     const child = spawn('xcodebuild', ['test-without-building', '-xctestrun', xctestrun, '-destination', `id=${this.udid}`, '-only-testing:PitboxRunner/RunnerTests/testServe'], {
-      env: {...process.env, TEST_RUNNER_PITBOX_PORT: String(port)},
+      env: {...process.env, TEST_RUNNER_PITBOX_PORT: String(port), TEST_RUNNER_PITBOX_TOKEN: this.#token},
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.#child = child;
@@ -531,7 +541,7 @@ export class AppleRunner {
     const installed = await this.#driver.appBundle(this.udid, RUNNER_BUNDLE_ID);
     if (!installed || !sameRunner(installed, plan.app)) await this.#driver.install(this.udid, plan.app);
     if (this.#stopped) throw new AppleError(`runner for ${this.udid} was stopped while it started`);
-    const env: NodeJS.ProcessEnv = {...process.env, SIMCTL_CHILD_PITBOX_PORT: String(port)};
+    const env: NodeJS.ProcessEnv = {...process.env, SIMCTL_CHILD_PITBOX_PORT: String(port), SIMCTL_CHILD_PITBOX_TOKEN: this.#token};
     for (const [k, v] of Object.entries(plan.env)) env[`SIMCTL_CHILD_${k}`] = v;
     const r = await run(this.#driver.xcrun, ['simctl', 'launch', '--terminate-running-process', this.udid, RUNNER_BUNDLE_ID], {env, timeoutMs: 60_000});
     if (r.code !== 0) throw new AppleError(`simctl launch failed: ${r.stderr.trim().split('\n').pop()}`);
@@ -689,7 +699,7 @@ export class AppleRunner {
         reject,
         timer,
       });
-      socket.write(`${JSON.stringify({id, cmd, app: this.#bundleId, ...args})}\n`);
+      socket.write(`${JSON.stringify({id, cmd, app: this.#bundleId, ...args, token: this.#token})}\n`);
     });
   }
 
@@ -709,7 +719,7 @@ export class AppleRunner {
   async detach() {
     if (!this.alive || !this.#direct || !this.#xctestrun || !this.#port || this.#pending.size) return this.stop();
     this.#stopped = true;
-    keepRunner(this.udid, {port: this.#port, xctestrun: this.#xctestrun, version: RUNNER_VERSION, at: Date.now()});
+    keepRunner(this.udid, {port: this.#port, xctestrun: this.#xctestrun, version: RUNNER_VERSION, at: Date.now(), token: this.#token});
     this.#direct = false;
     this.#teardown(false);
   }

@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 12
+let runnerVersion = 13
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]

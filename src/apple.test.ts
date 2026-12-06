@@ -687,9 +687,11 @@ describe('apple runner start without xcodebuild', () => {
 describe('apple runner kept for the next daemon', () => {
   it('leaves a record per simulator that the next start takes once', async () => {
     const {keepRunner, keptRunnerFile, takeKeptRunner} = await import('./drivers/apple/runner.ts');
-    keepRunner('SIM-K', {port: 4321, xctestrun: '/cache/Runner.xctestrun', version: 1, at: 1});
+    keepRunner('SIM-K', {port: 4321, xctestrun: '/cache/Runner.xctestrun', version: 1, at: 1, token: 't0ken'});
     expect(fs.existsSync(keptRunnerFile('SIM-K'))).toBe(true);
-    expect(takeKeptRunner('SIM-K')).toMatchObject({port: 4321, xctestrun: '/cache/Runner.xctestrun'});
+    // The record holds the runner's token: this user's alone.
+    if (process.platform !== 'win32') expect(fs.statSync(keptRunnerFile('SIM-K')).mode & 0o777).toBe(0o600);
+    expect(takeKeptRunner('SIM-K')).toMatchObject({port: 4321, xctestrun: '/cache/Runner.xctestrun', token: 't0ken'});
     // Taken: a second daemon finds nothing, and a broken record is dropped.
     expect(takeKeptRunner('SIM-K')).toBeUndefined();
     fs.writeFileSync(keptRunnerFile('SIM-K'), '{');
