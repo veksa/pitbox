@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {fillRoute, isAppLink, parseFlow, tokenize, validateFlow} from './flows/flow.ts';
+import {fillRoute, isAppLink, parseFlow, tokenize, unquote, validateFlow} from './flows/flow.ts';
 import {runFlow, type FlowHost} from './flows/run.ts';
 import {WaitTimeout, type DeviceUi, type Spent} from './ui/device.ts';
 import {fmtFlow} from './format.ts';
@@ -336,6 +336,13 @@ describe('flows', () => {
     expect(steps[0]).toMatchObject({line: 2, cmd: 'fill', args: ['id=email', 'u@example.test']});
     expect(validateFlow(steps)).toEqual([expect.stringMatching(/^line 4: unknown step "fly"/)]);
     expect(() => parseFlow('press ${missing}')).toThrow(/missing flow parameter/);
+  });
+
+  it('keeps a parameter with spaces or quotes in the token it stands in', () => {
+    const [fill] = parseFlow('fill id=name ${name}', {name: 'John Doe'});
+    expect(fill).toMatchObject({cmd: 'fill', args: ['id=name', 'John Doe']});
+    const [quoted] = parseFlow('fill id=bio "${bio}"', {bio: 'say "hi" \\ bye'});
+    expect(unquote(quoted!.args[1]!)).toBe('say "hi" \\ bye');
   });
 
   const fakeHost = (screens: string[][]) => {

@@ -95,10 +95,15 @@ export const kvArgs = (tokens: string[]): Record<string, string> =>
     }),
   );
 
-/** `${name}` replaced by its value; names in `later` are left for the run to fill (values a step sets). */
-export const substitute = (s: string, params: Record<string, string>, later?: ReadonlySet<string>): string =>
-  s.replace(/\$\{(\w+)\}/g, (whole, k: string) => {
-    if (params[k] !== undefined) return params[k]!;
+/**
+ * `${name}` in a step's token replaced by its value; names in `later` are left for the run to fill (values a step
+ * sets). Per token, after the step is split: a value with spaces stays in its token (`fill id=name ${name}` with
+ * "John Doe" fills "John Doe"), and in a quoted token it is escaped, so its quotes and backslashes do not end it.
+ */
+export const substitute = (token: string, params: Record<string, string>, later?: ReadonlySet<string>): string =>
+  token.replace(/\$\{(\w+)\}/g, (whole, k: string) => {
+    const v = params[k];
+    if (v !== undefined) return token.startsWith('"') ? JSON.stringify(v).slice(1, -1) : v;
     if (later?.has(k)) return whole;
     throw new Error(`missing flow parameter \${${k}}`);
   });
@@ -164,7 +169,7 @@ export const parseFlow = (source: string, params: Record<string, string> = {}): 
   const set = new Set<string>();
   return lines.map(({raw, line}) => {
     try {
-      let [cmd = '', ...args] = tokenize(substitute(raw, params, set));
+      let [cmd = '', ...args] = tokenize(raw).map(t => substitute(t, params, set));
       const prefix = PLATFORM_PREFIX.exec(cmd)?.[1];
       if (prefix) [cmd = '', ...args] = args;
       const name = setsValue(raw.replace(/^\w+:\s+/, ''));
