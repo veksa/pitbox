@@ -14,6 +14,7 @@ import {gcVersions, markInUse, withBuildLock} from '../../util/cache.ts';
 import {run} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
 import {runnerSources, sourceHash, xcodeVersion} from '../apple/tools.ts';
+import {logShowLevel} from '../apple/unifiedLog.ts';
 
 export type MacAppConfig = {
   /** The app's bundle id: `com.example.app`. */
@@ -317,12 +318,9 @@ export class MacRunner {
     const pid = (await this.call<{pid?: number}>('pid').catch(() => ({pid: undefined}))).pid;
     const exe = this.cfg.path ? path.basename(this.cfg.path).replace(/\.app\/?$/, '') : undefined;
     const preds = [pid ? `processIdentifier == ${pid}` : exe ? `process == "${exe.replace(/"/g, '\\"')}"` : `subsystem == "${this.cfg.app}"`];
-    const level = opts.level?.toLowerCase();
-    const args = ['show', '--style', 'compact', '--last', opts.since ?? '5m'];
-    if (level === 'e' || level === 'error') preds.push('messageType >= error');
-    else if (level === 'w' || level === 'warn' || level === 'f' || level === 'fault') preds.push('messageType >= fault');
-    else if (level === 'd' || level === 'debug' || level === 'v') args.push('--debug', '--info');
-    else args.push('--info');
+    const level = logShowLevel(opts.level);
+    const args = ['show', '--style', 'compact', '--last', opts.since ?? '5m', ...level.flags];
+    if (level.predicate) preds.push(level.predicate);
     args.push('--predicate', preds.join(' AND '));
     const r = await run('log', args, {timeoutMs: 30_000});
     const body = r.stdout.split('\n').filter(l => !/^Timestamp\s+Ty/.test(l)).join('\n');

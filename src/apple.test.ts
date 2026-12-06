@@ -809,3 +809,14 @@ describe('simulator install and uninstall', () => {
     expect(formatResult('uninstall', {udid: 'AAA', uninstalled: 'com.example.app', absent: true})).toBe('com.example.app was not installed on AAA');
   });
 });
+
+describe('unified log levels', () => {
+  it('never shows fewer lines for a looser level: warn takes errors and faults, fault alone is stricter', async () => {
+    const {logShowLevel} = await import('./drivers/apple/unifiedLog.ts');
+    expect(logShowLevel('w')).toEqual({predicate: 'messageType >= error', flags: []});
+    expect(logShowLevel('e')).toEqual({predicate: 'messageType >= error', flags: []});
+    expect(logShowLevel('fault')).toEqual({predicate: 'messageType == fault', flags: []});
+    expect(logShowLevel('d').flags).toEqual(['--debug', '--info']);
+    expect(logShowLevel(undefined).flags).toEqual(['--info']);
+  });
+});

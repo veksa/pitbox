@@ -13,6 +13,7 @@ import {tailLines} from '../../util/text.ts';
 import {AppleError} from './error.ts';
 import {deviceError, isPhysical, PhysicalDevices, physicalUdid} from './physical.ts';
 import {defaultsArgs, writeSimPrefs, type SimPref} from './simPrefs.ts';
+import {logShowLevel} from './unifiedLog.ts';
 import {keepsOverrides, notDisabled, simSlimList, slimSimulator, storeDir, unslimSimulator, watchLinkOff, type SimSlimOptions} from './slim.ts';
 
 export type SimKind = 'phone' | 'foldable' | 'tablet' | 'tv' | 'xr' | 'watch';
@@ -711,11 +712,9 @@ export class AppleDriver {
       if (!exe) return [`(${opts.bundleId} is not installed)`];
       preds.push(`process == "${exe.replace(/"/g, '\\"')}"`);
     }
-    const level = opts.level?.toLowerCase();
-    if (level === 'e' || level === 'error') preds.push('messageType >= error');
-    else if (level === 'w' || level === 'warn' || level === 'f' || level === 'fault') preds.push('messageType >= fault');
-    else if (level === 'd' || level === 'debug' || level === 'v') args.push('--debug', '--info');
-    else args.push('--info');
+    const level = logShowLevel(opts.level);
+    if (level.predicate) preds.push(level.predicate);
+    args.push(...level.flags);
     if (preds.length) args.push('--predicate', preds.join(' AND '));
     const r = await this.simctl(args, {timeoutMs: 30_000});
     // The first line is the column header.
