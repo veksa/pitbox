@@ -556,6 +556,9 @@ export class DeviceUi {
         if ((same && !onlyGone(diff)) || Date.now() > end) break;
       }
       this.#phase('follow', t);
+    } else if (r.idle && !quietAtOnce && this.#runner.settlesByTrees && this.#reads.at(-1)?.snap === snap) {
+      // The runner's quiet answer compared two whole trees, frames and all, after the change: the screen stood still.
+      this.#sawStill(snap);
     }
     return {diff, idle: r.idle};
   }
