@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 4
+let runnerVersion = 5
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -889,6 +889,8 @@ final class Commands {
     if !text.isEmpty { Quiescence.waiting { field.typeText(text) } }
     var typed = count()
     if typed == held + text.count { return ["set": true] }
+    // tvOS has no touch to tap the field again with.
+    #if !os(tvOS)
     if held == 0 {
       // Tapped again first: the keys of a burst that landed nowhere went to a field that had not yet taken them.
       for settle in [0.5, 1.5] {
@@ -903,6 +905,7 @@ final class Commands {
         if typed == text.count { return ["set": true, "retyped": true] }
       }
     }
+    #endif
     #if os(iOS) || os(visionOS)
     if typed > held { Quiescence.waiting { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed - held)) } }
     let board = UIPasteboard.general
