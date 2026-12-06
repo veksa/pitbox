@@ -128,11 +128,11 @@ const fmtTiming = (t?: FlowTiming): string[] => {
   return [`  time: ${top(t.totals, 6)}`, ...(slow ? [`  slowest: ${slow}`] : [])];
 };
 
-export /** The most notes a flow's answer lists: a long flow's own notes would bury its result. */
+/** The most notes a flow's answer lists: a long flow's own notes would bury its result. */
 const FLOW_NOTES = 20;
 const capNotes = (notes: string[]): string[] => (notes.length > FLOW_NOTES ? [...notes.slice(0, FLOW_NOTES), `… ${notes.length - FLOW_NOTES} more notes`] : notes);
 
-const fmtFlow = (r: FlowResult): string => {
+export const fmtFlow = (r: FlowResult): string => {
   if (r.ok) return [`✓ flow passed: ${r.steps} steps in ${seconds(r.ms)}`, ...fmtTiming(r.timing), ...capNotes(r.notes)].join('\n');
   const f = r.failed!;
   return [
