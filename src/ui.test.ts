@@ -2729,3 +2729,78 @@ describe('a fill on a runner that types into the focused field', () => {
     expect(f.typed).toEqual([]);
   });
 });
+
+describe('the keyboard focus of a field that moves while it is typed into', () => {
+  // A form scrolls the field (or its submit button) above the keyboard as the keyboard comes up: the field holding
+  // the focus is the target where it is now, and a field that only took the target's old place is not.
+  const field = (b: UiNode['b'], id?: string): UiNode => ({p: -1, w: 0, c: 'TextField', b, ...(id ? {id} : {}), f: 'cfe'});
+  const probe = (focused: () => UiNode | undefined, relocate: () => UiNode | undefined) => {
+    const taps: UiNode[] = [];
+    return {taps, probe: {focused: async () => focused(), relocate: async () => relocate(), tap: async (n: UiNode) => void taps.push(n)}};
+  };
+
+  it('takes the same field scrolled to new bounds for the one that holds the focus', async () => {
+    const {holdsFocus} = await import('./ui/focus.ts');
+    expect(holdsFocus(field([0, 420, 400, 470], 'auth-email'), field([0, 700, 400, 750], 'auth-email'))).toBe(true);
+  });
+
+  it('never takes another field at the target\'s old bounds for the one that holds the focus', async () => {
+    const {holdsFocus} = await import('./ui/focus.ts');
+    expect(holdsFocus(field([0, 700, 400, 750], 'auth-password'), field([0, 700, 400, 750], 'auth-email'))).toBe(false);
+    expect(holdsFocus(field([0, 700, 400, 750]), field([0, 700, 400, 750], 'auth-email'))).toBe(false);
+  });
+
+  it('types into a field with an id that scrolled between the tap and the keys, with no second tap', async () => {
+    const {awaitFocus} = await import('./ui/focus.ts');
+    const moved = field([0, 420, 400, 470], 'auth-email');
+    const p = probe(() => moved, () => moved);
+    const r = await awaitFocus('id=auth-email', field([0, 700, 400, 750], 'auth-email'), p.probe, true);
+    expect(r).toEqual({node: moved, retapped: false});
+    expect(p.taps).toEqual([]);
+  });
+
+  it('types into a field without an id that scrolled, once its selector finds it at its new bounds', async () => {
+    const {awaitFocus} = await import('./ui/focus.ts');
+    const moved = field([0, 420, 400, 470]);
+    const p = probe(() => moved, () => moved);
+    const r = await awaitFocus('label=Email', field([0, 700, 400, 750]), p.probe, true);
+    expect(r).toEqual({node: moved, retapped: false});
+    expect(p.taps).toEqual([]);
+  });
+
+  it('refuses to type when another field took the focus at the target\'s old bounds', async () => {
+    const {awaitFocus} = await import('./ui/focus.ts');
+    const other = field([0, 700, 400, 750], 'auth-password');
+    const p = probe(() => other, () => field([0, 420, 400, 470], 'auth-email'));
+    await expect(awaitFocus('id=auth-email', field([0, 700, 400, 750], 'auth-email'), p.probe, true)).rejects.toThrow(/"id=auth-email" did not take the keyboard focus after two taps: TextField #auth-password holds it — nothing typed/);
+    expect(p.taps).toHaveLength(1);
+  }, 10_000);
+
+  it('fills a field that the form scrolls up as the keyboard comes, typing once into it', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const typed: string[] = [];
+    let tapped = false;
+    let value: string | undefined;
+    const now = (): UiNode => ({...field(tapped ? [0, 420, 400, 470] : [0, 700, 400, 750], 'auth-email'), ...(value ? {t: value} : {})});
+    const runner = {
+      waitsForFocus: true,
+      typesIntoFocus: true,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') tapped = true;
+        if (cmd === 'focus') return tapped ? {input: now()} : {};
+        if (cmd === 'text') {
+          typed.push(`${now().id} ${String(args.text)} at ${JSON.stringify(args.bounds)}`);
+          value = String(args.text);
+          return {set: true};
+        }
+        if (cmd === 'tree') return {windows: [{type: 'app', title: '', pkg: 'com.example.app'}], nodes: [now()]};
+        if (cmd === 'info') return {width: 400, height: 900};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const r = await new DeviceUi(runner as never).fill('id=auth-email', 'user@example.test');
+    expect(typed).toEqual(['auth-email user@example.test at [0,420,400,470]']);
+    expect(r.note ?? '').not.toMatch(/tapped again/);
+  });
+});

@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 6
+let runnerVersion = 7
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -822,17 +822,20 @@ final class Commands {
     if !(req["append"] as? Bool ?? false) { try clear(field) }
     let before = req["append"] as? Bool ?? false ? ((field.value as? String) ?? "") : ""
     // `field` can be the query for the focused element, which types into whichever field holds the focus when the
-    // keys go: a retype first checks that the focus is still on this field.
-    let frame = field.frame
+    // keys go: a retype first checks that the focus is still on this field — by what the field is, not where it is,
+    // as a form scrolled to show the field above the keyboard moves it while it is typed into.
     let (a, _) = front(req)
+    let mark = FieldMark(try field.snapshot())
     if field.elementType == .secureTextField {
-      return try secureText(field, text, held: before == (field.placeholderValue ?? "") ? 0 : before.count, frame: frame, in: a)
+      return try secureText(field, text, held: before == (field.placeholderValue ?? "") ? 0 : before.count, mark: mark, in: a)
     }
     if !text.isEmpty { Quiescence.waiting { field.typeText(text) } }
     // A controlled React Native input re-renders between keystrokes and can drop one that XCUITest typed
-    // meanwhile. Checked, and typed again key by key when the field does not hold what was typed.
+    // meanwhile. Checked, and typed again key by key when the field does not hold what was typed. A part of the
+    // text is in the field by then: the retype is not given up for a focus that moved, the field is tapped where it
+    // is now to take the focus back first.
     if let got = field.value as? String, got != before + text {
-      try focusHeld(frame, in: a, timeout: 1)
+      try regain(mark, in: a)
       try clear(field)
       for ch in before + text {
         Quiescence.waiting { field.typeText(String(ch)) }
@@ -843,25 +846,92 @@ final class Commands {
     return ["set": true]
   }
 
-  /// Waits up to `timeout` for the field at `frame` to hold the keyboard focus, and fails naming the element that
-  /// holds it otherwise: keys typed then would go to that element.
-  private func focusHeld(_ frame: CGRect, in a: XCUIApplication, timeout: TimeInterval) throws {
+  /// What a field is, to tell it from another field while the form under it moves (scrolled to show the field or a
+  /// button above the keyboard): its type and id; without an id its label, placeholder, width and left edge, and only
+  /// when no other field on the screen looks the same; its frame as the last resort.
+  struct FieldMark {
+    let type: XCUIElement.ElementType
+    let id: String
+    let label: String
+    let placeholder: String
+    let frame: CGRect
+
+    init(_ s: XCUIElementSnapshot) {
+      type = s.elementType
+      id = s.identifier
+      label = s.label
+      placeholder = s.placeholderValue ?? ""
+      frame = s.frame
+    }
+
+    /// Whether `s` could be the field by everything but its place: a field scrolled up or down keeps its width and left
+    /// edge, and grows taller only as a multi-line field takes lines.
+    func alike(_ s: XCUIElementSnapshot) -> Bool {
+      guard s.elementType == type, s.identifier == id else { return false }
+      if !id.isEmpty { return true }
+      return s.label == label && (s.placeholderValue ?? "") == placeholder && abs(s.frame.width - frame.width) < 2 && abs(s.frame.minX - frame.minX) < 2
+    }
+  }
+
+  /// The fields on the screen that could be the marked one by everything but their place (`FieldMark.alike`).
+  private func fields(like mark: FieldMark, in a: XCUIApplication) -> [XCUIElementSnapshot] {
+    guard let root = try? a.snapshot() else { return [] }
+    var out: [XCUIElementSnapshot] = []
+    func visit(_ n: XCUIElementSnapshot) {
+      if Self.editable.contains(n.elementType), mark.alike(n) { out.append(n) }
+      n.children.forEach(visit)
+    }
+    visit(root)
+    return out
+  }
+
+  /// Whether `s`, the element holding the keyboard focus, is the marked field: the same id; without one, the only field
+  /// on the screen alike; the same frame and type when nothing else tells them apart.
+  private func isField(_ s: XCUIElementSnapshot, _ mark: FieldMark, in a: XCUIApplication) -> Bool {
+    if mark.alike(s) { return !mark.id.isEmpty || Self.same(s.frame, mark.frame) || fields(like: mark, in: a).count == 1 }
+    return mark.id.isEmpty && s.identifier.isEmpty && s.elementType == mark.type && Self.same(s.frame, mark.frame)
+  }
+
+  /// Where the marked field is now (it moves when the form scrolls), or nil when it cannot be told apart.
+  private func locate(_ mark: FieldMark, in a: XCUIApplication) -> CGRect? {
+    let found = fields(like: mark, in: a)
+    if !mark.id.isEmpty || found.count == 1 { return found.first?.frame }
+    return found.first { Self.same($0.frame, mark.frame) }?.frame
+  }
+
+  /// Waits up to `timeout` for the marked field to hold the keyboard focus: nil once it does, else what holds it (a
+  /// nil inside when nothing does).
+  private func awaitFocus(_ mark: FieldMark, in a: XCUIApplication, timeout: TimeInterval) -> XCUIElementSnapshot?? {
+    let focused = a.descendants(matching: .any).element(matching: NSPredicate(format: "hasKeyboardFocus == true"))
+    let end = Date().addingTimeInterval(timeout)
+    var holder: XCUIElementSnapshot?
+    while true {
+      holder = focused.exists ? try? focused.snapshot() : nil
+      if let h = holder, isField(h, mark, in: a) { return nil }
+      if Date() >= end { break }
+      Thread.sleep(forTimeInterval: 0.05)
+    }
+    return .some(holder)
+  }
+
+  /// Makes sure the keys about to be typed go to the marked field: waits for it to hold the keyboard focus, taps it
+  /// where it is now when another element (or none) holds it, and fails naming the holder when the focus still does
+  /// not come — nothing more is typed then, the keys would go there.
+  private func regain(_ mark: FieldMark, in a: XCUIApplication) throws {
     #if !os(iOS)
     // Only iOS types into the focus query: visionOS reports no keyboard focus (the field there is the element found
     // by its bounds), and tvOS types through its own fullscreen keyboard.
     return
     #else
-    let focused = a.descendants(matching: .any).element(matching: NSPredicate(format: "hasKeyboardFocus == true"))
-    let end = Date().addingTimeInterval(timeout)
-    while true {
-      if focused.exists, Self.same(focused.frame, frame) { return }
-      if Date() >= end { break }
-      Thread.sleep(forTimeInterval: 0.05)
+    guard var holder = awaitFocus(mark, in: a, timeout: 1) else { return }
+    if let f = locate(mark, in: a) {
+      a.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).tap()
+      guard let still = awaitFocus(mark, in: a, timeout: 1.5) else { return }
+      holder = still
     }
-    guard focused.exists else { throw RunnerError("no field holds the keyboard focus to type into again: nothing typed") }
-    let d = describe(focused)
-    let name = [d["c"] as? String, (d["id"] as? String).map { "#\($0)" }, (d["t"] as? String).map { "\"\($0)\"" }].compactMap { $0 }.joined(separator: " ")
-    throw RunnerError("the keyboard focus left the field for \(name) before it was typed into again: nothing typed")
+    guard let h = holder else { throw RunnerError("no field holds the keyboard focus to type into again, and a tap on the field did not give it the focus: typing stopped, the field may hold a part of the text") }
+    let name = [Self.typeNames[h.elementType] ?? "Other", h.identifier.isEmpty ? nil : "#\(h.identifier)", h.label.isEmpty ? nil : "\"\(h.label)\""].compactMap { $0 }.joined(separator: " ")
+    throw RunnerError("the keyboard focus left the field for \(name), and a tap on the field did not bring it back: typing stopped, nothing typed there, the field may hold a part of the text")
     #endif
   }
 
@@ -907,7 +977,7 @@ final class Commands {
   /// the text arrives, or none — and a delete there empties the whole field, as iOS does for a secure field. A fill
   /// into an empty field is therefore typed again key by key from an empty field before the paste is tried: on the
   /// simulator the paste does not reach a secure field at all, so it alone would leave the field empty.
-  private func secureText(_ field: XCUIElement, _ text: String, held: Int, frame: CGRect, in a: XCUIApplication) throws -> [String: Any] {
+  private func secureText(_ field: XCUIElement, _ text: String, held: Int, mark: FieldMark, in a: XCUIApplication) throws -> [String: Any] {
     // An empty field reports its placeholder as its value.
     let count = { () -> Int in
       let value = (field.value as? String) ?? ""
@@ -920,14 +990,15 @@ final class Commands {
     #if !os(tvOS)
     if held == 0 {
       // Tapped again first: the keys of a burst that landed nowhere went to a field that had not yet taken them. The
-      // tap goes to the field's frame, not to `field`, which can be the query for the focused element; the keys go
-      // only once the focus is back on the field, never to another one.
+      // tap goes to where the field is now, not to `field`, which can be the query for the focused element; the keys
+      // go only once the focus is back on the field, never to another one.
       for settle in [0.5, 1.5] {
-        try focusHeld(frame, in: a, timeout: 1)
+        try regain(mark, in: a)
         try clear(field)
+        let frame = locate(mark, in: a) ?? mark.frame
         a.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
         Thread.sleep(forTimeInterval: settle)
-        try focusHeld(frame, in: a, timeout: 1.5)
+        try regain(mark, in: a)
         for ch in text {
           Quiescence.waiting { field.typeText(String(ch)) }
           Thread.sleep(forTimeInterval: 0.05)

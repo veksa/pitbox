@@ -22,8 +22,16 @@ export type FocusProbe = {
 
 const sameBox = (a: UiNode['b'], b: UiNode['b']) => a.every((v, i) => Math.abs(v - b[i]!) <= 1);
 
-/** Whether the focused node is the target: the same id, or the same bounds. */
-export const holdsFocus = (focused: UiNode | undefined, node: UiNode): boolean => !!focused && ((!!node.id && focused.id === node.id) || sameBox(focused.b, node.b));
+/**
+ * Whether the focused node is the target. An id tells: the same one is the target wherever it is now (a form scrolls a
+ * field above the keyboard while it is typed into), another one never is. Without ids, the same kind of field at the
+ * same bounds; a target moved since is found again by its selector (`awaitFocus`).
+ */
+export const holdsFocus = (focused: UiNode | undefined, node: UiNode): boolean => {
+  if (!focused) return false;
+  if (node.id || focused.id) return focused.id === node.id;
+  return focused.c === node.c && sameBox(focused.b, node.b);
+};
 
 const line = (n: UiNode) => [n.c, n.id && `#${n.id}`, n.t && JSON.stringify(n.t)].filter(Boolean).join(' ');
 
@@ -39,7 +47,8 @@ export const awaitFocus = async (selector: string, node: UiNode, probe: FocusPro
     let focused: UiNode | undefined;
     for (;;) {
       focused = await probe.focused();
-      if (holdsFocus(focused, target)) return {held: true, focused, node: target};
+      // Answered where the focused field is now: a form scrolled under it since the tap moved it.
+      if (focused && holdsFocus(focused, target)) return {held: true, focused, node: {...target, b: focused.b}};
       if (Date.now() >= end) break;
       await new Promise(r => setTimeout(r, FOCUS_LOOK_MS));
     }

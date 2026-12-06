@@ -382,21 +382,35 @@ describe('the apple runner tree', () => {
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
     const secure = swift.slice(swift.indexOf('private func secureText('), swift.indexOf('#if os(iOS) || os(visionOS)', swift.indexOf('private func secureText(')));
     expect(secure).toMatch(/if held == 0 \{/);
-    // Tapped at the field's frame, not through `field`, which can be the query for the focused element (the field
-    // focused before), and typed into only once the focus is back on the field.
-    expect(secure).toMatch(/try clear\(field\)\s+a\.coordinate\(withNormalizedOffset: \.zero\)\.withOffset\(CGVector\(dx: frame\.midX, dy: frame\.midY\)\)\.tap\(\)/);
+    // Tapped where the field is now (a form scrolled under it moves it), not through `field`, which can be the query
+    // for the focused element (the field focused before), and typed into only once the focus is back on the field.
+    expect(secure).toMatch(/try clear\(field\)\s+let frame = locate\(mark, in: a\) \?\? mark\.frame\s+a\.coordinate\(withNormalizedOffset: \.zero\)\.withOffset\(CGVector\(dx: frame\.midX, dy: frame\.midY\)\)\.tap\(\)/);
     expect(secure).not.toMatch(/field\.tap\(\)/);
-    expect(secure).toMatch(/try focusHeld\(frame, in: a, timeout: [\d.]+\)\s+for ch in text \{\s+Quiescence\.waiting \{ field\.typeText\(String\(ch\)\) \}/);
+    expect(secure).toMatch(/try regain\(mark, in: a\)\s+for ch in text \{\s+Quiescence\.waiting \{ field\.typeText\(String\(ch\)\) \}/);
     expect(secure).toMatch(/return \["set": true, "retyped": true\]/);
   });
 
-  it('types a dropped fill again only while the focus is still on its field', () => {
+  it('types a dropped fill again only while the focus is on its field, taking the focus back rather than giving up', () => {
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
-    const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('private func focusHeld('));
-    expect(type).toMatch(/got != before \+ text \{\s+try focusHeld\(frame, in: a, timeout: [\d.]+\)\s+try clear\(field\)/);
-    const held = swift.slice(swift.indexOf('private func focusHeld('), swift.indexOf('private func shown('));
-    expect(held).toMatch(/Self\.same\(focused\.frame, frame\)/);
-    expect(held).toMatch(/throw RunnerError\("the keyboard focus left the field for/);
+    const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('struct FieldMark {'));
+    expect(type).toMatch(/let mark = FieldMark\(try field\.snapshot\(\)\)/);
+    expect(type).toMatch(/got != before \+ text \{\s+try regain\(mark, in: a\)\s+try clear\(field\)/);
+    // A part of the text is in the field when the retype starts: the field is tapped where it is now before any
+    // failure, and the failure does not claim that nothing was typed.
+    const regain = swift.slice(swift.indexOf('private func regain('), swift.indexOf('private func shown('));
+    expect(regain).toMatch(/if let f = locate\(mark, in: a\) \{\s+a\.coordinate\(withNormalizedOffset: \.zero\)\.withOffset\(CGVector\(dx: f\.midX, dy: f\.midY\)\)\.tap\(\)/);
+    expect(regain).toMatch(/throw RunnerError\("the keyboard focus left the field for .*the field may hold a part of the text"\)/);
+    expect(regain).not.toMatch(/nothing typed"/);
+  });
+
+  it('tells the focused field by what it is, not by where it was, as a form scrolls it while it is typed into', () => {
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const mark = swift.slice(swift.indexOf('struct FieldMark {'), swift.indexOf('private func awaitFocus('));
+    // An id decides alone; without one the field's place is not compared up and down, and its frame decides only
+    // when no other field on the screen looks the same.
+    expect(mark).toMatch(/guard s\.elementType == type, s\.identifier == id else \{ return false \}\s+if !id\.isEmpty \{ return true \}/);
+    expect(mark).not.toMatch(/minY|maxY|midY/);
+    expect(mark).toMatch(/if mark\.alike\(s\) \{ return !mark\.id\.isEmpty \|\| Self\.same\(s\.frame, mark\.frame\) \|\| fields\(like: mark, in: a\)\.count == 1 \}/);
   });
 });
 

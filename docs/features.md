@@ -104,7 +104,9 @@ compact text.
   fill or a type after a press types only once its field holds the keyboard focus (a tap moves it a moment after it
   returns, and keys typed before go to the field focused before); a field a fill's tap left without focus is tapped
   once more, and the fill fails naming the field that holds the focus rather than typing there; a field that
-  dropped typed keys is typed again key by key, both said in the note; React Native's
+  dropped typed keys is typed again key by key, both said in the note — the field is told by its id (without one,
+  by its label and placeholder), not by where it is, as a form scrolls it above the keyboard while it is typed into,
+  and a retype whose field lost the focus taps it where it is now before giving up; React Native's
   warnings toast is kept away in apps on pitbox's dev server and closed elsewhere when it covers the target.
 - **Fast on busy screens** — taps on a screen with a playing video take milliseconds (the platform's
   wait-for-animations is skipped). On iOS the runner skips XCUITest's wait for the app around every event and
