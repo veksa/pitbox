@@ -98,9 +98,12 @@ compact text.
   of it, such as a banner over a large title, is pressed); a
   tap that only closed the keyboard (a list that spends the first tap on it; on iOS the scroller and its scroll
   indicator moving as the keyboard's inset goes still count as only the keyboard) is pressed again where the target is
-  now; a target still moving when it is read (a banner springing in, a toast sliding down) is read again until its
-  frame is where the read before had it, within 2 points, before a press, long press, double tap, a fill's tap, a
-  `touch down` or a mouse right-click or hover goes to it — a still target costs one more read — and one that is still
+  now; a target still moving when it is read (a banner springing in, a toast sliding down) is read again until three
+  separate reads over a quarter second have its frame in one place — within an eighth of its smaller side, 2 points at
+  least; a read the runner answers from the tree it read just before is not a separate one, and two reads either side
+  of a spring's turning point agree while it still swings — before a press, long press, double tap, a fill's tap, a
+  `touch down` or a mouse right-click or hover goes to it. The reads of the step before count, so a target already seen
+  standing still costs nothing more, and one seen for the first time about a quarter second; one that is still
   moving after 1.5 s is pressed where it was last seen, with a note saying so (`press x,y` goes where it is told);
   with the keyboard up a tap waits for its target to stand still (a form lifting its submit above the keyboard
   a moment after a field changed moves it under the finger), so no press is sent twice to make up for a miss; a

@@ -10,6 +10,7 @@ import type {AppEvent} from '../drivers/android/events.ts';
 import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
+import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
 import {backButton, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /**
@@ -51,10 +52,12 @@ const ALERT_GONE_MS = 1000;
 /** Between two looks at a system alert's button before it is tapped, and how long it may take to stand still. */
 const ALERT_LOOK_MS = 150;
 const ALERT_STILL_MS = 2000;
-/** How far a target's frame may move between two reads and still count as standing still (points on iOS, pixels on Android). */
-const STEADY_PX = 2;
 /** How long a gesture waits for its target to stop moving (a banner springing in) before it goes where the target last was. */
 const STEADY_MS = 1500;
+/** Between two reads of a target that may still be moving: STEADY_READS of them span STEADY_SPAN_MS. */
+const STEADY_LOOK_MS = Math.max(FRESH_MS, Math.ceil(STEADY_SPAN_MS / (STEADY_READS - 1)));
+/** How many of the last reads of the screen are kept for telling whether a target stands still. */
+const READS_KEPT = 12;
 
 /** The same lines, each with its node where it was: a screen that has stopped moving. */
 const sameScreen = (a: Snapshot, b: Snapshot) =>
@@ -166,6 +169,8 @@ const aim = (n?: UiNode, snap?: Snapshot) => (n ? {ident: n.id, label: n.t ?? n.
 export class DeviceUi {
   readonly #runner: UiRunner;
   last?: Snapshot;
+  /** The last reads of the screen, oldest first, with when each was sent and answered: what `#steady` looks back on. */
+  #reads: {sent: number; answered: number; snap: Snapshot}[] = [];
   #size?: {width: number; height: number};
   /** When the content was last scrolled (a swipe, a scroll until, a press that scrolled its target in). */
   #scrolledAt = 0;
@@ -330,7 +335,9 @@ export class DeviceUi {
   }
 
   async snapshot(opts: {system?: boolean; bounds?: boolean} = {}): Promise<Snapshot> {
+    let sent = 0;
     const read = async () => {
+      sent = Date.now();
       const [tree, size] = await Promise.all([this.#call<{windows: UiWindow[]; nodes: UiNode[]; size?: [number, number]}>('tree'), this.size()]);
       // A runner whose screen changes shape between calls (a Mac app's window) says its size with the tree.
       if (tree.size) this.#size = {width: tree.size[0], height: tree.size[1]};
@@ -360,6 +367,8 @@ export class DeviceUi {
     if (snap.windows.some(w => w.type === 'ime')) this.#keyboards = true;
     if (this.#runner.app && snap.windows[0]?.pkg === this.#runner.app) this.#appSeen = true;
     this.last = snap;
+    this.#reads.push({sent, answered: Date.now(), snap});
+    if (this.#reads.length > READS_KEPT) this.#reads.shift();
     return this.last;
   }
 
@@ -525,11 +534,9 @@ export class DeviceUi {
   /**
    * Resolves against the last snapshot for refs, against a fresh one for everything else. With `scroll`, a target
    * not on screen is looked for in the screen's list (`#scrollToFind`); `found` then says how it was brought in.
-   * `steadied` when the target was already seen standing still on the way (no need for `#steady`).
    */
-  async #target(selector: string, opts: {scroll?: boolean} = {}): Promise<{snap: Snapshot; target: Target; found?: string; steadied?: boolean}> {
+  async #target(selector: string, opts: {scroll?: boolean} = {}): Promise<{snap: Snapshot; target: Target; found?: string}> {
     this.#asked = selector.trim();
-    let steadied = false;
     const ref = /^@e\d+$/.test(selector.trim());
     let snap = ref && this.last ? this.last : await this.snapshot();
     // Right after text went in, the keyboard can show up a moment after the screen looked settled; a tap taken
@@ -579,7 +586,7 @@ export class DeviceUi {
           if (!opts.scroll || /^\d+,\d+$/.test(selector.trim())) throw e;
           const found = await this.#scrollToFind(selector, snap);
           if (!found.target) throw new Error(found.error ?? (e as Error).message);
-          return {snap: found.snap, target: found.target, found: found.how, steadied: true};
+          return {snap: found.snap, target: found.target, found: found.how};
         }
         if (target) {
           await this.#call('idle', {quiet: QUIET_MS, timeout: 1000}, 6000);
@@ -592,7 +599,6 @@ export class DeviceUi {
             if (same || Date.now() > still) break;
           }
           target = resolveTarget(snap, selector);
-          steadied = true;
         }
       }
     }
@@ -607,7 +613,6 @@ export class DeviceUi {
     // lifts above it is tapped where it ends up instead of closing the keyboard for it.
     if (covered && target && !ref) {
       ({snap, still} = await this.#keyboardStill(snap, selector));
-      steadied = still;
       try {
         target = resolveTarget(snap, selector, QUIET);
       } catch {
@@ -625,7 +630,6 @@ export class DeviceUi {
         await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
         snap = await this.#untilStill(await this.snapshot());
         still = false;
-        steadied = true;
         try {
           target = resolveTarget(snap, selector, QUIET);
         } catch {
@@ -637,8 +641,6 @@ export class DeviceUi {
     if (covered || !target) {
       snap = await this.#hideKeyboard(selector, still ? snap : undefined);
       target = resolveTarget(snap, selector);
-      // The layout moves back down as the keyboard goes.
-      steadied = false;
     }
     // React Native's warnings toast over the target (a tab bar under it): closed with its own dismiss button, as a
     // person would, and the target found again. A target that is part of the toast is left alone.
@@ -658,10 +660,9 @@ export class DeviceUi {
           snap = await this.snapshot();
         }
         target = resolveTarget(snap, selector);
-        steadied = false;
       }
     }
-    return {snap, target, steadied};
+    return {snap, target};
   }
 
   /**
@@ -737,14 +738,14 @@ export class DeviceUi {
       this.#scrolledAt = 0;
       await this.#untilStill(this.last ?? (await this.snapshot()));
     }
-    let {snap, target, found, steadied} = await this.#target(selector, {scroll: true});
+    let {snap, target, found} = await this.#target(selector, {scroll: true});
     const isRef = /^@e\d+$/.test(selector.trim());
     // A target still moving (a banner springing in) is read again until it stands still, so the tap lands where it
     // is and not where the snapshot caught it on the way. A system alert's button and a tap with the keyboard up wait
-    // for the screen to stand still further down; a target already seen still costs nothing.
+    // for the screen to stand still further down; a target the reads just before already saw still costs nothing.
     const stillLater = kind === 'tap' && !isRef && !!target.node && (inSystemAlert(snap, target.node) || dialogButton(target.node) || snap.windows.some(w => w.type === 'ime'));
     let moving = false;
-    if (!steadied && !stillLater) ({snap, target, moving} = await this.#steady(selector, snap, target));
+    if (!stillLater) ({snap, target, moving} = await this.#steady(selector, snap, target));
     const area = await this.#tapArea();
     let at: {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true; edge?: true} = target.index !== undefined ? tapPoint(snap, target.index, area) : target;
     const hidden = () => !!at.coveredBy && at.x === target.x && at.y === target.y;
@@ -906,33 +907,38 @@ export class DeviceUi {
   }
 
   /**
-   * The target read again until its frame is where the read before had it (within STEADY_PX), or for STEADY_MS at
-   * most: the screen and the target to aim at. A control still animating in (a banner on a spring, a toast sliding
-   * down) is read from a snapshot taken mid-way and has moved by the time the gesture lands; a target that stands
-   * still costs one read. `moving` when it never stood still: the gesture goes where it was last seen. A target gone
-   * meanwhile leaves the screen and the target as they were.
+   * The target read again until it stands still (`standsStill`: three separate reads running over a quarter second
+   * agree on its frame), or for STEADY_MS at most: the screen and the target to aim at. A control still animating in
+   * (a banner on a spring, a toast sliding down) is read from a snapshot taken mid-way and has moved by the time the
+   * gesture lands. The reads just before count, so a target the last action's settle or a wait already saw standing
+   * still costs nothing more. `moving` when it never stood still: the gesture goes where it was last seen. A target
+   * gone meanwhile leaves the screen and the target as they were.
    */
   async #steady(selector: string, snap: Snapshot, target: Target): Promise<{snap: Snapshot; target: Target; moving: boolean}> {
     if (target.index === undefined || !target.node) return {snap, target, moving: false};
     // A ref names a node of one snapshot: found again in the next by a selector that does not change between reads.
     const steady = /^@e\d+$/.test(selector.trim()) ? selectorFor(snap, target.index) : selector;
-    const end = Date.now() + STEADY_MS;
-    for (let first = true; ; first = false) {
-      if (!first) await new Promise(r => setTimeout(r, LOOK_MS));
-      const next = await this.snapshot();
-      let found: Target | undefined;
+    const find = (s: Snapshot) => {
       try {
-        found = resolveTarget(next, steady, QUIET);
+        const t = resolveTarget(s, steady, QUIET);
+        return t.node && t.index !== undefined ? t : undefined;
       } catch {
-        found = undefined;
+        return undefined;
       }
-      if (!found?.node || found.index === undefined) return {snap, target, moving: false};
-      const was = target.node!.b;
-      const same = found.node.b.every((v, i) => Math.abs(v - was[i]!) <= STEADY_PX);
+    };
+    const looks = (): Look[] => this.#reads.map(r => ({sent: r.sent, answered: r.answered, b: find(r.snap)?.node?.b}));
+    const end = Date.now() + STEADY_MS;
+    for (;;) {
+      if (this.#reads.at(-1)?.snap === snap && standsStill(looks(), Date.now())) return {snap, target, moving: false};
+      if (Date.now() > end) return {snap, target, moving: true};
+      // Past the runner's cache of its last tree, so the next read is a look of its own; spaced so the fewest reads
+      // span the time a target must stand still.
+      await new Promise(r => setTimeout(r, STEADY_LOOK_MS));
+      const next = await this.snapshot();
+      const found = find(next);
+      if (!found) return {snap, target, moving: false};
       snap = next;
       target = found;
-      if (same) return {snap, target, moving: false};
-      if (Date.now() > end) return {snap, target, moving: true};
     }
   }
 
@@ -952,7 +958,7 @@ export class DeviceUi {
     const t0 = this.#begin();
     await this.#hooks.beforePointer?.();
     const t = await this.#target(selector);
-    const {snap, target, moving} = t.steadied ? {...t, moving: false} : await this.#steady(selector, t.snap, t.target);
+    const {snap, target, moving} = await this.#steady(selector, t.snap, t.target);
     this.#front(snap);
     await this.#call('tap', {x: target.x, y: target.y});
     if (!this.#runner.waitsForFocus) await this.#call('idle', {quiet: 150, timeout: 1000}, 6000);
@@ -1131,7 +1137,7 @@ export class DeviceUi {
     let note: string | undefined;
     if (selector) {
       const r = await this.#target(selector);
-      const {snap, target, moving} = r.steadied ? {...r, moving: false} : await this.#steady(selector, r.snap, r.target);
+      const {snap, target, moving} = await this.#steady(selector, r.snap, r.target);
       if (moving) note = `the target was still moving after ${STEADY_MS / 1000} s: aimed where it was last seen`;
       x = target.x;
       y = target.y;
@@ -1206,6 +1212,7 @@ export class DeviceUi {
   screenChanged() {
     this.#size = undefined;
     this.last = undefined;
+    this.#reads = [];
   }
 
   async swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string} = {}): Promise<ActResult> {
@@ -1288,7 +1295,7 @@ export class DeviceUi {
       if (!selector) throw new Error(`touch ${phase} needs a target`);
       const r = await this.#target(selector);
       // Where a finger goes down first: a target still moving is waited for, as a press waits for it.
-      const at = phase === 'down' && !r.steadied ? await this.#steady(selector, r.snap, r.target) : {...r, moving: false};
+      const at = phase === 'down' ? await this.#steady(selector, r.snap, r.target) : {...r, moving: false};
       if (at.moving) note = `the target was still moving after ${STEADY_MS / 1000} s: touched where it was last seen`;
       x = at.target.x;
       y = at.target.y;

@@ -1491,16 +1491,84 @@ describe('a target still moving when it is pressed', () => {
     expect(f.taps[0]).toBe('tap 201,100');
   });
 
-  it('costs a target standing still one more read and no wait', async () => {
+  it('costs a target standing still on the first look two more reads, a quarter second apart', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const b = springing(() => 100);
     const t0 = Date.now();
     await new DeviceUi(b.runner as never).press('id=push-banner');
     expect(b.taps).toEqual(['tap 201,100']);
-    // One read to find it, one to see it where it was.
-    expect(b.reads()).toBe(2);
+    // One read to find it, two more to see it stay where it was.
+    expect(b.reads()).toBe(3);
     expect(Date.now() - t0).toBeLessThan(1000);
   });
+
+  it('costs a target the reads just before saw standing still nothing more than the read that finds it', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const b = springing(() => 100);
+    const ui = new DeviceUi(b.runner as never);
+    // The last action's settle looked at the screen over a quarter second.
+    for (let i = 0; i < 3; i++) {
+      if (i) await new Promise(r => setTimeout(r, 130));
+      await ui.snapshot();
+    }
+    await ui.press('id=push-banner');
+    expect(b.taps).toEqual(['tap 201,100']);
+    expect(b.reads()).toBe(4);
+  });
+
+  it('is not taken for standing still where two reads either side of a turning point agree', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    // Swinging past its rest to 320 and back up before it settles at 100.
+    const swing = [300, 320, 320, 250, 150, 100];
+    const b = springing(k => swing[Math.min(k, swing.length - 1)]!);
+    await new DeviceUi(b.runner as never).press('id=push-banner');
+    expect(b.taps).toEqual(['tap 201,100']);
+  });
+
+  it('lands inside a banner springing in on a runner that answers a read within 50 ms of the last from its cache', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    // What a device showed: the banner drops in from above the screen (top edge -874), swings past its rest (55) to
+    // about 320, back up to the top edge and settles in about a second and a half; each read takes 70 ms, and one sent
+    // within 50 ms of the last answer gets that same tree back.
+    const shown = Date.now();
+    const top = (t: number) => {
+      const s = (t - shown) / 1000;
+      const zeta = 0.37;
+      const omega = 8.45;
+      const wd = omega * Math.sqrt(1 - zeta * zeta);
+      return 55 + (-874 - 55) * Math.exp(-zeta * omega * s) * (Math.cos(wd * s) + ((zeta * omega) / wd) * Math.sin(wd * s));
+    };
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    let cached: {at: number; answer: unknown} | undefined;
+    const taps: {x: number; y: number; top: number}[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') taps.push({x: Number(args.x), y: Number(args.y), top: top(Date.now())});
+        if (cmd === 'tree') {
+          const now = Date.now();
+          if (cached && now - cached.at <= 50) return cached.answer;
+          const y = Math.round(top(now));
+          const nodes = y + 89 > 0 ? [{p: -1, w: 0, c: 'Button', b: [12, y, 378, y + 89], id: 'push-banner', t: 'Run finished', f: 'c'}] : [];
+          await new Promise(r => setTimeout(r, 70));
+          cached = {at: Date.now(), answer: {windows: app, nodes}};
+          return cached.answer;
+        }
+        if (cmd === 'info') return {width: 390, height: 844, platform: 'ios'};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never);
+    await ui.wait('id=push-banner', {timeoutMs: 5000});
+    await ui.press('id=push-banner');
+    expect(taps).toHaveLength(1);
+    const tap = taps[0]!;
+    // Once it has come to rest, not on its way past (a tap there lands on what is under it a moment later), and inside
+    // it where it was when the finger came down.
+    expect(Math.abs(tap.top - 55)).toBeLessThan(12);
+    expect(tap.y).toBeGreaterThan(tap.top);
+    expect(tap.y).toBeLessThan(tap.top + 89);
+  }, 15_000);
 
   it('is tapped where it was last seen when it never stands still, and the note says so', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
