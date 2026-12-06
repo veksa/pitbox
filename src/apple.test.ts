@@ -896,3 +896,10 @@ describe('the probe in an app', () => {
     }
   });
 });
+
+describe('the probe by platform', () => {
+  it('goes into iOS and visionOS apps, never tvOS (slower than trees) or watchOS (blind to a push) ones', async () => {
+    const {PROBE_PLATFORM} = await import('./drivers/apple/driver.ts');
+    expect(PROBE_PLATFORM).toEqual({phone: 'ios', tablet: 'ios', foldable: 'ios', tv: undefined, watch: undefined, xr: 'visionos'});
+  });
+});

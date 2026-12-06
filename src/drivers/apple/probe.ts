@@ -1,8 +1,8 @@
-// The probe pitbox loads into an app it launches on an iOS simulator (runners/apple/Probe): the app itself says
-// whether it is still moving — animations that end, a view controller transition, a main thread slow to answer.
-// Built with clang on first use and cached per source hash and Xcode, like the Swift helpers. An app without it (a
-// tvOS, watchOS or visionOS one, an app launched outside pitbox, a library that did not load) settles as before, by
-// comparing trees.
+// The probe pitbox loads into an app it launches on a simulator (runners/apple/Probe): the app itself says whether it
+// is still moving — animations that end, a view controller transition, a scroll view gliding on, a main thread slow
+// to answer. Built with clang for each platform on first use and cached per source hash and Xcode, like the Swift
+// helpers. An app without it (one launched outside pitbox, on a physical device, or a library that did not load)
+// settles as before, by comparing trees.
 
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -13,21 +13,37 @@ import {run} from '../../util/proc.ts';
 import {AppleError} from './error.ts';
 import {swiftHelper} from './tools.ts';
 
-/** The library for iOS simulators, both Mac architectures. */
-export const probeLibrary = swiftHelper({
-  dir: 'Probe',
-  main: 'probe.m',
-  name: 'probe-ios.dylib',
-  compile: async (src, out) => {
-    const sdk = (await run('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path'], {timeoutMs: 30_000})).stdout.trim();
-    const r = await run(
-      'xcrun',
-      ['--sdk', 'iphonesimulator', 'clang', '-dynamiclib', '-fobjc-arc', '-O2', '-arch', 'arm64', '-arch', 'x86_64', '-isysroot', sdk, '-mios-simulator-version-min=15.0', '-framework', 'UIKit', '-framework', 'QuartzCore', path.join(src, 'probe.m'), '-o', out],
-      {timeoutMs: 300_000},
-    );
-    if (r.code !== 0) throw new AppleError(`probe build failed: ${r.stderr.trim().split('\n').filter(l => /error:/.test(l)).slice(0, 2).join(' ') || r.stderr.trim().split('\n').pop()}`);
-  },
-});
+/** Where the probe is built for each kind of simulator: the SDK, the oldest system it loads on, the Mac's architectures. */
+const PLATFORMS = {
+  ios: {sdk: 'iphonesimulator', target: 'ios15.0-simulator', archs: ['arm64', 'x86_64']},
+  // Vision Pro simulators run only on Apple silicon.
+  visionos: {sdk: 'xrsimulator', target: 'xros1.0-simulator', archs: ['arm64']},
+} as const;
+
+export type ProbePlatform = keyof typeof PLATFORMS;
+
+const build = (platform: ProbePlatform) => {
+  const {sdk, target, archs} = PLATFORMS[platform];
+  return swiftHelper({
+    dir: 'Probe',
+    main: 'probe.m',
+    name: `probe-${platform}.dylib`,
+    compile: async (src, out) => {
+      const root = (await run('xcrun', ['--sdk', sdk, '--show-sdk-path'], {timeoutMs: 30_000})).stdout.trim();
+      const r = await run('xcrun', ['--sdk', sdk, 'clang', '-dynamiclib', '-fobjc-arc', '-O2', '-target', `arm64-apple-${target}`, ...archs.flatMap(a => ['-arch', a]), '-isysroot', root, '-framework', 'UIKit', '-framework', 'QuartzCore', path.join(src, 'probe.m'), '-o', out], {timeoutMs: 300_000});
+      if (r.code !== 0) throw new AppleError(`probe build failed: ${r.stderr.trim().split('\n').filter(l => /error:/.test(l)).slice(0, 2).join(' ') || r.stderr.trim().split('\n').pop()}`);
+    },
+  });
+};
+
+const builds = new Map<ProbePlatform, () => Promise<string>>();
+
+/** The library for simulators of a platform, built on first use. */
+export const probeLibrary = (platform: ProbePlatform): Promise<string> => {
+  let b = builds.get(platform);
+  if (!b) builds.set(platform, (b = build(platform)));
+  return b();
+};
 
 /** A socket path holds at most 103 bytes: under pitbox's home when it fits, else under the system's temp folder. */
 export const probeSocket = (udid: string, bundle: string): string => {

@@ -11,7 +11,7 @@ import {failureText, run, which, type RunResult} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
 
 import {AppleError} from './error.ts';
-import {probeLibrary, probeSocket, untilAppQuiet, type AppQuiet} from './probe.ts';
+import {probeLibrary, probeSocket, untilAppQuiet, type AppQuiet, type ProbePlatform} from './probe.ts';
 import {deviceError, isPhysical, PhysicalDevices, physicalUdid} from './physical.ts';
 import {defaultsArgs, writeSimPrefs, type SimPref} from './simPrefs.ts';
 import {logShowLevel} from './unifiedLog.ts';
@@ -251,6 +251,15 @@ export const sameBundle = (bundle: string, installed: string): boolean => {
 
 /** Files of an app's container reached one by one (a device's, through devicectl): `rel` from the container's root. */
 export type HookFiles = {put(rel: string, text: string): Promise<void>; get(rel: string): Promise<string | undefined>};
+
+/**
+ * Which build of the probe a kind of simulator loads (measured on each platform's Settings). None on tvOS: its tree
+ * holds the next screen as soon as a push starts, so two trees agree about 0.4 s before the push and the focus
+ * animation after it end (a press answered in 1.27 s with the probe, 0.82 s without, the same screen either way).
+ * None on watchOS: a push there moves nothing the probe sees, and it called the app still before the next screen was
+ * in the tree.
+ */
+export const PROBE_PLATFORM: Record<SimKind, ProbePlatform | undefined> = {phone: 'ios', tablet: 'ios', foldable: 'ios', tv: undefined, watch: undefined, xr: 'visionos'};
 
 export class AppleDriver {
   readonly xcrun: string;
@@ -574,14 +583,15 @@ export class AppleDriver {
   #probes = new Map<string, string>();
 
   /**
-   * The probe for an app launched on an iOS simulator: the library and where it listens, handed to the app through
-   * simctl's SIMCTL_CHILD_ variables. None for other platforms, or when the library cannot be built (then the app
-   * settles by its trees, as before).
+   * The probe for an app launched on a simulator: the library built for its platform and where it listens, handed to
+   * the app through simctl's SIMCTL_CHILD_ variables. None on a physical device, or when the library cannot be built
+   * (then the app settles by its trees, as before).
    */
   async #probeFor(udid: string, bundle: string): Promise<{socket: string; env: NodeJS.ProcessEnv} | undefined> {
     const sim = (await this.simulators()).find(s => s.udid === udid);
-    if (!sim || !['phone', 'tablet', 'foldable'].includes(sim.kind)) return undefined;
-    const lib = await probeLibrary().catch(() => undefined);
+    const platform = sim && !isPhysical(sim) ? PROBE_PLATFORM[sim.kind] : undefined;
+    if (!platform) return undefined;
+    const lib = await probeLibrary(platform).catch(() => undefined);
     if (!lib) return undefined;
     const socket = probeSocket(udid, bundle);
     fs.mkdirSync(path.dirname(socket), {recursive: true});
