@@ -56,6 +56,12 @@ physical devices and in native apps that read named hosts. The Android library a
 `push` delivers through (an Android app needs it for [push notifications](push.md); iOS needs nothing) and the
 Wear OS Data Layer stand-in two paired emulators talk through ([wear.md](wear.md)).
 
+The link is public: any web page or app on the phone can open it. So on Android a link from outside (a scanned QR
+code) asks before it connects, naming the hosts; pitbox itself opens it through an alias only adb may start, which
+connects at once. On iOS no library can ask, so a link saves only hosts on this machine or its network: loopback,
+private and VPN (100.64/10) addresses, names without a dot and names under `.local`, `.test`, `.internal`, `.lan`,
+`.localhost` or `.home.arpa`.
+
 **React Native** — comes with the npm package. Android is autolinked; everything the library does lives in its
 debug variant, and its release variant carries only the empty package class autolinking needs (no components, no
 code), so a release build ships none of it. iOS is not autolinked: add the pod to the app's `Podfile`, for the
