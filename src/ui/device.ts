@@ -17,7 +17,7 @@ import {backButton, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapsho
  * keys were typed; `left`: it stayed but gave up the keyboard focus as the last key went in — either way the app moved
  * on and the text counts as typed.
  */
-type TextAnswer = {set: boolean; retyped?: boolean; gone?: boolean; left?: boolean};
+type TextAnswer = {set: boolean; retyped?: boolean; pasted?: boolean; gone?: boolean; left?: boolean};
 
 /** For a check that swallows a miss (a poll, a look again): the closest-nodes hint is for an error a person reads. */
 const QUIET = {hint: false} as const;
@@ -995,6 +995,9 @@ export class DeviceUi {
     // The field dropped keys typed in one go and the runner typed it all again key by key: said, as a controlled
     // input then renders about twice per key (a render budget over the fill counts them).
     if (r.retyped) note = [note, 'the field dropped keys typed in one go: cleared and typed again key by key'].filter(Boolean).join('; ');
+    // A secure field the keys did not fill (a layout without keys for some characters, the strong password sheet
+    // over the keyboard) took the text as a paste.
+    if (r.pasted) note = [note, 'the keyboard did not type it all: pasted'].filter(Boolean).join('; ');
     return {action: 'fill', target: target.ref, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
   }
 

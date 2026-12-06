@@ -2368,6 +2368,26 @@ describe('a fill the field dropped keys of', () => {
   });
 });
 
+describe('a secure fill the keyboard did not type', () => {
+  it('says that the runner pasted it', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const secret: UiNode = {p: -1, w: 0, c: 'SecureTextField', b: [0, 0, 400, 50], id: 'password', f: 'cfep'};
+    const runner = {
+      waitsForFocus: true,
+      call: async (cmd: string) => {
+        if (cmd === 'tree') return {windows: app, nodes: [secret]};
+        if (cmd === 'info') return {width: 400, height: 900};
+        if (cmd === 'text') return {set: true, pasted: true};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const r = await new DeviceUi(runner as never).fill('id=password', 'Secret-1');
+    expect(r.note).toMatch(/the keyboard did not type it all: pasted/);
+  });
+});
+
 describe('a fill whose tap the field did not take', () => {
   it('taps the field once more and types, said in the note, instead of failing the fill', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
