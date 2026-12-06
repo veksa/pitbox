@@ -36,6 +36,13 @@ describe('webview ids', () => {
     expect(tr.nodes.map(n => (n as {id?: string}).id)).toEqual([undefined, undefined, 'press', 'result', undefined]);
   });
 
+  it('answers within its budget when adb is slow to list the sockets', async () => {
+    const ids = new WebViewIds({shell: () => new Promise(r => setTimeout(() => r(''), 5000)), forward: async () => 1, unforward: async () => undefined});
+    const t0 = Date.now();
+    expect(await ids.enrich(tree(), 300)).toBe(0);
+    expect(Date.now() - t0).toBeLessThan(1500);
+  });
+
   it('asks nothing more of a device without a debuggable WebView', async () => {
     const asked: string[] = [];
     const ids = new WebViewIds({shell: async c => (asked.push(c), ''), forward: async () => 1, unforward: async () => undefined});

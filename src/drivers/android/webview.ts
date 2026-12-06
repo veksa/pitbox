@@ -127,8 +127,23 @@ export class WebViewIds {
     this.#adb = adb;
   }
 
-  /** The tree with ids given to the nodes of its WebViews, as far as each answers within `budgetMs`. */
+  /**
+   * The tree with ids given to the nodes of its WebViews, as far as each answers within `budgetMs`. The whole
+   * pass is bounded, adb's questions too (a busy device can take seconds to list its sockets): the tree is
+   * answered on time without ids rather than late with them, and a pass cut off leaves the tree as it was.
+   */
   async enrich(tree: Tree, budgetMs = 1500): Promise<number> {
+    let open = true;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<number>(r => (timer = setTimeout(() => ((open = false), r(0)), budgetMs + 250)));
+    try {
+      return await Promise.race([this.#enrich(tree, budgetMs, () => open), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async #enrich(tree: Tree, budgetMs: number, open: () => boolean): Promise<number> {
     const nodes = tree.nodes ?? [];
     const webs = nodes.map((n, i) => (/WebView$/.test(n.c) ? i : -1)).filter(i => i >= 0);
     if (!webs.length) return 0;
@@ -147,6 +162,7 @@ export class WebViewIds {
       const target = pickTarget(targets, nodes[web]!.b);
       if (!target?.webSocketDebuggerUrl) continue;
       const dom = (await evaluate(target.webSocketDebuggerUrl, DOM_IDS, Math.max(100, deadline - Date.now()))) as {w: number; els: DomId[]};
+      if (!open()) return given;
       given += attachIds(tree, web, dom);
     }
     for (const [pid, port] of this.#ports) {
