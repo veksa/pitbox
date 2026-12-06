@@ -30,6 +30,21 @@ final class PitboxConnectTests: XCTestCase {
     XCTAssertNil(PitboxConnect.host("devserver", defaults: defaults))
   }
 
+  func testKeepsOutHostsOnTheInternetThatAnyWebPageCouldName() {
+    let link = URL(string: "pitbox.com.example.app://connect?devserver=attacker.example.com:8081&api=8.8.8.8:443&media=10.0.0.7:9000")!
+    XCTAssertTrue(PitboxConnect.handle(link, defaults: defaults))
+    XCTAssertNil(PitboxConnect.host("devserver", defaults: defaults))
+    XCTAssertNil(defaults.string(forKey: "RCT_jsLocation"))
+    XCTAssertNil(PitboxConnect.host("api", defaults: defaults))
+    XCTAssertEqual(PitboxConnect.host("media", defaults: defaults), "10.0.0.7:9000")
+    for local in ["localhost:8081", "127.0.0.1:8081", "[::1]:8081", "172.20.1.2:80", "100.101.1.2:8081", "devbox:8081", "devbox.local:8081", "api.example.test:3000"] {
+      XCTAssertTrue(PitboxConnect.isLocalHost(local), local)
+    }
+    for remote in ["example.com:80", "172.32.0.1:80", "1.2.3.4:80", "[2001:db8::1]:80"] {
+      XCTAssertFalse(PitboxConnect.isLocalHost(remote), remote)
+    }
+  }
+
   func testFallsBackWhenUnset() {
     let fallback = URL(string: "https://api.example.test")!
     XCTAssertEqual(PitboxConnect.url("api", fallback: fallback, defaults: defaults), fallback)
