@@ -973,3 +973,21 @@ describe('token check', () => {
     expect(tokenMatches(['s3cret'], 's3cret')).toBe(false);
   });
 });
+
+describe('react native cli check', () => {
+  it('flags a dev server api before 20, which runs commands sent to its open-url', async () => {
+    const {communityCliVulnerable} = await import('./doctor/rules.ts');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-rncli-'));
+    try {
+      expect(communityCliVulnerable(root)).toBeUndefined();
+      const dir = path.join(root, 'node_modules', '@react-native-community', 'cli-server-api');
+      fs.mkdirSync(dir, {recursive: true});
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({version: '18.0.0'}));
+      expect(communityCliVulnerable(root)).toBe('18.0.0');
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({version: '20.0.2'}));
+      expect(communityCliVulnerable(root)).toBeUndefined();
+    } finally {
+      fs.rmSync(root, {recursive: true, force: true});
+    }
+  });
+});

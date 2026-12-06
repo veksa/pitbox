@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {run, which} from '../util/proc.ts';
 import {REACT_DEVTOOLS_PORT, tcpOpen} from '../util/net.ts';
+import {lanAddress} from '../util/lan.ts';
 import {localProbePort, probePort} from '../stand/health.ts';
 import {defaultInternalPort} from '../devserver/devserver.ts';
 import {asArray, type PitboxConfig} from '../config/schema.ts';
@@ -396,6 +397,43 @@ export const metroWindowsWatcher: Rule = {
   },
 };
 
+/**
+ * `@react-native-community/cli` before 20.0.0 runs a command line taken from a request to its dev server's
+ * `/open-url` (CVE-2025-11953), and that server listens on every interface by default.
+ */
+export const communityCliVulnerable = (root: string): string | undefined => {
+  try {
+    const {version} = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', '@react-native-community', 'cli-server-api', 'package.json'), 'utf8')) as {version: string};
+    return Number(version.split('.')[0]) < 20 ? version : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const communityCli: Rule = {
+  id: 'rn-cli-open-url',
+  title: 'the React Native dev server is not open to remote commands',
+  check: async ctx => {
+    const version = communityCliVulnerable(ctx.root);
+    if (!version) return [];
+    return [{rule: 'rn-cli-open-url', severity: 'error', message: `@react-native-community/cli-server-api ${version} runs commands sent to its /open-url from the network (CVE-2025-11953)`, hint: 'upgrade @react-native-community/cli to 20.0.0 or later'}];
+  },
+};
+
+/** The bundler behind pitbox's proxy needs no network: open on the LAN, it serves the app's source to anyone there. */
+const bundlerOnLan: Rule = {
+  id: 'bundler-lan',
+  title: 'the bundler behind the dev server listens on this machine only',
+  check: async ctx => {
+    const cfg = ctx.config.devserver;
+    const lan = lanAddress();
+    if (!cfg || !lan) return [];
+    const port = cfg.internalPort ?? defaultInternalPort(cfg.port ?? 8081);
+    if (!(await tcpOpen(port, '127.0.0.1')) || !(await tcpOpen(port, lan))) return [];
+    return [{rule: 'bundler-lan', severity: 'warn', message: `the bundler on :${port} answers on ${lan}: anyone on this network can read the app's source and call the bundler`, hint: "make devserver.start listen locally: 'react-native start --port {port} --host 127.0.0.1', or 'expo start --port {port} --localhost'"}];
+  },
+};
+
 /** A device with a screen lock runs no app after a boot until someone unlocks it. */
 const deviceLocked: Rule = {
   id: 'device-locked',
@@ -614,4 +652,4 @@ export const deviceLeases: Rule = {
     })),
 };
 
-export const builtinRules: Rule[] = [adbAvailable, adbServer, adbBinaries, androidDevice, reversePorts, forwardData, systemDialog, ciDevServer, leftoverDisplay, releaseBuild, deviceLocked, physicalApple, cleartext, animations, emulatorSlim, servicesHealthy, dataPartition, metroWindowsWatcher, macPermissions, daemonVersions, webTouch, toolDevices, portBlock, deviceLeases];
+export const builtinRules: Rule[] = [communityCli, bundlerOnLan, adbAvailable, adbServer, adbBinaries, androidDevice, reversePorts, forwardData, systemDialog, ciDevServer, leftoverDisplay, releaseBuild, deviceLocked, physicalApple, cleartext, animations, emulatorSlim, servicesHealthy, dataPartition, metroWindowsWatcher, macPermissions, daemonVersions, webTouch, toolDevices, portBlock, deviceLeases];
