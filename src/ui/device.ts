@@ -12,6 +12,13 @@ import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
 import {backButton, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
+/**
+ * What a runner's `text` answers: whether a field took the text, and how. `gone`: the field went away once all the
+ * keys were typed; `left`: it stayed but gave up the keyboard focus as the last key went in — either way the app moved
+ * on and the text counts as typed.
+ */
+type TextAnswer = {set: boolean; retyped?: boolean; gone?: boolean; left?: boolean};
+
 /** For a check that swallows a miss (a poll, a look again): the closest-nodes hint is for an error a person reads. */
 const QUIET = {hint: false} as const;
 /** How long a press that only closed the keyboard waits for a late effect before it presses again. */
@@ -885,7 +892,7 @@ export class DeviceUi {
     const focus = editable ? await this.#focusOn(steady, target.node!, true) : undefined;
     if (focus?.retapped) note = 'the field did not take the keyboard focus at first: tapped again';
     const args = {text, ...(focus ? {bounds: focus.node.b} : {})};
-    let r = await this.#call<{set: boolean; retyped?: boolean}>('text', args);
+    let r = await this.#call<TextAnswer>('text', args);
     // The tap brought up a fullscreen keyboard, which hides the field's window: with the keyboard gone the field
     // keeps its focus and takes the text.
     const after = r.set ? undefined : await this.snapshot();
@@ -902,7 +909,7 @@ export class DeviceUi {
         await this.#call('tap', {x: again.x, y: again.y});
         if (!this.#runner.waitsForFocus) await this.#call('idle', {quiet: 150, timeout: 1000}, 6000);
         const field = (await this.#focusOn(steady, again.node, false)).node;
-        r = await this.#call<{set: boolean; retyped?: boolean}>('text', {text, bounds: field.b});
+        r = await this.#call<TextAnswer>('text', {text, bounds: field.b});
         if (r.set) note = 'the field did not take the first tap: tapped again';
       }
     } else if (after?.windows.some(w => w.type === 'ime')) {
@@ -914,7 +921,7 @@ export class DeviceUi {
       } catch {
         node = undefined;
       }
-      r = await this.#call<{set: boolean; retyped?: boolean}>('text', {text, ...(node && (node.f ?? '').includes('e') ? {bounds: node.b} : {})});
+      r = await this.#call<TextAnswer>('text', {text, ...(node && (node.f ?? '').includes('e') ? {bounds: node.b} : {})});
     }
     if (!r.set) throw new Error(`could not set text on "${selector}" — it is not an editable field and no field took focus`);
     const chosen = target.index !== undefined ? selectorFor(snap, target.index) : `${target.x},${target.y}`;
@@ -934,12 +941,17 @@ export class DeviceUi {
       const f = node?.f ?? '';
       return node && f.includes('e') && !f.includes('p') && node.t === had && !(node.t ?? '').includes(text) ? node : undefined;
     };
-    if (astray(this.last)) {
+    // The field went away with the last key, or gave the focus up as it went in: the app moved on (an entered code
+    // submits itself and the screen changes). Not typed again — that would submit twice — nor waited on for a keyboard.
+    const movedOn = !!(r.gone || r.left);
+    if (r.gone) note = [note, 'the field went away as the last key went in (the app moved on): taken as typed'].filter(Boolean).join('; ');
+    if (r.left) note = [note, 'the field gave up the keyboard focus as the last key went in (the app submitted or moved on): what it holds was not checked'].filter(Boolean).join('; ');
+    if (!movedOn && astray(this.last)) {
       await this.#call('idle', {quiet: 300, timeout: 3000}, 8000);
       const now = await this.snapshot();
       const field = astray(now);
       if (field) {
-        r = await this.#call<{set: boolean; retyped?: boolean}>('text', {text, bounds: (await this.#focusOn(steady, field, false)).node.b});
+        r = await this.#call<TextAnswer>('text', {text, bounds: (await this.#focusOn(steady, field, false)).node.b});
         note = [note, "the text went to the keyboard's window, not the field: typed into the field again"].filter(Boolean).join('; ');
         settled = await this.#settle(snap);
       }
@@ -947,7 +959,7 @@ export class DeviceUi {
     // The keyboard can go while the text is typed and come back a moment after (an iOS simulator): the fill ends
     // once it is back and still, so the next step does not read a screen with the keys on their way up.
     const ime = (s?: Snapshot) => !!s?.windows.some(w => w.type === 'ime');
-    if (this.#keyboards && this.last && !ime(this.last)) {
+    if (!movedOn && this.#keyboards && this.last && !ime(this.last)) {
       let now = this.last;
       const end = Date.now() + 1000;
       while (!ime(now) && Date.now() < end) {
@@ -981,11 +993,12 @@ export class DeviceUi {
       await this.#focusOn(field.selector, field.node, false);
       this.#field = field;
     }
-    const r = await this.#call<{set: boolean}>('text', {text, append: true});
+    const r = await this.#call<TextAnswer>('text', {text, append: true});
     if (!r.set) throw new Error('no focused text field to type into');
     this.record(`type ${quote(text)}`);
     this.#typed = true;
-    return {action: 'type', ...(await this.#settle(before)), ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0))};
+    const note = r.gone ? 'the field went away as the last key went in (the app moved on): taken as typed' : r.left ? 'the field gave up the keyboard focus as the last key went in (the app submitted or moved on): what it holds was not checked' : undefined;
+    return {action: 'type', ...(await this.#settle(before)), ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
   }
 
   async key(keys: string[]): Promise<ActResult> {

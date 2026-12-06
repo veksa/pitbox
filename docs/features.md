@@ -106,7 +106,10 @@ compact text.
   once more, and the fill fails naming the field that holds the focus rather than typing there; a field that
   dropped typed keys is typed again key by key, both said in the note — the field is told by its id (without one,
   by its label and placeholder), not by where it is, as a form scrolls it above the keyboard while it is typed into,
-  and a retype whose field lost the focus taps it where it is now before giving up; React Native's
+  and a retype whose field lost the focus taps it where it is now before giving up; a fill whose last key makes the
+  app move on (an entered code submits itself: the field goes with the screen, or stays and gives up the focus) is
+  done, said in the note, and never typed again, while a field gone with keys still to type fails saying how many
+  went in; React Native's
   warnings toast is kept away in apps on pitbox's dev server and closed elsewhere when it covers the target.
 - **Fast on busy screens** — taps on a screen with a playing video take milliseconds (the platform's
   wait-for-animations is skipped). On iOS the runner skips XCUITest's wait for the app around every event and

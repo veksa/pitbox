@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 7
+let runnerVersion = 8
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -583,9 +583,8 @@ final class Commands {
     return false
   }
 
-  private func describe(_ e: XCUIElement) -> [String: Any] {
-    let f = e.frame
-    var o: [String: Any] = ["c": Self.typeNames[e.elementType] ?? "Other", "b": Self.box(f)]
+  private func describe(_ e: XCUIElementSnapshot) -> [String: Any] {
+    var o: [String: Any] = ["c": Self.typeNames[e.elementType] ?? "Other", "b": Self.box(e.frame)]
     if !e.identifier.isEmpty { o["id"] = e.identifier }
     if !e.label.isEmpty { o["t"] = e.label }
     return o
@@ -599,8 +598,10 @@ final class Commands {
     return [:]
     #else
     let (a, _) = front(req)
+    // Read as one snapshot: the field can go between a look and a read of its frame, and no match is no focus.
     let field = a.descendants(matching: .any).element(matching: NSPredicate(format: "hasKeyboardFocus == true"))
-    return field.exists ? ["input": describe(field)] : [:]
+    guard field.exists, let s = try? field.snapshot() else { return [:] }
+    return ["input": describe(s)]
     #endif
   }
 
@@ -829,21 +830,99 @@ final class Commands {
     if field.elementType == .secureTextField {
       return try secureText(field, text, held: before == (field.placeholderValue ?? "") ? 0 : before.count, mark: mark, in: a)
     }
+    let issued = Self.issues.count
     if !text.isEmpty { Quiescence.waiting { field.typeText(text) } }
+    // All the keys went: the field is read where it is now, by its mark, never through the focus query, which the
+    // last key can leave matching nothing (the app went on to another screen) or another field (the app moved the
+    // focus on). A field gone, or one that gave the focus up as the last key went in (the app submitted or dismissed),
+    // took the text: the app moved on, and typing it again would submit twice.
+    let now = landing(field, mark, in: a)
+    if case .left(let s) = now, (s.value as? String) == before + text {
+      forgive(since: issued)
+      return ["set": true]
+    }
+    if let done = movedOn(now, since: issued) { return done }
     // A controlled React Native input re-renders between keystrokes and can drop one that XCUITest typed
     // meanwhile. Checked, and typed again key by key when the field does not hold what was typed. A part of the
     // text is in the field by then: the retype is not given up for a focus that moved, the field is tapped where it
     // is now to take the focus back first.
-    if let got = field.value as? String, got != before + text {
-      try regain(mark, in: a)
+    if case .there(let s) = now, let got = s.value as? String, got != before + text {
+      guard try regain(mark, in: a) else { return ["set": true, "gone": true] }
       try clear(field)
-      for ch in before + text {
-        Quiescence.waiting { field.typeText(String(ch)) }
-        Thread.sleep(forTimeInterval: 0.05)
-      }
-      return ["set": true, "retyped": true]
+      try typeKeys(before + text, into: field, mark: mark, in: a)
+      return movedOn(landing(field, mark, in: a), since: issued, retyped: true) ?? ["set": true, "retyped": true]
     }
     return ["set": true]
+  }
+
+  /// Where a field typed into is once its keys have gone.
+  enum Landing {
+    /// It holds the keyboard focus (on iOS; elsewhere: it is still there).
+    case there(XCUIElementSnapshot)
+    /// It is still on the screen but no longer holds the keyboard focus (iOS).
+    case left(XCUIElementSnapshot)
+    /// It is no longer on the screen: the app went on to another one.
+    case gone
+  }
+
+  /// Where the marked field is now. `field` is the element typed into: on iOS the focus query, which can match nothing
+  /// or another field by now — no match is no focus, not a failure.
+  private func landing(_ field: XCUIElement, _ mark: FieldMark, in a: XCUIApplication) -> Landing {
+    if field.exists, let s = try? field.snapshot() {
+      #if os(iOS)
+      if isField(s, mark, in: a) { return .there(s) }
+      #else
+      return .there(s)
+      #endif
+    }
+    guard let s = find(mark, in: a) else { return .gone }
+    #if os(iOS)
+    return .left(s)
+    #else
+    return .there(s)
+    #endif
+  }
+
+  /// The answer of a text whose field went away or gave the focus up once all its keys were typed — the app moved on,
+  /// which is what the last key was for — or nil while the field still holds the focus. A query of the focused
+  /// element that matched nothing meanwhile (failures recorded since `issued`) is the field gone, not a failure.
+  private func movedOn(_ now: Landing, since issued: Int, retyped: Bool = false) -> [String: Any]? {
+    var out: [String: Any] = ["set": true]
+    switch now {
+    case .there: return nil
+    case .gone: out["gone"] = true
+    case .left: out["left"] = true
+    }
+    if retyped { out["retyped"] = true }
+    forgive(since: issued)
+    return out
+  }
+
+  /// Drops the failures XCUITest recorded since `issued` for a query that matched nothing: the element it looked for
+  /// went away with the last key.
+  private func forgive(since issued: Int) {
+    guard Self.issues.count > issued else { return }
+    let kept = Self.issues[issued...].filter { !$0.contains("No matches found") }
+    Self.issues.removeSubrange(issued...)
+    Self.issues.append(contentsOf: kept)
+  }
+
+  /// Types `text` key by key into the field. Before each key after the first the field must still be there and, on
+  /// iOS, still hold the keyboard focus — the keys go to whichever field holds it; otherwise typing stops, saying how
+  /// many keys went in, and nothing is typed elsewhere. After the last key nothing is checked here.
+  private func typeKeys(_ text: String, into field: XCUIElement, mark: FieldMark, in a: XCUIApplication) throws {
+    let keys = Array(text)
+    for (i, ch) in keys.enumerated() {
+      if i > 0 {
+        switch landing(field, mark, in: a) {
+        case .there: break
+        case .gone: throw RunnerError("the field went away after \(i) of \(keys.count) keys typed one by one: typing stopped, \(keys.count - i) keys not typed — the screen changed before the text was in")
+        case .left: throw RunnerError("the keyboard focus left the field after \(i) of \(keys.count) keys typed one by one: typing stopped, \(keys.count - i) keys not typed, nothing typed elsewhere")
+        }
+      }
+      Quiescence.waiting { field.typeText(String(ch)) }
+      Thread.sleep(forTimeInterval: 0.05)
+    }
   }
 
   /// What a field is, to tell it from another field while the form under it moves (scrolled to show the field or a
@@ -892,11 +971,16 @@ final class Commands {
     return mark.id.isEmpty && s.identifier.isEmpty && s.elementType == mark.type && Self.same(s.frame, mark.frame)
   }
 
+  /// The marked field where it is now (it moves when the form scrolls), or nil when it is gone or cannot be told apart.
+  private func find(_ mark: FieldMark, in a: XCUIApplication) -> XCUIElementSnapshot? {
+    let found = fields(like: mark, in: a)
+    if !mark.id.isEmpty || found.count == 1 { return found.first }
+    return found.first { Self.same($0.frame, mark.frame) }
+  }
+
   /// Where the marked field is now (it moves when the form scrolls), or nil when it cannot be told apart.
   private func locate(_ mark: FieldMark, in a: XCUIApplication) -> CGRect? {
-    let found = fields(like: mark, in: a)
-    if !mark.id.isEmpty || found.count == 1 { return found.first?.frame }
-    return found.first { Self.same($0.frame, mark.frame) }?.frame
+    find(mark, in: a)?.frame
   }
 
   /// Waits up to `timeout` for the marked field to hold the keyboard focus: nil once it does, else what holds it (a
@@ -914,20 +998,24 @@ final class Commands {
     return .some(holder)
   }
 
-  /// Makes sure the keys about to be typed go to the marked field: waits for it to hold the keyboard focus, taps it
-  /// where it is now when another element (or none) holds it, and fails naming the holder when the focus still does
-  /// not come — nothing more is typed then, the keys would go there.
-  private func regain(_ mark: FieldMark, in a: XCUIApplication) throws {
+  /// Makes sure the keys about to be typed again go to the marked field: true once it holds the keyboard focus. Waits
+  /// for the focus, taps the field where it is now when another element (or none) holds it, and fails naming the
+  /// holder when the focus still does not come — nothing more is typed then, the keys would go there. Every caller has
+  /// typed all the keys once already: a field gone from the screen took them and the app moved on, so it answers false
+  /// rather than tapping or failing.
+  private func regain(_ mark: FieldMark, in a: XCUIApplication) throws -> Bool {
     #if !os(iOS)
     // Only iOS types into the focus query: visionOS reports no keyboard focus (the field there is the element found
     // by its bounds), and tvOS types through its own fullscreen keyboard.
-    return
+    return true
     #else
-    guard var holder = awaitFocus(mark, in: a, timeout: 1) else { return }
+    guard var holder = awaitFocus(mark, in: a, timeout: 1) else { return true }
     if let f = locate(mark, in: a) {
       a.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).tap()
-      guard let still = awaitFocus(mark, in: a, timeout: 1.5) else { return }
+      guard let still = awaitFocus(mark, in: a, timeout: 1.5) else { return true }
       holder = still
+    } else if fields(like: mark, in: a).isEmpty {
+      return false
     }
     guard let h = holder else { throw RunnerError("no field holds the keyboard focus to type into again, and a tap on the field did not give it the focus: typing stopped, the field may hold a part of the text") }
     let name = [Self.typeNames[h.elementType] ?? "Other", h.identifier.isEmpty ? nil : "#\(h.identifier)", h.label.isEmpty ? nil : "\"\(h.label)\""].compactMap { $0 }.joined(separator: " ")
@@ -983,7 +1071,11 @@ final class Commands {
       let value = (field.value as? String) ?? ""
       return value == (field.placeholderValue ?? "") ? 0 : value.count
     }
+    let issued = Self.issues.count
     if !text.isEmpty { Quiescence.waiting { field.typeText(text) } }
+    // A field gone, or one that gave the focus up, once all the keys went: the app moved on (`movedOn`). Otherwise
+    // `field` is the field holding the focus, and what it holds is counted.
+    if let done = movedOn(landing(field, mark, in: a), since: issued) { return done }
     var typed = count()
     if typed == held + text.count { return ["set": true] }
     // tvOS has no touch to tap the field again with.
@@ -992,17 +1084,16 @@ final class Commands {
       // Tapped again first: the keys of a burst that landed nowhere went to a field that had not yet taken them. The
       // tap goes to where the field is now, not to `field`, which can be the query for the focused element; the keys
       // go only once the focus is back on the field, never to another one.
+      // All the keys went before each round: a field gone by then took them, and is not tapped or typed into again.
       for settle in [0.5, 1.5] {
-        try regain(mark, in: a)
+        guard try regain(mark, in: a) else { return ["set": true, "gone": true] }
         try clear(field)
         let frame = locate(mark, in: a) ?? mark.frame
         a.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
         Thread.sleep(forTimeInterval: settle)
-        try regain(mark, in: a)
-        for ch in text {
-          Quiescence.waiting { field.typeText(String(ch)) }
-          Thread.sleep(forTimeInterval: 0.05)
-        }
+        guard try regain(mark, in: a) else { throw RunnerError("the secure field went away after it was cleared to be typed into again: nothing typed, the screen changed") }
+        try typeKeys(text, into: field, mark: mark, in: a)
+        if let done = movedOn(landing(field, mark, in: a), since: issued, retyped: true) { return done }
         typed = count()
         if typed == text.count { return ["set": true, "retyped": true] }
       }
@@ -1015,6 +1106,10 @@ final class Commands {
     board.string = text
     Quiescence.waiting { field.typeKey(XCUIKeyboardKey(rawValue: "v"), modifierFlags: .command) }
     board.items = saved
+    if var done = movedOn(landing(field, mark, in: a), since: issued) {
+      done["pasted"] = true
+      return done
+    }
     let pasted = count()
     if pasted == held + text.count { return ["set": true, "pasted": true] }
     throw RunnerError("the secure field holds \(pasted) characters, not \(held + text.count): neither the keyboard nor a paste put the text in")

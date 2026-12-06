@@ -2804,3 +2804,74 @@ describe('the keyboard focus of a field that moves while it is typed into', () =
     expect(r.note ?? '').not.toMatch(/tapped again/);
   });
 });
+
+describe('a fill whose last key makes the app move on', () => {
+  // An entered code submits itself on its last key: the screen changes and the field goes, or it stays and gives up
+  // the keyboard focus (cleared, the app busy with the code). The keys all went: the fill is done.
+  const code = (t?: string): UiNode => ({p: -1, w: 0, c: 'TextField', b: [0, 300, 400, 350], id: 'code', f: 'cfe', ...(t ? {t} : {})});
+  const other = (): UiNode => ({p: -1, w: 0, c: 'TextField', b: [0, 400, 400, 450], id: 'email', f: 'cfe', t: 'a@example.test'});
+  const heading = (): UiNode => ({p: -1, w: 0, c: 'StaticText', b: [0, 100, 400, 140], t: 'Two-step verification is on'});
+  type Screen = 'code' | 'cleared' | 'next';
+  /** `answer(text)`: what the runner's `text` does — moves the screen on and answers, or throws. */
+  const fake = (answer: (text: string) => {screen: Screen; reply: Record<string, unknown>}, focus: (screen: Screen, tapped: boolean) => UiNode | undefined) => {
+    const typed: string[] = [];
+    let screen: Screen = 'code';
+    let tapped = false;
+    const runner = {
+      waitsForFocus: true,
+      typesIntoFocus: true,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') tapped = true;
+        if (cmd === 'focus') {
+          const input = focus(screen, tapped);
+          return input ? {input} : {};
+        }
+        if (cmd === 'text') {
+          typed.push(String(args.text));
+          const r = answer(String(args.text));
+          screen = r.screen;
+          return r.reply;
+        }
+        if (cmd === 'tree') return {windows: [{type: 'app', title: '', pkg: 'com.example.app'}], nodes: screen === 'next' ? [heading()] : [code(), other()]};
+        if (cmd === 'info') return {width: 400, height: 900};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    return {runner, typed};
+  };
+  const onCode = (screen: Screen, tapped: boolean) => (screen === 'code' && tapped ? code() : undefined);
+
+  it('succeeds when the field goes away with the last key, saying so, and types nothing again', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake(() => ({screen: 'next', reply: {set: true, gone: true}}), onCode);
+    const r = await new DeviceUi(f.runner as never).fill('id=code', '123456');
+    expect(f.typed).toEqual(['123456']);
+    expect(r.note).toMatch(/the field went away as the last key went in \(the app moved on\): taken as typed/);
+  });
+
+  it('succeeds without typing again when the field stays but gives up the focus, cleared, as the last key goes in', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake(() => ({screen: 'cleared', reply: {set: true, left: true}}), onCode);
+    const r = await new DeviceUi(f.runner as never).fill('id=code', '123456');
+    // Typed again, the code would be submitted twice.
+    expect(f.typed).toEqual(['123456']);
+    expect(r.note).toMatch(/gave up the keyboard focus as the last key went in/);
+  });
+
+  it('still types nothing when another field holds the focus before any key', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake(() => ({screen: 'next', reply: {set: true, gone: true}}), () => other());
+    await expect(new DeviceUi(f.runner as never).fill('id=code', '123456')).rejects.toThrow(/"id=code" did not take the keyboard focus after two taps: TextField #email "a@example.test" holds it — nothing typed/);
+    expect(f.typed).toEqual([]);
+  }, 10_000);
+
+  it('fails with how many keys went in when the field goes away with keys still to type', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake(() => {
+      throw new Error('the field went away after 3 of 6 keys typed one by one: typing stopped, 3 keys not typed — the screen changed before the text was in');
+    }, onCode);
+    await expect(new DeviceUi(f.runner as never).fill('id=code', '123456')).rejects.toThrow(/the field went away after 3 of 6 keys typed one by one: typing stopped, 3 keys not typed/);
+    expect(f.typed).toEqual(['123456']);
+  });
+});

@@ -386,7 +386,7 @@ describe('the apple runner tree', () => {
     // for the focused element (the field focused before), and typed into only once the focus is back on the field.
     expect(secure).toMatch(/try clear\(field\)\s+let frame = locate\(mark, in: a\) \?\? mark\.frame\s+a\.coordinate\(withNormalizedOffset: \.zero\)\.withOffset\(CGVector\(dx: frame\.midX, dy: frame\.midY\)\)\.tap\(\)/);
     expect(secure).not.toMatch(/field\.tap\(\)/);
-    expect(secure).toMatch(/try regain\(mark, in: a\)\s+for ch in text \{\s+Quiescence\.waiting \{ field\.typeText\(String\(ch\)\) \}/);
+    expect(secure).toMatch(/guard try regain\(mark, in: a\) else \{ throw RunnerError\([^\n]+\) \}\s+try typeKeys\(text, into: field, mark: mark, in: a\)/);
     expect(secure).toMatch(/return \["set": true, "retyped": true\]/);
   });
 
@@ -394,7 +394,7 @@ describe('the apple runner tree', () => {
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
     const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('struct FieldMark {'));
     expect(type).toMatch(/let mark = FieldMark\(try field\.snapshot\(\)\)/);
-    expect(type).toMatch(/got != before \+ text \{\s+try regain\(mark, in: a\)\s+try clear\(field\)/);
+    expect(type).toMatch(/got != before \+ text \{\s+guard try regain\(mark, in: a\) else \{ return \["set": true, "gone": true\] \}\s+try clear\(field\)/);
     // A part of the text is in the field when the retype starts: the field is tapped where it is now before any
     // failure, and the failure does not claim that nothing was typed.
     const regain = swift.slice(swift.indexOf('private func regain('), swift.indexOf('private func shown('));
@@ -411,6 +411,50 @@ describe('the apple runner tree', () => {
     expect(mark).toMatch(/guard s\.elementType == type, s\.identifier == id else \{ return false \}\s+if !id\.isEmpty \{ return true \}/);
     expect(mark).not.toMatch(/minY|maxY|midY/);
     expect(mark).toMatch(/if mark\.alike\(s\) \{ return !mark\.id\.isEmpty \|\| Self\.same\(s\.frame, mark\.frame\) \|\| fields\(like: mark, in: a\)\.count == 1 \}/);
+  });
+
+  it('takes a field gone, or one that gave the focus up, once all its keys were typed for a fill done, not a failure', () => {
+    // An entered code that submits itself on its last key takes the field away with the screen: the focus query
+    // then matches nothing, and reading the field through it failed a fill that had done its work.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('enum Landing {'));
+    const burst = type.slice(type.indexOf('field.typeText(text)'));
+    // After the burst the field is read by its mark, never through the focus query.
+    expect(burst).not.toMatch(/field\.value/);
+    expect(burst).toMatch(/let now = landing\(field, mark, in: a\)\s+if case \.left\(let s\) = now, \(s\.value as\? String\) == before \+ text \{\s+forgive\(since: issued\)\s+return \["set": true\]\s+\}\s+if let done = movedOn\(now, since: issued\) \{ return done \}/);
+    const landing = swift.slice(swift.indexOf('private func landing('), swift.indexOf('private func movedOn('));
+    expect(landing).toMatch(/if field\.exists, let s = try\? field\.snapshot\(\) \{/);
+    expect(landing).toMatch(/guard let s = find\(mark, in: a\) else \{ return \.gone \}/);
+    const moved = swift.slice(swift.indexOf('private func movedOn('), swift.indexOf('private func typeKeys('));
+    expect(moved).toMatch(/case \.there: return nil\s+case \.gone: out\["gone"\] = true\s+case \.left: out\["left"\] = true/);
+    // The query's own failure for the match it lost is dropped, not reported as the command's error.
+    expect(moved).toMatch(/filter \{ !\$0\.contains\("No matches found"\) \}/);
+    // The secure path too, before it counts what the field holds or types it again.
+    const secure = swift.slice(swift.indexOf('private func secureText('), swift.indexOf('/// Android key codes'));
+    expect(secure).toMatch(/field\.typeText\(text\) \} \}\s+(?:\/\/[^\n]*\s+)*if let done = movedOn\(landing\(field, mark, in: a\), since: issued\) \{ return done \}\s+var typed = count\(\)/);
+    expect(secure).toMatch(/guard try regain\(mark, in: a\) else \{ return \["set": true, "gone": true\] \}\s+try clear\(field\)/);
+  });
+
+  it('checks that a field is still there before it taps or types it again, and stops a key-by-key retype it lost with a count', () => {
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    // A field no longer on the screen after all the keys went is not tapped at: the app moved on.
+    const regain = swift.slice(swift.indexOf('private func regain('), swift.indexOf('private func shown('));
+    expect(regain).toMatch(/private func regain\(_ mark: FieldMark, in a: XCUIApplication\) throws -> Bool/);
+    expect(regain).toMatch(/\} else if fields\(like: mark, in: a\)\.isEmpty \{\s+return false\s+\}/);
+    // Key by key, each key after the first goes only to the field still there and holding the focus.
+    const keys = swift.slice(swift.indexOf('private func typeKeys('), swift.indexOf('struct FieldMark {'));
+    expect(keys).toMatch(/if i > 0 \{\s+switch landing\(field, mark, in: a\) \{\s+case \.there: break/);
+    expect(keys).toMatch(/case \.gone: throw RunnerError\("the field went away after \\\(i\) of \\\(keys\.count\) keys typed one by one: typing stopped, \\\(keys\.count - i\) keys not typed/);
+    expect(keys).toMatch(/case \.left: throw RunnerError\("the keyboard focus left the field after \\\(i\) of \\\(keys\.count\) keys[^"]*nothing typed elsewhere"\)/);
+    // No key-by-key loop types past these checks.
+    expect(swift.match(/for ch in (?:before \+ )?text \{/g) ?? []).toEqual([]);
+  });
+
+  it('reads the focused element as one snapshot, so a field gone meanwhile is no focus rather than a failure', () => {
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const focus = swift.slice(swift.indexOf('private func focus('), swift.indexOf('// MARK: input'));
+    expect(focus).toMatch(/guard field\.exists, let s = try\? field\.snapshot\(\) else \{ return \[:\] \}/);
+    expect(focus).not.toMatch(/describe\(field\)/);
   });
 });
 
