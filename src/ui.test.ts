@@ -1183,6 +1183,51 @@ describe('a target under a control listed after it, in a tree with no painting o
     await new DeviceUi(r as never).press('text=Cancel');
     expect(calls).toEqual(['tap 200,740']);
   });
+
+  // The shape of an iOS tree under a banner the app's root draws over a native-stack screen with a large title: the
+  // banner (an absolutely positioned overlay, a later sibling of the navigator) is listed first, then the navigation
+  // bar, then the screen's list.
+  const largeTitle = (windows: UiWindow[] = app, over: UiNode[] = []) => {
+    const calls: string[] = [];
+    const nodes: UiNode[] = [
+      {p: -1, w: 0, c: 'Button', b: [16, 67, 386, 139], id: 'push-banner', t: 'Run finished, Sign in passed', f: 'c'},
+      {p: -1, w: 0, c: 'NavigationBar', b: [0, 62, 402, 158], id: 'Cases'},
+      {p: 1, w: 0, c: 'Text', b: [16, 106, 110, 147], t: 'Cases'},
+      {p: 1, w: 0, c: 'Button', b: [346, 62, 390, 106], t: 'Add', f: 'c'},
+      {p: -1, w: 0, c: 'CollectionView', b: [0, 0, 402, 874], f: 's'},
+      {p: 4, w: 0, c: 'Cell', b: [0, 158, 402, 218], t: 'Sign in', f: 'c'},
+      ...over,
+    ];
+    return {
+      nodes,
+      calls,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap' || cmd === 'swipe') calls.push(`${cmd} ${args.x},${args.y}`);
+        if (cmd === 'tree') return {windows, nodes};
+        if (cmd === 'info') return {width: 402, height: 874, platform: 'ios'};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+  };
+
+  it('is pressed in a banner the app draws over a large title, not refused under the navigation bar listed after it', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    const r = largeTitle();
+    expect(tapPoint(buildSnapshot(app, r.nodes), 0)).toEqual({x: 201, y: 103});
+    const res = await new DeviceUi(r as never).press('id=push-banner');
+    expect(r.calls).toEqual(['tap 201,103']);
+    expect(res.note ?? '').not.toMatch(/under/);
+  });
+
+  it("is still refused there under a system alert's button drawn over it", async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const windows: UiWindow[] = [...app, {type: 'app', title: 'Allow?', pkg: 'com.apple.springboard'}];
+    const r = largeTitle(windows, [{p: -1, w: 1, c: 'Button', b: [0, 40, 402, 180], t: 'Allow', f: 'c'}]);
+    await expect(new DeviceUi(r as never).press('id=push-banner')).rejects.toThrow(/"id=push-banner" is under .*Allow.*: a tap there would press it instead/);
+    expect(r.calls).toEqual([]);
+  });
 });
 
 describe('a link into the app in front', () => {

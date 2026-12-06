@@ -720,6 +720,13 @@ export const seenPart = (snap: Snapshot, index: number, area?: TapArea): {limit:
 /** The classes of the system's bars an Apple runner names (`TabBar`, `Toolbar`, `NavigationBar`). */
 const NATIVE_BAR = /^(TabBar|Toolbar|NavigationBar)$/;
 
+/**
+ * The system's bars an Apple runner lists after the content of their screen: a tab bar and a toolbar, at its bottom.
+ * A navigation bar is listed before its screen's content (UIKit puts it first), so what is listed ahead of one is not
+ * on its screen at all: an overlay the app draws over the whole navigator (a banner at its root) comes first.
+ */
+const BAR_AFTER_CONTENT = /^(TabBar|Toolbar)$/;
+
 /** The tallest a system bar is drawn, in points: a floating tab bar with its labels at the largest text size. */
 const MAX_BAR_HEIGHT = 160;
 
@@ -791,15 +798,17 @@ export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: num
   // lists in reading order, and a sheet's button is listed before the step's button it is drawn over. Such a cover
   // is a guess: a press scrolls the target out from under it when it can, and never refuses over it.
   const later = (m: UiNode, j: number) => m.w === n.w && m.z === undefined && n.z === undefined && j > index && interactive(m) && !has(m, 's');
-  // A native bar (a tab bar, a toolbar, a navigation bar) is drawn by the system over the content of its screen, a
+  // A native bar listed after its screen's content (a tab bar, a toolbar) is drawn by the system over that content, a
   // floating tab bar too: listed after the target, the bar and its controls cover it for certain, not as a guess. A
-  // sheet presented over the bar is listed after it, so the sheet's buttons are not taken for covered by it.
-  const inBar = (j: number) => [...chain(j)].some(k => NATIVE_BAR.test(snap.nodes[k]?.c ?? ''));
+  // sheet presented over the bar is listed after it, so the sheet's buttons are not taken for covered by it. A
+  // navigation bar listed after the target is no such sign: its own content comes after it, and what comes before it
+  // (a banner the app's root draws over a large title) is drawn on top of it. Its controls stay a guess (`later`).
+  const inBar = (j: number, kind = NATIVE_BAR) => [...chain(j)].some(k => kind.test(snap.nodes[k]?.c ?? ''));
   const targetInBar = inBar(index);
   // The bar itself counts only as tall as a bar is: a hidden one (the keyboard's toolbar while no keyboard shows) can
   // report a frame over the whole screen, and nothing is drawn there. Its controls still count.
-  const barLike = (m: UiNode) => NATIVE_BAR.test(m.c) && m.b[3] - m.b[1] <= MAX_BAR_HEIGHT;
-  const bar = (m: UiNode, j: number) => !targetInBar && m.w === n.w && m.z === undefined && n.z === undefined && j > index && !has(m, 's') && (interactive(m) || barLike(m)) && inBar(j);
+  const barLike = (m: UiNode) => BAR_AFTER_CONTENT.test(m.c) && m.b[3] - m.b[1] <= MAX_BAR_HEIGHT;
+  const bar = (m: UiNode, j: number) => !targetInBar && m.w === n.w && m.z === undefined && n.z === undefined && j > index && !has(m, 's') && (interactive(m) || barLike(m)) && inBar(j, BAR_AFTER_CONTENT);
   // A cover counts only where it is drawn: cut to the scrollers around it, which clip it. Android reports a row of
   // an inverted list (scaleY -1) scrolled partly out of the list's top with bounds that run on past the list, over
   // the header above it, where the list paints nothing of it.

@@ -93,8 +93,9 @@ compact text.
 - **Taps that land** — the visible part of a covered target is tapped and what covers its centre is named; a target
   covered all over is scrolled out from under the cover, or refused (never a silent tap on the cover; on iOS, whose
   tree lists in reading order, not painting order, a cover is only a guess: the tap goes ahead with a note, so a
-  button of a sheet over a step is pressed — except a system bar listed after the target, a tab bar, toolbar or
-  navigation bar, which the system always draws over its screen's content); a
+  button of a sheet over a step is pressed — except a tab bar or toolbar listed after the target, which the system
+  always draws over its screen's content; a navigation bar is listed before its content, so an overlay listed ahead
+  of it, such as a banner over a large title, is pressed); a
   tap that only closed the keyboard (a list that spends the first tap on it; on iOS the scroller and its scroll
   indicator moving as the keyboard's inset goes still count as only the keyboard) is pressed again where the target is
   now; with the keyboard up a tap waits for its target to stand still (a form lifting its submit above the keyboard
