@@ -1,5 +1,6 @@
 // Network probes and free-port lookup.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import {run} from './proc.ts';
@@ -61,6 +62,14 @@ export const withinFolder = (dir: string, root: string): boolean => {
   const d = realOrSame(dir);
   const r = realOrSame(root);
   return d === r || d.startsWith(r.endsWith('/') ? r : `${r}/`);
+};
+
+/** Whether a request's token header is the secret, compared in constant time so its timing tells nothing. */
+export const tokenMatches = (header: string | string[] | undefined, secret: string): boolean => {
+  if (typeof header !== 'string') return false;
+  const a = crypto.createHash('sha256').update(header).digest();
+  const b = crypto.createHash('sha256').update(secret).digest();
+  return crypto.timingSafeEqual(a, b);
 };
 
 export type HttpProbe = {ok: boolean; status?: number; error?: string};

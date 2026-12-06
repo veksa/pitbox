@@ -10,6 +10,7 @@ import path from 'node:path';
 import {AppleDriver} from '../drivers/apple/driver.ts';
 import {AppleRunner} from '../drivers/apple/runner.ts';
 import {AppleCrashWatcher} from '../drivers/apple/crashes.ts';
+import {tokenMatches} from '../util/net.ts';
 import {run} from '../util/proc.ts';
 
 export const DEVICE_HOST_VERSION = 1;
@@ -111,7 +112,7 @@ export const createDeviceHost = (token: string) => {
 
   const server = http.createServer(async (req, res) => {
     const reply = (body: unknown) => res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(body));
-    if (req.headers['x-pitbox-token'] !== token) {
+    if (!tokenMatches(req.headers['x-pitbox-token'], token)) {
       res.writeHead(403).end();
       return;
     }

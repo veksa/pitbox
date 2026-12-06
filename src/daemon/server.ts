@@ -11,6 +11,7 @@ import {daemonAnswers, resolveProject} from './client.ts';
 import {takeOver} from './siblings.ts';
 import {reapOrphanBrowsers} from '../drivers/web/orphans.ts';
 import {withLockAsync} from '../lease/lease.ts';
+import {tokenMatches} from '../util/net.ts';
 import {IDLE_MS, watchLoop} from './activity.ts';
 import {DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION, VERSION_HEADER, type DaemonInfo} from './info.ts';
 
@@ -129,7 +130,7 @@ const start = async (configFile: string | undefined, project: {file: string; sta
   };
 
   const server = http.createServer(async (req, res) => {
-    if (req.headers['x-pitbox-token'] !== token) {
+    if (!tokenMatches(req.headers['x-pitbox-token'], token)) {
       res.writeHead(403).end();
       return;
     }

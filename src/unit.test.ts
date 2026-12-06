@@ -963,3 +963,13 @@ describe('engine numeric parameters', () => {
     expect(() => num({duration: 'id=list'}, 'duration')).toThrow('parameter duration must be a number, got "id=list"');
   });
 });
+
+describe('token check', () => {
+  it('takes only the exact token, and no header, a list or a prefix of it', async () => {
+    const {tokenMatches} = await import('./util/net.ts');
+    expect(tokenMatches('s3cret', 's3cret')).toBe(true);
+    expect(tokenMatches('s3cre', 's3cret')).toBe(false);
+    expect(tokenMatches(undefined, 's3cret')).toBe(false);
+    expect(tokenMatches(['s3cret'], 's3cret')).toBe(false);
+  });
+});
