@@ -58,8 +58,12 @@ const BACK_COVER_MS = 6000;
 const BACK_LOOK_MS = 200;
 /** How long a gesture waits for its target to stop moving (a banner springing in) before it goes where the target last was. */
 const STEADY_MS = 1500;
-/** Between two reads of a target that may still be moving: STEADY_READS of them span STEADY_SPAN_MS. */
-const STEADY_LOOK_MS = Math.max(FRESH_MS, Math.ceil(STEADY_SPAN_MS / (STEADY_READS - 1)));
+/**
+ * Between two reads of a target that may still be moving: STEADY_READS of them span STEADY_SPAN_MS. A few ms over the
+ * even share, as a timer may fire a millisecond early by the wall clock the span is measured on, and two such waits
+ * would fall short of it and cost one read more.
+ */
+const STEADY_LOOK_MS = Math.max(FRESH_MS, Math.ceil(STEADY_SPAN_MS / (STEADY_READS - 1)) + 5);
 /** How many of the last reads of the screen are kept for telling whether a target stands still. */
 const READS_KEPT = 12;
 
