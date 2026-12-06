@@ -883,7 +883,9 @@ describe('the probe in an app', () => {
     const was = process.env.PITBOX_HOME;
     try {
       process.env.PITBOX_HOME = '/Users/someone/.pitbox';
-      expect(probeSocket('306E9A0C-BE58-4C6D-8E7A-2B7840978523', 'com.example.app')).toMatch(/^\/Users\/someone\/\.pitbox\/probe\/306E9A0C-[0-9a-f]{8}\.sock$/);
+      const home = probeSocket('306E9A0C-BE58-4C6D-8E7A-2B7840978523', 'com.example.app');
+      expect(path.dirname(home)).toBe(path.join('/Users/someone/.pitbox', 'probe'));
+      expect(path.basename(home)).toMatch(/^306E9A0C-[0-9a-f]{8}\.sock$/);
       process.env.PITBOX_HOME = `/${'a'.repeat(120)}`;
       const p = probeSocket('306E9A0C-BE58-4C6D-8E7A-2B7840978523', 'com.example.app');
       expect(Buffer.byteLength(p)).toBeLessThanOrEqual(103);
