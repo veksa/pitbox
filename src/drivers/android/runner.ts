@@ -251,9 +251,11 @@ export class AndroidRunner {
   }
 
   #teardown() {
-    // Calls still waiting on this connection get no answer from it: they end now, not on their timeout.
+    // Calls still waiting on this connection get no answer from it: they end now, not on their timeout. The socket
+    // is taken first: failing the calls lets go of it.
+    const socket = this.#socket;
     this.#fail(new RunnerRestarted('runner connection closed for a restart'));
-    this.#socket?.destroy();
+    socket?.destroy();
     this.#socket = undefined;
     if (this.#hostPort) void this.#driver.adb(['forward', '--remove', `tcp:${this.#hostPort}`], this.serial).catch(() => undefined);
     this.#hostPort = undefined;
