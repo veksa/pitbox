@@ -9,7 +9,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {BytecodeCache} from './devserver/hermes.ts';
-import {DevProxy, eagerUrl, isNativeBundleRequest} from './devserver/proxy.ts';
+import {DevProxy, eagerUrl, isNativeBundleRequest, trustedHost, trustedOrigin} from './devserver/proxy.ts';
 import {freePort} from './util/net.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-dev-'));
@@ -112,6 +112,40 @@ describe('proxy', () => {
 
   const get = (url: string, accept?: string) =>
     fetch(`http://127.0.0.1:${port}${url}`, {headers: accept ? {accept} : {}}).then(async r => ({status: r.status, body: await r.text()}));
+
+  const raw = (headers: Record<string, string>, url = '/status') =>
+    new Promise<number>((resolve, reject) => {
+      const req = http.request({host: '127.0.0.1', port, path: url, headers}, res => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on('upgrade', res => {
+        res.socket.destroy();
+        resolve(101);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+  it('refuses a Host that is not this machine, as a page that pointed its domain here sends, and a page origin on a socket', async () => {
+    expect(await raw({host: `localhost:${port}`})).toBe(200);
+    expect(await raw({host: `10.0.2.2:${port}`})).toBe(200);
+    expect(await raw({host: `attacker.example.test:${port}`})).toBe(403);
+    const ws = {connection: 'Upgrade', upgrade: 'websocket', host: `localhost:${port}`};
+    expect(await raw({...ws, origin: 'http://attacker.example.test'}, '/debugger-proxy')).toBe(403);
+    expect(await raw({...ws, origin: 'null'}, '/debugger-proxy')).toBe(403);
+    expect(await raw({...ws, origin: 'devtools://devtools'}, '/debugger-proxy')).toBe(101);
+    expect(await raw(ws, '/debugger-proxy')).toBe(101);
+  });
+
+  it('tells hosts and origins of this machine from any other', () => {
+    for (const ok of ['localhost:8081', '127.0.0.1:8081', '[::1]:8081', '192.168.1.20:8081', 'app.localhost', undefined]) expect(trustedHost(ok)).toBe(true);
+    expect(trustedHost('devbox.example.test:8081', 'devbox.example.test')).toBe(true);
+    for (const bad of ['attacker.example.test:8081', 'localhost.attacker.example.test', '%%%']) expect(trustedHost(bad)).toBe(false);
+    expect(trustedOrigin('http://localhost:8081')).toBe(true);
+    expect(trustedOrigin('chrome-devtools://devtools')).toBe(true);
+    expect(trustedOrigin('https://attacker.example.test')).toBe(false);
+  });
 
   it('answers a failed request with its status, and a mock with its body', async () => {
     proxy.setRules([

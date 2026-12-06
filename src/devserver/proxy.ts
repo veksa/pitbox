@@ -8,6 +8,7 @@
 
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
 import zlib from 'node:zlib';
 import {assertPortFree} from '../util/net.ts';
 import {WebSocket as WsClient, WebSocketServer, type RawData, type WebSocket} from 'ws';
@@ -27,6 +28,41 @@ export type ProxyStats = {
   lastBytecodeBytes?: number;
   lastError?: string;
 };
+
+/**
+ * Whether a request's Host (or a WebSocket's Origin) names this machine the way a device or a local tool does: an IP
+ * address, localhost, this machine's own name, or the host the config set. Anything else is a web page that pointed
+ * its own domain at this address (DNS rebinding) to read the bundle and its source maps or to drive the bundler's
+ * endpoints; no device reaches the dev server by such a name.
+ */
+export const trustedHost = (value: string | undefined, configured?: string): boolean => {
+  if (!value) return true;
+  let name: string;
+  try {
+    name = new URL(/^[a-z][\w+.-]*:\/\//i.test(value) ? value : `http://${value}`).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const bare = name.replace(/^\[|\]$/g, '');
+  if (net.isIP(bare)) return true;
+  const me = os.hostname().toLowerCase().replace(/\.local$/, '');
+  return name === 'localhost' || name.endsWith('.localhost') || name === me || name === `${me}.local` || (!!configured && name === configured.toLowerCase());
+};
+
+/**
+ * Whether a WebSocket's Origin is safe: none (an app's or a tool's socket), a tool's own scheme (`devtools://`, which no
+ * web page can claim), or a trusted host. A page's Origin is http(s), or `null` from a sandboxed frame.
+ */
+export const trustedOrigin = (origin: string | undefined, configured?: string): boolean => {
+  if (!origin) return true;
+  if (origin === 'null') return false;
+  if (!/^(?:https?|wss?):\/\//i.test(origin)) return true;
+  return trustedHost(origin, configured);
+};
+
+/** Bundler endpoints that act on this machine (open a URL, an editor): for local callers only. */
+const LOCAL_ONLY = /^\/open-url(?:[/?]|$)/;
+const loopback = (address: string | undefined) => !!address && /^(?:127\.|::1$|::ffff:127\.)/.test(address);
 
 export type ProxyOptions = {
   port: number;
@@ -501,6 +537,8 @@ export class DevProxy {
   async #handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = req.url ?? '/';
     const t0 = Date.now();
+    if (!trustedHost(req.headers.host, this.#opts.host)) return void res.writeHead(403, {'content-type': 'text/plain'}).end('pitbox: unknown Host');
+    if (LOCAL_ONLY.test(url) && !loopback(req.socket.remoteAddress)) return void res.writeHead(403, {'content-type': 'text/plain'}).end('pitbox: local callers only');
 
     const mock = /^\/pitbox\/mock\/([\w-]+)/.exec(url);
     if (mock) {
@@ -657,6 +695,11 @@ export class DevProxy {
   }
 
   #upgrade(req: http.IncomingMessage, socket: net.Socket, head: Buffer) {
+    // A web page may open a WebSocket to any address: its Origin names it, and an app's socket names this machine.
+    if (!trustedHost(req.headers.host, this.#opts.host) || !trustedOrigin(req.headers.origin, this.#opts.host)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+      return;
+    }
     if ((req.url ?? '').startsWith('/pitbox/app')) {
       this.#wss.handleUpgrade(req, socket, head, ws => this.#onApp(ws, socket.remoteAddress ?? ''));
       return;
