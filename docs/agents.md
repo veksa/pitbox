@@ -53,7 +53,7 @@ server keeps its own footprint small: frequent actions have a tool each, rarer o
   ([parallel.md](parallel.md#the-ui-runners-start)). Called right after the boot, the first UI call waits for the
   start still under way.
   XCUITest cannot hold a finger between calls (`touch`; a held `swipe` can), and `network`, `perf`, display size and animations
-  are reported as unsupported. iOS has no back key: `key back` does what a person does instead — presses the
+  are reported as unsupported. A simulator types on the keyboard layouts it was given (the Mac's own, with "Use the Same Keyboard Language as macOS"), and pitbox does not change them on a base device: on a layout with no keys for some characters (Cyrillic for a Latin password), or under the strong password sheet of a new-password field, a secure `fill` goes in as a paste and its note says `pasted`. iOS has no back key: `key back` does what a person does instead — presses the
   navigation bar's back button, or swipes in from the left edge when there is none — and its note says which.
   Apple TV has no touch: drive it with `key`. On iPhone and iPad simulators
   `rotate` turns the device (an error when the app stays as it was), and iPad takes `press kind=right|hover`,
