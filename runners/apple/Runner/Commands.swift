@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 14
+let runnerVersion = 15
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -179,9 +179,9 @@ final class Commands {
       #if os(iOS)
       let point = CGPoint(x: double(req, "x", 0), y: double(req, "y", 0))
       let hold = cmd == "longpress" ? double(req, "hold", 800) / 1000 : 0
-      let target = front(req).0
+      let (target, frontId) = front(req)
       Quiescence.beforeEvent(target)
-      if Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == front(req).1 ? lastFrame?.frame : nil) { return [:] }
+      if Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
       #endif
       let c = coordinate(req)
       let started = Date()
