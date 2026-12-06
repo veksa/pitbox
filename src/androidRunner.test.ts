@@ -27,6 +27,8 @@ const fakeDevice = async (init: Partial<Device> = {}) => {
   const dev: Device = {updated: 0, running: false, out: '', installs: 0, launches: 0, kills: 0, ...init};
   const sockets = new Set<net.Socket>();
   const server = net.createServer(s => {
+    // The runner side drops connections it gave up on: a reset seen here is that, not a failure.
+    s.on('error', () => undefined);
     if (!dev.running) return void s.destroy();
     sockets.add(s);
     s.on('close', () => sockets.delete(s));
