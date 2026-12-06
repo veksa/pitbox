@@ -362,8 +362,13 @@ export const formatResult = (method: string, r: unknown): string => {
       if (Array.isArray(x.windows)) return fmtMacWindows(x.serial as string, x.selected as string, x.windows as MacWindow[]);
       if (typeof x.window === 'string') return `${x.serial}: driving ${x.window}${x.size ? ` (${x.size})` : ''}`;
       return `${x.serial}: ${x.mode === 'fullscreen' ? 'app fullscreen' : x.mode === 'resize' ? `window resized to ${x.bounds}` : `app in a freeform window${x.bounds ? ` at ${x.bounds}` : ''}`}`;
-    case 'snapshot':
-      return [...(x.note ? [`note: ${x.note}`] : []), (x.lines as string[]).join('\n') || '(empty screen)'].join('\n');
+    case 'snapshot': {
+      const head = x.note ? [`note: ${x.note}`] : [];
+      // The hash last: what `since=` takes next time.
+      if (x.unchanged) return [...head, `unchanged · screen ${x.hash}`].join('\n');
+      if (x.diff) return [...head, `changed since ${x.since}:`, ...(x.diff as string[]), `screen ${x.hash}`].join('\n');
+      return [...head, (x.lines as string[]).join('\n') || '(empty screen)', ...(x.hash ? [`screen ${x.hash}`] : [])].join('\n');
+    }
     case 'run':
     case 'as':
       return fmtFlow(r as FlowResult);

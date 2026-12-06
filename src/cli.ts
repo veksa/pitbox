@@ -46,7 +46,7 @@ android
   perf [reset [trace]]          since reset: frames, memory, the JS thread, React commits, the JS heap; trace adds the platform's trace (Android)
 
 ui (through the on-device runner; every action waits for the UI to settle and prints what changed)
-  snapshot [--system]           the screen as short lines with refs (@e12)
+  snapshot [--system] [--since <hash>]  the screen as short lines with refs (@e12); since a screen: unchanged or its changes
   press|longpress|doubletap <@ref | id=… | text=… | label=… | words | x,y>
   fill <selector> <text> · type <text> · key back|home|up|down|left|right|center|enter|…|<keycode> …
   swipe up|down|left|right|x1,y1,x2,y2 [ms] [--hold ms] · scroll down until <selector>   --hold: the finger stays down at the end, the screen is taken meanwhile
@@ -231,7 +231,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'key':
       return {method: 'uiKey', params: {device, keys: rest}};
     case 'snapshot':
-      return {method: 'snapshot', params: {device, system: flags.system, bounds: flags.bounds}};
+      return {method: 'snapshot', params: {device, system: flags.system, bounds: flags.bounds, since: flags.since}};
     case 'press':
     case 'longpress':
     case 'doubletap':

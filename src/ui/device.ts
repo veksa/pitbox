@@ -2,6 +2,7 @@
 // changed, waits, scrolling to a target, focus (TV), downscaled screenshots, and recording into a flow. The
 // runners of every platform speak the same JSON-lines protocol, so this class does not know which one it drives.
 
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {KEYS} from '../drivers/android/driver.ts';
@@ -43,6 +44,8 @@ const QUIET_MS = 120;
 const FOLLOW_MS = 1200;
 /** Between two looks at the screen while it is watched for a late effect or followed until it stands still. */
 const LOOK_MS = 80;
+/** How many screens a caller was shown are kept for `snapshot since=`. */
+const SHOWN_KEPT = 8;
 /** Between two looks while a scrolled list is watched for gliding on: longer than a frame, so a slow glide shows. */
 const STILL_LOOK_MS = 150;
 /** How long a scrolled list is watched for gliding on before it counts as still anyway. */
@@ -180,6 +183,26 @@ const aim = (n?: UiNode, snap?: Snapshot) => (n ? {ident: n.id, label: n.t ?? n.
 export class DeviceUi {
   readonly #runner: UiRunner;
   last?: Snapshot;
+
+  /** Screens the caller was shown, by their short hash: the last few, for a `snapshot since=<hash>`. */
+  readonly #shown = new Map<string, Snapshot>();
+
+  /** A short hash of a screen's lines, the screen kept under it for a later `since`. */
+  remember(snap: Snapshot): string {
+    const hash = createHash('sha1').update(snap.lines.join('\n')).digest('hex').slice(0, 8);
+    this.#shown.delete(hash);
+    this.#shown.set(hash, snap);
+    for (const k of this.#shown.keys()) {
+      if (this.#shown.size <= SHOWN_KEPT) break;
+      this.#shown.delete(k);
+    }
+    return hash;
+  }
+
+  /** A screen `remember` kept, if it still has it. */
+  shownAs(hash: string): Snapshot | undefined {
+    return this.#shown.get(hash);
+  }
   /** The last reads of the screen, oldest first, with when each was sent and answered: what `#steady` looks back on. */
   #reads: {sent: number; answered: number; snap: Snapshot}[] = [];
   #size?: {width: number; height: number};

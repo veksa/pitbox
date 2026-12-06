@@ -1133,3 +1133,23 @@ describe('app ids in a call', () => {
     fs.rmSync(dir, {recursive: true, force: true});
   });
 });
+
+describe('a snapshot since a screen', () => {
+  it('says unchanged, or only what changed, with the hash for the next one', async () => {
+    const {formatResult} = await import('./format.ts');
+    expect(formatResult('snapshot', {unchanged: true, hash: 'ab12cd34'})).toBe('unchanged · screen ab12cd34');
+    expect(formatResult('snapshot', {diff: ['+ @e9 text "Saved"'], since: 'ab12cd34', hash: 'ef56ab78'})).toBe('changed since ab12cd34:\n+ @e9 text "Saved"\nscreen ef56ab78');
+    expect(formatResult('snapshot', {lines: ['@e1 button "Go"'], hash: 'ef56ab78'})).toBe('@e1 button "Go"\nscreen ef56ab78');
+  });
+
+  it('keeps the last screens shown by their hash, the same lines under the same hash', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const {buildSnapshot} = await import('./ui/snapshot.ts');
+    const ui = new DeviceUi({call: async () => ({}), stop: async () => undefined} as never);
+    const screen = (t: string) => buildSnapshot([{type: 'app', title: '', pkg: 'com.example.app'}], [{p: -1, w: 0, c: 'Button', b: [0, 0, 10, 10], t, f: 'c'}]);
+    const first = ui.remember(screen('A'));
+    expect(ui.remember(screen('A'))).toBe(first);
+    for (let i = 0; i < 8; i++) ui.remember(screen(`B${i}`));
+    expect(ui.shownAs(first)).toBeUndefined();
+  });
+});

@@ -42,6 +42,7 @@ import {formatResult} from '../format.ts';
 import {fillRoute, isAppLink} from '../flows/flow.ts';
 import {DeviceUi, type UiHooks} from '../ui/device.ts';
 import {parseWidget, widget} from '../ui/widget.ts';
+import {diffSnapshots} from '../ui/snapshot.ts';
 import {AndroidRunner, RUNNER_PACKAGE as ANDROID_RUNNER_PACKAGE} from '../drivers/android/runner.ts';
 import {CrashWatcher} from '../drivers/android/events.ts';
 import {lanAddress} from '../util/lan.ts';
@@ -3226,7 +3227,15 @@ export class Engine {
       const ui = await this.ui(str(p, 'device'));
       const snap = await ui.snapshot({system: bool(p, 'system'), bounds: bool(p, 'bounds')});
       const note = ui.notInFront(snap);
-      return {lines: snap.lines, ...(note ? {note} : {})};
+      const hash = ui.remember(snap);
+      const extra = note ? {note} : {};
+      // Since a screen the caller saw: nothing when it is the same, its changes when they are few, else all of it.
+      const since = str(p, 'since');
+      if (since === hash) return {unchanged: true, hash, ...extra};
+      const before = since ? ui.shownAs(since) : undefined;
+      const diff = before ? diffSnapshots(before, snap) : undefined;
+      if (diff && !diff.full) return {diff: diff.lines, since, hash, ...extra};
+      return {lines: snap.lines, hash, ...extra};
     },
 
     press: async (p: Params) => (await this.ui(str(p, 'device'))).press(req(p, 'target'), (str(p, 'kind') as 'tap' | 'longpress' | 'doubletap' | undefined) ?? 'tap'),

@@ -158,7 +158,7 @@ export const registerTools = (server: ToolServer, config: PitboxConfig, daemon: 
   );
 
   // UI — every action waits for the UI to settle and answers with what changed.
-  tool('snapshot', 'The screen as lines with refs (@e12). Once per new screen; actions then answer with diffs.', {bounds: opt.bool(), system: opt.bool(), device}, 'snapshot');
+  tool('snapshot', 'The screen as lines with refs (@e12), and its hash. Once per new screen; actions then answer with diffs. since=<hash>: "unchanged", or only what changed since that screen.', {bounds: opt.bool(), system: opt.bool(), since: opt.str(), device}, 'snapshot');
   tool('press', 'Tap (kind: longpress, doubletap; right = mouse right click, hover = mouse over). x,y are screen coordinates (the screenshot answer gives the factor from its image); the answer names what a point hit, or says it hit no element.', {target, kind: z.enum(['tap', 'longpress', 'doubletap', 'right', 'hover']).optional(), device}, a =>
     a.kind === 'right' || a.kind === 'hover' ? 'mouse' : 'press',
     a => (a.kind === 'right' || a.kind === 'hover' ? {...a, action: a.kind} : a),
