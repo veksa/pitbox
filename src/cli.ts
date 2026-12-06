@@ -1,6 +1,7 @@
 // pitbox CLI. Every command is a call to the project's daemon (started on demand), printed in the same compact
 // form the MCP server returns.
 
+import fs from 'node:fs';
 import path from 'node:path';
 import {connect} from './daemon/client.ts';
 import {formatResult} from './format.ts';
@@ -208,7 +209,8 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
       // The build's declared variables take their values from this shell, not from the daemon's environment.
       return {method: 'build', params: {...common, platform: rest[0], replace: flags.replace, env: {...process.env}, ...(flags['no-install'] ? {install: false} : {})}};
     case 'install':
-      return {method: 'install', params: {...common, apk: rest[0], replace: flags.replace}};
+      // A file named from the shell's folder, which the daemon (in the project's root) would not find.
+      return {method: 'install', params: {...common, apk: rest[0] && fs.existsSync(path.resolve(rest[0])) ? path.resolve(rest[0]) : rest[0], replace: flags.replace}};
     case 'open':
       return {method: 'open', params: {...common, target: rest[0], relaunch: flags.relaunch, fresh: flags.fresh}};
     case 'downloads':

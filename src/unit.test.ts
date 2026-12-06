@@ -1207,3 +1207,19 @@ describe('a long project document', () => {
     expect(toc.lines.at(-1)).toMatch(/^… 800 more lines: /);
   });
 });
+
+describe('install from a subfolder', () => {
+  it('names the file from the shell folder, so the daemon in the project root finds it', async () => {
+    const {parseArgs, toCall} = await import('./cli.ts');
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'app.apk'), '');
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(toCall(parseArgs(['install', 'app.apk']))).toMatchObject({params: {apk: path.join(fs.realpathSync(dir), 'app.apk')}});
+      expect(toCall(parseArgs(['install', 'missing.apk']))).toMatchObject({params: {apk: 'missing.apk'}});
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+});
