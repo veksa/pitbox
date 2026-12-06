@@ -1356,10 +1356,10 @@ describe('a press whose effect comes late', () => {
       stop: async () => undefined,
     };
     const ui = new DeviceUi(runner as never);
-    const t0 = Date.now();
     const first = await ui.press('id=save');
     expect(first.diff.changed).toBe(false);
-    expect(Date.now() - t0).toBeLessThan(900);
+    // Answered before the effect shows, 900 ms after the tap (the look for a target standing still comes before it).
+    expect(Date.now()).toBeLessThan(shownAt);
     await ui.press('id=done');
     expect(taps).toEqual(['200,150', '200,350']);
   }, 15_000);
