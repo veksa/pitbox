@@ -368,7 +368,7 @@ export const formatResult = (method: string, r: unknown): string => {
       if (x.unchanged) return [...head, `unchanged · screen ${x.hash}`].join('\n');
       if (x.diff) return [...head, `changed since ${x.since}:`, ...(x.diff as string[]), `screen ${x.hash}`].join('\n');
       const lines = x.lines as string[];
-      const empty = x.of !== undefined ? `(no line matches, of ${x.of})` : '(empty screen)';
+      const empty = x.of ? `(no line matches, of ${x.of})` : '(empty screen)';
       const shown = x.of !== undefined && lines.length ? ` · ${lines.length} of ${x.of} lines` : '';
       return [...head, lines.join('\n') || empty, ...(x.hash ? [`screen ${x.hash}${shown}`] : [])].join('\n');
     }

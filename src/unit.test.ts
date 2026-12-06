@@ -1140,6 +1140,8 @@ describe('a snapshot since a screen', () => {
     expect(formatResult('snapshot', {unchanged: true, hash: 'ab12cd34'})).toBe('unchanged · screen ab12cd34');
     expect(formatResult('snapshot', {diff: ['+ @e9 text "Saved"'], since: 'ab12cd34', hash: 'ef56ab78'})).toBe('changed since ab12cd34:\n+ @e9 text "Saved"\nscreen ef56ab78');
     expect(formatResult('snapshot', {lines: ['@e1 button "Go"'], hash: 'ef56ab78'})).toBe('@e1 button "Go"\nscreen ef56ab78');
+    expect(formatResult('snapshot', {lines: [], of: 0, hash: 'ef56ab78'})).toBe('(empty screen)\nscreen ef56ab78');
+    expect(formatResult('snapshot', {lines: [], of: 12, hash: 'ef56ab78'})).toBe('(no line matches, of 12)\nscreen ef56ab78');
   });
 
   it('keeps the last screens shown by their hash, the same lines under the same hash', async () => {
