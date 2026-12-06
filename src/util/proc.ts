@@ -68,14 +68,22 @@ export const failureText = (r: Pick<RunResult, 'code' | 'stdout' | 'stderr' | 't
 export const run = (file: string, args: string[], opts: {cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; encoding?: BufferEncoding | 'buffer'} = {}): Promise<RunResult & {buffer?: Buffer}> =>
   new Promise(resolve => {
     const t0 = performance.now();
-    const child = spawn(file, args, {cwd: opts.cwd, env: opts.env ?? process.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
+    // Its own process group on POSIX, so a timeout kills what it started too (a shell's pipeline, gradlew's
+    // daemon client): killing the group of a child that shares the caller's group is refused.
+    const child = spawn(file, args, {cwd: opts.cwd, env: opts.env ?? process.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32'});
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let timedOut = false;
+    let grace: NodeJS.Timeout | undefined;
     const timer = opts.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
           killTree(child);
+          // Something that left the group can still hold the pipes open, and `close` waits for them: let go of them.
+          grace = setTimeout(() => {
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+          }, 2000);
         }, opts.timeoutMs)
       : undefined;
     child.stdout?.on('data', d => out.push(d));
@@ -85,6 +93,7 @@ export const run = (file: string, args: string[], opts: {cwd?: string; env?: Nod
     else child.stdin?.end();
     child.on('close', (code, signal) => {
       if (timer) clearTimeout(timer);
+      if (grace) clearTimeout(grace);
       const buffer = Buffer.concat(out);
       resolve({
         code,

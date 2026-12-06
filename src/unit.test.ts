@@ -992,3 +992,20 @@ describe('react native cli check', () => {
     }
   });
 });
+
+describe('a command past its time limit', () => {
+  it.skipIf(process.platform === 'win32')('is stopped with what it started, and answers on time even when a pipe stays open', async () => {
+    const {runShell, isAlive} = await import('./util/proc.ts');
+    const t0 = Date.now();
+    const r = await runShell('sleep 7 & echo $!; wait', {timeoutMs: 800});
+    expect(r.timedOut).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(4000);
+    const pid = Number(r.stdout.trim());
+    expect(pid).toBeGreaterThan(0);
+    await new Promise(res => setTimeout(res, 200));
+    expect(isAlive(pid)).toBe(false);
+    const piped = Date.now();
+    await runShell('sleep 6 | cat', {timeoutMs: 800});
+    expect(Date.now() - piped).toBeLessThan(4000);
+  });
+});
