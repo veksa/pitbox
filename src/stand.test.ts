@@ -1,5 +1,6 @@
 // Stand behaviour with real processes: start, adopt, fail with the log, stop, actors, tools, the mock.
 
+import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,6 +41,20 @@ describe('services', () => {
     await new Promise(r => setTimeout(r, 800));
     expect(await tcpOpen(a)).toBe(false);
   }, 30_000);
+
+  it.skipIf(process.platform === 'win32')('never takes a saved pid that a later program has now for the service it started', async () => {
+    const {startedThen} = await import('./stand/services.ts');
+    // This test process started before now: a service saved as started now cannot be it.
+    expect(startedThen(process.pid, Date.now() + 120_000)).toBe(false);
+    expect(startedThen(process.pid, Date.now() - 3_600_000 * 24 * 365)).toBe(false);
+    expect(startedThen(process.pid, undefined)).toBe(true);
+    const child = spawn('sleep', ['5']);
+    try {
+      expect(startedThen(child.pid!, Date.now())).toBe(true);
+    } finally {
+      child.kill();
+    }
+  });
 
   it('fails a service whose start cannot spawn (its folder gone) at once, and leaves this process alone', async () => {
     const port = await freePort();

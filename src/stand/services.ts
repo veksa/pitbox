@@ -11,6 +11,7 @@ import {tailLines} from '../util/text.ts';
 import {checkStack, composeTarget, startServices, stopServices, type ComposeTarget, type StackVerdict} from './compose.ts';
 import {checkProbe, localProbePort, waitForProbe, type ProbeResult} from './health.ts';
 import {writeWhole} from '../util/files.ts';
+import {processStart} from '../lease/lease.ts';
 
 export type ServiceStatus = 'stopped' | 'starting' | 'up' | 'external' | 'down' | 'failed';
 
@@ -109,6 +110,17 @@ const processCommand = async (pid: number): Promise<{name: string; args: string}
   return {name: name.stdout.trim(), args: full.length > 100 ? `${full.slice(0, 97)}...` : full};
 };
 
+
+/**
+ * Whether `pid` still names the process pitbox started at `startedAt`. After a reboot the saved pid can belong to
+ * another program, started later: its group is not the service's to kill. Spawned right after `startedAt`, so its
+ * start lies within seconds of it (the system keeps whole seconds); true where the system cannot tell (Windows).
+ */
+export const startedThen = (pid: number, startedAt: number | undefined): boolean => {
+  if (!startedAt) return true;
+  const start = processStart(pid);
+  return start === undefined || (start >= Math.floor(startedAt / 1000) - 3 && start <= startedAt / 1000 + 30);
+};
 export class ServiceManager {
   readonly #ctx: StandContext;
   #services: Record<string, ServiceConfig>;
@@ -187,7 +199,7 @@ export class ServiceManager {
     if (!known) return false;
     if (known.detached) return true;
     if (known.pid === undefined) return false;
-    return (await liveTree(known.pid, known.startedAt ?? 0)).length > 0;
+    return startedThen(known.pid, known.startedAt) && (await liveTree(known.pid, known.startedAt ?? 0)).length > 0;
   }
 
   #savePids() {
@@ -407,7 +419,7 @@ export class ServiceManager {
         results.push(this.#set(name, {status: 'stopped', pid: undefined, detached: false, own: undefined, startedAt: undefined, detail}));
         continue;
       }
-      if (known?.pid !== undefined && (await liveTree(known.pid, known.startedAt ?? 0)).length) {
+      if (known?.pid !== undefined && startedThen(known.pid, known.startedAt) && (await liveTree(known.pid, known.startedAt ?? 0)).length) {
         this.#set(name, {status: 'stopped'});
         const gone = await killTreeAndWait(known.pid, 8000, known.startedAt ?? 0);
         detail = gone ? `killed pid ${known.pid}` : `pid ${known.pid} did not exit`;
@@ -457,6 +469,6 @@ export class ServiceManager {
 
   /** Stops every process pitbox started, without running stop commands (tests). */
   async killAll() {
-    for (const s of this.#state.values()) if (s.pid) await killTreeAndWait(s.pid, 5000, s.startedAt ?? 0);
+    for (const s of this.#state.values()) if (s.pid && startedThen(s.pid, s.startedAt)) await killTreeAndWait(s.pid, 5000, s.startedAt ?? 0);
   }
 }
