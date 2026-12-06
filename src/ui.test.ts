@@ -861,6 +861,35 @@ describe('scroll until a target shows', () => {
   });
 });
 
+describe('actions at once on one device', () => {
+  it('run one after another, each with its own step', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const nodes: UiNode[] = [
+      {p: -1, w: 0, c: 'Button', b: [0, 100, 1080, 220], id: 'save', t: 'Save', f: 'c'},
+      {p: -1, w: 0, c: 'Button', b: [0, 400, 1080, 520], id: 'next', t: 'Next', f: 'c'},
+    ];
+    const log: string[] = [];
+    const runner = {
+      call: async (cmd: string, args: {x?: number; y?: number}) => {
+        if (cmd === 'tree') return {windows: app, nodes};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        if (cmd === 'tap') {
+          log.push(`down ${args.y}`);
+          await new Promise(r => setTimeout(r, 40));
+          log.push(`up ${args.y}`);
+        }
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never);
+    const [a, b] = await Promise.all([ui.press('text=Save'), ui.press('text=Next')]);
+    expect(log).toEqual(['down 160', 'up 160', 'down 460', 'up 460']);
+    expect([a.step, b.step]).toEqual(['press id=save', 'press id=next']);
+  });
+});
+
 describe('a scroll after a press', () => {
   it("answers with its own step, not the one the press before it chose", async () => {
     const {DeviceUi} = await import('./ui/device.ts');

@@ -726,6 +726,20 @@ export class DeviceUi {
     this.#crashes.begin?.(snap?.windows.map(w => w.pkg));
   }
 
+  /** The action under way on this device, which the next one waits for. */
+  #turn: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Runs an action once the one before it on this device has ended. An action keeps its own state here (its step,
+   * phases, the snapshot its diff starts from) and moves the device's screen: two at once (parallel tool calls, two
+   * sessions of one project) would reset each other's state and press on a screen the other is changing.
+   */
+  #inTurn<T>(action: () => Promise<T>): Promise<T> {
+    const run = this.#turn.then(action, action);
+    this.#turn = run.catch(() => undefined);
+    return run;
+  }
+
   #begin() {
     this.#field = undefined;
     this.phases = {};
@@ -736,7 +750,7 @@ export class DeviceUi {
   }
 
   press(selector: string, kind: 'tap' | 'longpress' | 'doubletap' = 'tap'): Promise<ActResult> {
-    return this.#press(selector, kind).catch(e => this.#hinted(e));
+    return this.#inTurn(() => this.#press(selector, kind).catch(e => this.#hinted(e)));
   }
 
   async #press(selector: string, kind: 'tap' | 'longpress' | 'doubletap'): Promise<ActResult> {
@@ -962,7 +976,7 @@ export class DeviceUi {
   }
 
   fill(selector: string, text: string): Promise<ActResult> {
-    return this.#fill(selector, text).catch(e => this.#hinted(e));
+    return this.#inTurn(() => this.#fill(selector, text).catch(e => this.#hinted(e)));
   }
 
   async #fill(selector: string, text: string): Promise<ActResult> {
@@ -1071,7 +1085,7 @@ export class DeviceUi {
   }
 
   type(text: string): Promise<ActResult> {
-    return this.#type(text).catch(e => this.#hinted(e, true));
+    return this.#inTurn(() => this.#type(text).catch(e => this.#hinted(e, true)));
   }
 
   async #type(text: string): Promise<ActResult> {
@@ -1093,7 +1107,11 @@ export class DeviceUi {
     return {action: 'type', ...(await this.#settle(before)), ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
   }
 
-  async key(keys: string[]): Promise<ActResult> {
+  key(keys: string[]): Promise<ActResult> {
+    return this.#inTurn(() => this.#key(keys));
+  }
+
+  async #key(keys: string[]): Promise<ActResult> {
     const t0 = this.#begin();
     const before = this.last ?? (await this.snapshot());
     this.#front(before);
@@ -1160,7 +1178,11 @@ export class DeviceUi {
    * `hover` moves the pointer over it (tooltips, hover states), `wheel` turns the wheel `steps` notches up or down
    * over a target or the middle of the app's scroller.
    */
-  async mouse(action: 'right' | 'hover' | 'wheel', selector?: string, opts: {direction?: 'up' | 'down'; steps?: number} = {}): Promise<ActResult> {
+  mouse(action: 'right' | 'hover' | 'wheel', selector?: string, opts: {direction?: 'up' | 'down'; steps?: number} = {}): Promise<ActResult> {
+    return this.#inTurn(() => this.#mouse(action, selector, opts));
+  }
+
+  async #mouse(action: 'right' | 'hover' | 'wheel', selector?: string, opts: {direction?: 'up' | 'down'; steps?: number} = {}): Promise<ActResult> {
     const t0 = this.#begin();
     await this.#hooks.beforePointer?.();
     const before = this.last ?? (await this.snapshot());
@@ -1200,7 +1222,11 @@ export class DeviceUi {
    * A watch crown or rotating bezel turned `steps` detents; `down` moves the content as a swipe up would. The
    * events go to the focused view: a scroller that never takes focus does not move (the app's bug, not the tool's).
    */
-  async rotary(direction: 'up' | 'down', steps = 3): Promise<ActResult> {
+  rotary(direction: 'up' | 'down', steps = 3): Promise<ActResult> {
+    return this.#inTurn(() => this.#rotary(direction, steps));
+  }
+
+  async #rotary(direction: 'up' | 'down', steps = 3): Promise<ActResult> {
     const t0 = this.#begin();
     const before = this.last ?? (await this.snapshot());
     this.#front(before);
@@ -1233,7 +1259,11 @@ export class DeviceUi {
    * A touchpad that navigates rather than points (the temple of AI glasses): `forward`/`back`/`up`/`down`
    * swipes move the focus as D-pad keys would, `tap` presses the focused control.
    */
-  async touchpad(gesture: 'forward' | 'back' | 'up' | 'down' | 'tap'): Promise<ActResult> {
+  touchpad(gesture: 'forward' | 'back' | 'up' | 'down' | 'tap'): Promise<ActResult> {
+    return this.#inTurn(() => this.#touchpad(gesture));
+  }
+
+  async #touchpad(gesture: 'forward' | 'back' | 'up' | 'down' | 'tap'): Promise<ActResult> {
     const t0 = this.#begin();
     const before = this.last ?? (await this.snapshot());
     this.#front(before);
@@ -1249,7 +1279,11 @@ export class DeviceUi {
     this.#reads = [];
   }
 
-  async swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string} = {}): Promise<ActResult> {
+  swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string} = {}): Promise<ActResult> {
+    return this.#inTurn(() => this.#swipe(spec, durationMs, opts));
+  }
+
+  async #swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string} = {}): Promise<ActResult> {
     const t0 = this.#begin();
     const before = opts.within ? await this.snapshot() : (this.last ?? (await this.snapshot()));
     this.#front(before);
@@ -1317,7 +1351,11 @@ export class DeviceUi {
    * A finger held between calls: `down` on a target, `move` to another, `up`. Each answers with what changed,
    * so a state that exists only while the finger is down (a scrubber's time label) can be seen.
    */
-  async touch(phase: 'down' | 'move' | 'up', selector?: string): Promise<ActResult> {
+  touch(phase: 'down' | 'move' | 'up', selector?: string): Promise<ActResult> {
+    return this.#inTurn(() => this.#touch(phase, selector));
+  }
+
+  async #touch(phase: 'down' | 'move' | 'up', selector?: string): Promise<ActResult> {
     const t0 = this.#begin();
     let x = 0;
     let y = 0;
@@ -1400,7 +1438,7 @@ export class DeviceUi {
   async scrollUntil(direction: string, selector: string, max = 25, within?: string): Promise<ActResult> {
     const swipeDir = {down: 'up', up: 'down', left: 'right', right: 'left'}[direction];
     if (!swipeDir) throw new Error(`scroll up|down|left|right until <selector>, not "${direction}"`);
-    return this.#seek(swipeDir, direction, selector, max, within);
+    return this.#inTurn(() => this.#seek(swipeDir, direction, selector, max, within));
   }
 
   /**
@@ -1410,7 +1448,7 @@ export class DeviceUi {
   async swipeUntil(direction: string, selector: string, max = 25, within?: string): Promise<ActResult> {
     const scrollDir = {up: 'down', down: 'up', left: 'right', right: 'left'}[direction];
     if (!scrollDir) throw new Error(`swipe up|down|left|right until <selector>, not "${direction}"`);
-    return this.#seek(direction, scrollDir, selector, max, within);
+    return this.#inTurn(() => this.#seek(direction, scrollDir, selector, max, within));
   }
 
   async #seek(swipeDir: string, direction: string, selector: string, max: number, within?: string): Promise<ActResult> {
