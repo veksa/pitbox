@@ -81,6 +81,12 @@ export const statusTiming = {partMs: 15_000};
 const MOCKS_FILE = 'mocks.json';
 
 const str = (p: Params, k: string): string | undefined => (p[k] === undefined || p[k] === null ? undefined : String(p[k]));
+/** A parameter that may be empty, but must be there. */
+const given = (p: Params, k: string): string => {
+  const v = str(p, k);
+  if (v === undefined) throw new Error(`missing parameter: ${k}`);
+  return v;
+};
 const req = (p: Params, k: string): string => {
   const v = str(p, k);
   if (!v) throw new Error(`missing parameter: ${k}`);
@@ -3391,7 +3397,8 @@ export class Engine {
     },
 
     press: async (p: Params) => (await this.ui(str(p, 'device'))).press(req(p, 'target'), (str(p, 'kind') as 'tap' | 'longpress' | 'doubletap' | undefined) ?? 'tap'),
-    fill: async (p: Params) => (await this.ui(str(p, 'device'))).fill(req(p, 'target'), req(p, 'text')),
+    // An empty text empties the field.
+    fill: async (p: Params) => (await this.ui(str(p, 'device'))).fill(req(p, 'target'), given(p, 'text')),
     type: async (p: Params) => (await this.ui(str(p, 'device'))).type(req(p, 'text')),
     uiKey: async (p: Params) => (await this.ui(str(p, 'device'))).key(list(p, 'keys')),
     mouse: async (p: Params) =>

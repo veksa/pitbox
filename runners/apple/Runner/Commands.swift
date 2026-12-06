@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 18
+let runnerVersion = 19
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -857,7 +857,7 @@ final class Commands {
     // focus on). A field gone, or one that gave the focus up as the last key went in (the app submitted or dismissed),
     // took the text: the app moved on, and typing it again would submit twice.
     let now = landing(field, mark, in: a)
-    if case .left(let s) = now, (s.value as? String) == before + text {
+    if case .left(let s) = now, holds(s) == before + text {
       forgive(since: issued)
       return ["set": true]
     }
@@ -866,13 +866,20 @@ final class Commands {
     // meanwhile. Checked, and typed again key by key when the field does not hold what was typed. A part of the
     // text is in the field by then: the retype is not given up for a focus that moved, the field is tapped where it
     // is now to take the focus back first.
-    if case .there(let s) = now, let got = s.value as? String, got != before + text {
+    if case .there(let s) = now, s.value is String, holds(s) != before + text {
       guard try regain(mark, in: a) else { return ["set": true, "gone": true] }
       try clear(field)
       try typeKeys(before + text, into: field, mark: mark, in: a)
       return movedOn(landing(field, mark, in: a), since: issued, retyped: true) ?? ["set": true, "retyped": true]
     }
     return ["set": true]
+  }
+
+  /// What a field read in a snapshot holds: an empty one reports its placeholder as its value (a fill of "" empties
+  /// the field and must not read as keys dropped).
+  private func holds(_ s: XCUIElementSnapshot) -> String {
+    let value = (s.value as? String) ?? ""
+    return value == (s.placeholderValue ?? "") ? "" : value
   }
 
   /// Where a field typed into is once its keys have gone.
