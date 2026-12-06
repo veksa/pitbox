@@ -142,11 +142,15 @@ const nativeBuildSchema = z
   })
   .strict();
 
+/** A package name or bundle id: what goes into device shell command lines, so nothing a shell would read. */
+export const APP_ID = /^[A-Za-z0-9][\w.-]*$/;
+const appId = () => z.string().regex(APP_ID, 'a package name or bundle id (letters, digits, _, - and dots)');
+
 export const configSchema = z.object({
   app: z
     .object({
-      android: z.string().optional(),
-      apple: z.string().optional(),
+      android: appId().optional(),
+      apple: appId().optional(),
       scheme: z.string().optional(),
       /**
        * Link that points the app at the dev server, for `qr` and for `open` without a target:
@@ -160,7 +164,7 @@ export const configSchema = z.object({
        * 'com.example.app'}`. Without it, `app.apple` / `app.android`. A Wear OS app the Data Layer pairs with the
        * phone has the phone's package, so `android` is needed only for a watch app of its own.
        */
-      watch: z.object({apple: z.string().optional(), android: z.string().optional()}).optional(),
+      watch: z.object({apple: appId().optional(), android: appId().optional()}).optional(),
       /**
        * Native builds, made once per fingerprint of their native inputs and kept in a cache every checkout and session
        * of the app shares (`build`): `{android: {command: 'cd android && ./gradlew assembleDebug', output:

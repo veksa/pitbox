@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {loadConfig, resolveFrom, type LoadedConfig} from '../config/load.ts';
-import {DEVICE_PLACEHOLDERS, exposedPorts, type DevicePlaceholder, type ServiceConfig} from '../config/schema.ts';
+import {APP_ID, DEVICE_PLACEHOLDERS, exposedPorts, type DevicePlaceholder, type ServiceConfig} from '../config/schema.ts';
 import {DEVSERVER, DevServer} from '../devserver/devserver.ts';
 import {HOT_REGISTER_MS, HOT_ROUND_MS, hotSettleWait} from '../devserver/proxy.ts';
 import {AndroidDriver, isUnresolvedLink, type AndroidDevice, type Launch, type NetworkProfile} from '../drivers/android/driver.ts';
@@ -174,6 +174,20 @@ export const bundlerProbe = {listeners: portListeners};
 const TEMPLATE_HOLDER = () => ({owner: `template:${process.pid}`, label: 'pitbox · warm template', pid: process.pid, pidStart: processStart(process.pid)});
 
 
+
+/** The parameters that name an app by its package or bundle id in a call (`app` is a widget's label in some). */
+const APP_PARAMS = ['pkg', 'bundle', 'package'] as const;
+
+/**
+ * Refuses a call whose app id is not one: package names and bundle ids are letters, digits, `_`, `-` and dots, and
+ * the drivers put them into device shell command lines (`am force-stop <pkg>`), where `;` or `$(…)` would run.
+ */
+export const checkAppIds = (p: Params) => {
+  for (const k of APP_PARAMS) {
+    const v = p[k];
+    if (typeof v === 'string' && !APP_ID.test(v)) throw new Error(`${k}: not a package name or bundle id: ${JSON.stringify(v)}`);
+  }
+};
 /** What the cached UIs of an engine were built from, compared after a config edit. */
 type UiKeys = {app: string; web: Record<string, string>; mac: Record<string, string>};
 export class Engine {
@@ -2243,6 +2257,7 @@ export class Engine {
     await this.refresh();
     const fn = (this.methods as Record<string, (p: Params) => Promise<unknown>>)[method];
     if (!fn) throw new Error(`unknown method: ${method}`);
+    checkAppIds(p);
     return fn(p);
   }
 
@@ -2493,6 +2508,7 @@ export class Engine {
       const action = str(p, 'action') ?? 'send';
       const device = str(p, 'device');
       const app = str(p, 'app') ?? str(p, 'pkg') ?? str(p, 'bundle') ?? str(p, 'package');
+      if (app !== undefined && !APP_ID.test(app)) throw new Error(`app: not a package name or bundle id: ${JSON.stringify(app)}`);
       switch (action) {
         case 'send': {
           const file = str(p, 'file');

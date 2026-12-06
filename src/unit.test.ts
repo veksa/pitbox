@@ -1114,3 +1114,22 @@ describe('a file name a caller passes', () => {
     expect(() => inside(root, '.', 'a report')).toThrow(/must stay inside/);
   });
 });
+
+describe('app ids in a call', () => {
+  it('refuses one a device shell would read as a command', async () => {
+    const {checkAppIds} = await import('./daemon/engine.ts');
+    expect(() => checkAppIds({pkg: 'com.example.app'})).not.toThrow();
+    expect(() => checkAppIds({bundle: 'com.example.my-app.watchkitapp'})).not.toThrow();
+    expect(() => checkAppIds({app: 'My App'})).not.toThrow();
+    expect(() => checkAppIds({pkg: 'com.example.app; reboot'})).toThrow(/not a package name/);
+    expect(() => checkAppIds({package: '$(id)'})).toThrow(/not a package name/);
+  });
+
+  it('refuses a config whose app id is not one', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-appid-'));
+    const file = path.join(dir, 'pitbox.config.json');
+    fs.writeFileSync(file, JSON.stringify({app: {android: 'com.example.app && reboot'}}));
+    await expect(loadConfig({file})).rejects.toThrow(/app.android: a package name or bundle id/);
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+});
