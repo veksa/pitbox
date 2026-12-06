@@ -230,6 +230,21 @@ export const runnerNotice = (info: {platform?: string; animationWaitOff?: boolea
     ? "this Xcode's XCUITest no longer lets pitbox skip its wait for animations: a press into a system menu (or anything that keeps animating) waits a minute and can time out — use the menu's effect through the app, or an older Xcode"
     : undefined;
 
+/**
+ * The error of a runner started from sources of another version than this host's: the host's build (`dist`) is older
+ * or newer than the runner sources beside it, as when the sources moved on and the host was not built again. The two
+ * then disagree about what a command does (a host that does not wait for a field's focus with a runner that counts on
+ * it types into the wrong field), so the runner is refused rather than driven. Undefined when the versions match, or
+ * when the runner did not say (the next call fails on its own then).
+ */
+export const runnerMismatch = (version: number | undefined): {error: string; hint: string} | undefined =>
+  version === undefined || version === RUNNER_VERSION
+    ? undefined
+    : {
+        error: `the UI runner answers as version ${version}, and this pitbox speaks version ${RUNNER_VERSION}: its build is ${version > RUNNER_VERSION ? 'older' : 'newer'} than the runner sources it built the runner from`,
+        hint: 'build this pitbox again (`yarn build` in its checkout) or run a released one, then restart the daemon',
+      };
+
 /** The runner app's bundle id on the simulator (`PRODUCT_BUNDLE_IDENTIFIER` of the UI test target + `.xctrunner`). */
 export const RUNNER_BUNDLE_ID = 'dev.pitbox.runner.xctrunner';
 
@@ -561,6 +576,11 @@ export class AppleRunner {
   }
 
   async #afterStart() {
+    const mismatch = runnerMismatch((await this.call<{version?: number}>('ping', {}, 10_000).catch(() => ({}) as {version?: number})).version);
+    if (mismatch) {
+      this.#teardown();
+      throw new AppleError(mismatch.error, mismatch.hint);
+    }
     const notice = runnerNotice(await this.call<{platform?: string; animationWaitOff?: boolean}>('info', {}, 30_000).catch(() => ({})));
     if (notice) this.notices.push(notice);
     if (this.#bundleId) await this.call('activate', {}, 30_000).catch(() => undefined);

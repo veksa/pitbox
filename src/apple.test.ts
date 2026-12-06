@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {describe, expect, it, vi} from 'vitest';
-import {AppleRunner, runnerNotice} from './drivers/apple/runner.ts';
+import {AppleRunner, RUNNER_VERSION, runnerMismatch, runnerNotice} from './drivers/apple/runner.ts';
 import {sourceHash} from './drivers/apple/tools.ts';
 import {AppleCrashWatcher, keptReports, parseIps} from './drivers/apple/crashes.ts';
 import {fmtDevices, formatResult} from './format.ts';
@@ -537,6 +537,26 @@ describe('simulator boots', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('apple runner version at start', () => {
+  it('refuses a runner built from sources of another version than the host, naming both', () => {
+    // A host built before the runner sources moved on drove a newer runner: the host typed without waiting for the
+    // field's focus, the runner counted on it, and a password went into the email field.
+    const older = runnerMismatch(RUNNER_VERSION + 4);
+    expect(older?.error).toMatch(new RegExp(`version ${RUNNER_VERSION + 4}, and this pitbox speaks version ${RUNNER_VERSION}: its build is older`));
+    expect(older?.hint).toMatch(/yarn build/);
+    expect(runnerMismatch(RUNNER_VERSION - 1)?.error).toMatch(/its build is newer/);
+    expect(runnerMismatch(RUNNER_VERSION)).toBeUndefined();
+    expect(runnerMismatch(undefined)).toBeUndefined();
+  });
+
+  it('asks every runner it started for its version before driving it', () => {
+    const src = fs.readFileSync('src/drivers/apple/runner.ts', 'utf8');
+    const after = src.slice(src.indexOf('async #afterStart() {'), src.indexOf('/** Connects to the runner'));
+    expect(after).toMatch(/runnerMismatch\(\(await this\.call<\{version\?: number\}>\('ping'/);
+    expect(after).toMatch(/throw new AppleError\(mismatch\.error, mismatch\.hint\)/);
   });
 });
 
