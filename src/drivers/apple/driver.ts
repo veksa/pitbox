@@ -11,6 +11,7 @@ import {failureText, run, which, type RunResult} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
 
 import {AppleError} from './error.ts';
+import {stopHid} from './hid.ts';
 import {appQuiet, forgetProbes, probeLibrary, probeSocket, rememberProbe, type AppQuiet, type ProbePlatform} from './probe.ts';
 import {deviceError, isPhysical, PhysicalDevices, physicalUdid} from './physical.ts';
 import {defaultsArgs, writeSimPrefs, type SimPref} from './simPrefs.ts';
@@ -539,6 +540,7 @@ export class AppleDriver {
     if (r.code !== 0 && !/current state: Shutdown/i.test(r.stderr)) throw new AppleError(`shutdown failed: ${failureText(r)}`);
     this.forgetList();
     forgetProbes(udid);
+    stopHid(udid);
     return {ms: Date.now() - t0, gone: true};
   }
 

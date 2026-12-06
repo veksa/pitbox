@@ -136,6 +136,10 @@ compact text.
   a read after the app stops (up to about 110 ms), so a changed screen is still looked at once more. Apps launched
   outside pitbox settle by trees as before, and so do tvOS apps (their tree holds the next screen as soon as a push
   starts: trees agree 0.4 s before the probe would) and watchOS apps (a push there moves nothing the probe sees).
+  On an upright iPhone or iPad simulator a tap goes in through the simulator's digitizer, as a finger's
+  (`runners/apple/Hid`, one helper kept running per simulator): 25 ms instead of XCUITest's 260 (a switch toggled in
+  0.69 s instead of 0.92 s; a push saves less, its animation is most of it). A turned device or app, a button of a
+  system alert, a foldable and a helper that fails once tap through XCUITest.
 
 ## Checks instead of screenshots
 

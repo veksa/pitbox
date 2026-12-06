@@ -652,6 +652,19 @@ describe('apple hardware keys', () => {
   });
 });
 
+describe('hardware taps', () => {
+  it('go in on upright iPhones and iPads only, never on a shell alert, a turned device or app, or before a tree', async () => {
+    const {tapsByHardware} = await import('./drivers/apple/runner.ts');
+    expect(tapsByHardware('phone', 'com.example.app', false, [390, 844])).toBe(true);
+    expect(tapsByHardware('tablet', undefined, false, [1032, 1376])).toBe(true);
+    expect(tapsByHardware('phone', 'com.apple.springboard', false, [390, 844])).toBe(false);
+    expect(tapsByHardware('phone', 'com.example.app', true, [390, 844])).toBe(false);
+    expect(tapsByHardware('phone', 'com.example.app', false, [844, 390])).toBe(false);
+    expect(tapsByHardware('phone', 'com.example.app', false, undefined)).toBe(false);
+    for (const kind of ['foldable', 'tv', 'watch', 'xr'] as const) expect(tapsByHardware(kind, undefined, false, [390, 844])).toBe(false);
+  });
+});
+
 describe('ui runner start', () => {
   it('a runner given back while it starts (started at boot) never starts xcodebuild, which would boot the simulator again', async () => {
     let listed!: () => void;

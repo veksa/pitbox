@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 15
+let runnerVersion = 16
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -427,7 +427,8 @@ final class Commands {
       }
     }
     #endif
-    let value: [String: Any] = ["windows": windows, "nodes": nodes]
+    // The app's frame tells the host whether its points are the upright screen's (a hardware tap's) or turned.
+    let value: [String: Any] = ["windows": windows, "nodes": nodes, "frame": [Int(root.frame.width), Int(root.frame.height)]]
     let signature = hasher.finalize()
     lastTree = (Date(), id, value, signature)
     return (value, signature)
