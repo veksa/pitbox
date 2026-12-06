@@ -87,6 +87,12 @@ class FakeApple {
     return {wasRunning: false};
   };
   appStateRestore = async (udid: string, _bundleId: string, name: string) => void this.appState.push(`restore ${udid} ${name}`);
+  /** The simulators the app was opened on, as `open <udid>` or `open! <udid>`. */
+  opened: string[] = [];
+  open = async (udid: string, _target: string, opts: {relaunch?: boolean} = {}) => {
+    this.opened.push(`open${opts.relaunch ? '!' : ''} ${udid}`);
+    return {ms: 1};
+  };
 }
 
 class FakeAndroid {
@@ -715,6 +721,8 @@ describe('a run on a session that holds several devices', () => {
     const r = (await e.methods.run({steps: 'press id=a'})) as Run;
     expect(r.ok).toBe(false);
     expect(r.failed?.error).toMatch(/you hold several devices/);
+    // The run, not the step, lacks the device: the answer says how to name one.
+    expect(r.failed?.error).toMatch(/this run names no device: `pitbox run <flow> --device <id>`/);
     await expect(e.methods.tool({name: 'where'})).rejects.toThrow(/holds several/);
   }, 30_000);
 
@@ -724,6 +732,60 @@ describe('a run on a session that holds several devices', () => {
     const r = (await e.methods.run({steps: 'state empty'})) as Run;
     expect(r.failed?.error).toBeUndefined();
     expect(r.ok).toBe(true);
+  }, 30_000);
+
+  /** A session holding an emulator and two simulators, with flow files of its own and its UI stood in for. */
+  const withFlows = async (files: Record<string, string>) => {
+    const flows = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-flows-'));
+    dirs.push(flows);
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(flows, `${name}.flow`), `${text}\n`);
+    const apple = new FakeApple([{}, {}]);
+    const e = await session('erin', {apple, android: new FakeAndroid()}, {flows, signIn: 'sign-in'});
+    await e.methods.boot({avd: 'Test_Phone_Lease'});
+    await e.methods.boot({avd: 'U1'});
+    await e.methods.boot({avd: 'U2'});
+    const ui: string[] = [];
+    const stand = new Proxy({}, {get: (_t, k) => (k === 'spent' || k === 'then' ? undefined : k === 'crashesSince' ? async () => [] : k === 'record' ? () => undefined : async () => ({changed: true, lines: [], ms: 1, file: 'shot.jpg'}))});
+    e.ui = async (device?: string) => {
+      ui.push(String(device));
+      return stand as never;
+    };
+    await e.methods.stateSave({name: 'seeded', device: 'U2'});
+    return {e, apple, ui};
+  };
+  const nestedFlows = (childTail: string[] = []) => ({
+    child: ['state seeded', 'press id=go', 'open!', 'run _helper', 'as viewer', 'wait id=home', ...childTail].join('\n'),
+    _helper: ['open!', 'press id=again'].join('\n'),
+    'sign-in': ['open!', 'fill id=user "${user}"'].join('\n'),
+  });
+
+  it('sends every step of a nested run, of the `_` sub-flow and the sign-in it runs, to the device the outer run names', async () => {
+    const {e, apple, ui} = await withFlows(nestedFlows());
+    const r = (await e.methods.run({device: 'U2', steps: ['press id=start', 'run child', 'press id=end'].join('\n')})) as Run;
+    expect(r.failed?.error).toBeUndefined();
+    expect(r.ok).toBe(true);
+    expect(new Set(ui)).toEqual(new Set(['U2']));
+    expect(apple.opened).toEqual(['open! U2', 'open! U2', 'open! U2']);
+    expect(apple.appState).toEqual(['save U2 pitbox-seeded', 'restore U2 pitbox-seeded']);
+  }, 30_000);
+
+  it('gives a nested run whose first device step comes before any of its parent the device the parent names', async () => {
+    const {e, apple, ui} = await withFlows(nestedFlows());
+    const r = (await e.methods.run({device: 'U2', steps: 'run child'})) as Run;
+    expect(r.failed?.error).toBeUndefined();
+    expect(new Set(ui)).toEqual(new Set(['U2']));
+    expect(apple.opened.every(o => o.endsWith(' U2'))).toBe(true);
+  }, 30_000);
+
+  it('moves only the rest of the sub-flow to the device a `device` step in it names, and the parent goes on where it was', async () => {
+    const {e, apple, ui} = await withFlows(nestedFlows(['device U1', 'open!', 'press id=moved']));
+    const r = (await e.methods.run({device: 'U2', steps: ['press id=start', 'run child', 'press id=end', 'open!'].join('\n')})) as Run;
+    expect(r.failed?.error).toBeUndefined();
+    expect(r.ok).toBe(true);
+    expect(apple.opened).toEqual(['open! U2', 'open! U2', 'open! U2', 'open! U1', 'open! U2']);
+    // press id=moved went to U1; the parent's press id=end and its look after the open! to U2.
+    expect(ui.lastIndexOf('U1')).toBeLessThan(ui.length - 1);
+    expect(ui.at(-1)).toBe('U2');
   }, 30_000);
 });
 

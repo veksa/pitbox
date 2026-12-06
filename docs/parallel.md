@@ -139,7 +139,9 @@ left to each agent's discipline.
   serial of the device this session holds on that platform ([config.md](config.md#tools)); with none, or several,
   the tool is refused rather than pointed at `booted` or the only device adb sees. A run's `tool` steps get the
   run's device. A flow resolves its device once, at its first step that needs one, and every later step goes to it by
-  its udid or serial: a session holding several meets "you hold several devices" only from a call that names none.
+  its udid or serial, the steps of the flows it runs (`run <flow>`, `_` sub-flows, `as`) too: a session holding several
+  meets "you hold several devices" only from a run that names none, at its first step that needs a device, wherever
+  that step is.
 - **Ports are checked, not trusted.** A stand's proxy, push gateway and LLM mock start only on a port nobody
   answers on, and its bundler's port is adopted only from a bundler running in the project: a stand
   never serves, or forwards to, another stand's bundle: every process listening on the port must run in the

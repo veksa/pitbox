@@ -544,20 +544,31 @@ export class Engine {
    * after it gets that device by its id: no step resolves a device of its own, so a session holding several never
    * meets the "which one?" error halfway through a run, and a name that later matches two devices changes nothing.
    * `device X` in the flow resolves the next one the same way.
+   *
+   * A flow the run starts from inside itself (`run <flow>`, a `_` sub-flow, `as <user>`) gets a host of its own from
+   * `nested()`, whose device is its parent's: the one the parent resolved, or resolves at the sub-flow's first step
+   * that needs one. A `device X` in the sub-flow moves the rest of the sub-flow only; its parent goes on where it was.
    */
-  #flowHost(device?: string, variant?: string): FlowHost {
+  #flowHost(device?: string, variant?: string, parent?: {at: () => Promise<string>; any: () => boolean}): FlowHost {
     let pinned: Promise<string> | undefined;
     const at = (): Promise<string> => {
+      if (!pinned && parent) return parent.at();
       pinned ??= this.#pinDevice(device).catch(e => {
         // Not kept when it fails: the step that asked reports why, and the next one asks again.
         pinned = undefined;
+        // A run that names no device meets it at its first step that needs one, wherever that step is (in a sub-flow
+        // too): it says that the run, not the step, is what lacks the device.
+        if (device === undefined && /you hold several devices/.test((e as Error).message)) throw new Error(`${(e as Error).message}\nthis run names no device: \`pitbox run <flow> --device <id>\`, or device=<id> to the run tool`);
         throw e;
       });
       return pinned;
     };
+    // Whether the run has a device without asking for one: named, resolved, or its parent's.
+    const any = (): boolean => device !== undefined || !!pinned || !!parent?.any();
     // For steps that also run with no device at all (a tool, a backend-only state): the run's device once it has one.
-    const ifAny = async (): Promise<string | undefined> => (device !== undefined || pinned ? at() : undefined);
+    const ifAny = async (): Promise<string | undefined> => (any() ? at() : undefined);
     return {
+      nested: () => this.#flowHost(undefined, variant, {at, any}),
       jsErrors: since => this.#jsErrors(since),
       log: line => this.#log(line),
       perf: async (reset, trace) => {
@@ -589,7 +600,7 @@ export class Engine {
       goto: async (route, params) => {
         await this.#goto(await at(), route, params);
       },
-      signIn: async user => runFlow(this.#flowHost(await at()), this.#loadFlow(this.#needSignIn()), {user}),
+      signIn: async user => runFlow(this.#flowHost(undefined, variant, {at, any}), this.#loadFlow(this.#needSignIn()), {user}),
       // A tool's {apple_device} / {android_device} is the run's device on its platform.
       tool: async (name, params) => this.methods.tool({name, params, device: await ifAny()}) as Promise<{code: number | null; output: string}>,
       loadFlow: name => this.#loadFlow(name),

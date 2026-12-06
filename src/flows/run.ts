@@ -20,6 +20,11 @@ export type FlowHost = {
   state: (name: string) => Promise<void>;
   /** Moves the following steps to another device (serial, AVD name or model). */
   setDevice: (name: string) => Promise<void>;
+  /**
+   * The host of a flow this one runs (`run <flow>`): on this run's device, and a `device` step in it moves only its
+   * own steps. A host without one runs the flow on itself.
+   */
+  nested?: () => FlowHost;
   visual: (name: string, masks: string[], target?: string) => Promise<{status: string; score?: number; regions?: number[][]; resized?: string; current?: string}>;
   screenshot: (name?: string, full?: boolean) => Promise<string>;
   /** Where an image taken during a step goes (a held swipe's). */
@@ -501,7 +506,7 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       return;
     case 'run': {
       if (depth > 5) throw new Error('flows nested too deep');
-      const r = await runFlow(host, host.loadFlow(unquote(a[0]!)), kvArgs(a.slice(1)), depth + 1);
+      const r = await runFlow(host.nested?.() ?? host, host.loadFlow(unquote(a[0]!)), kvArgs(a.slice(1)), depth + 1);
       if (!r.ok) throw new Error(`${a[0]} failed at line ${r.failed?.line} (${r.failed?.step}): ${r.failed?.error}`);
       return r.timing;
     }
