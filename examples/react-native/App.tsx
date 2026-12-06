@@ -116,9 +116,15 @@ export default function App() {
       <StatusBar barStyle="dark-content" />
       <SafeAreaView style={styles.screen}>
         {detail ? (
-          <Text testID="detail-screen" style={styles.title} onPress={() => setDetail(undefined)}>
-            Detail {detail}
-          </Text>
+          <View>
+            {/* A header of its own, as a JS navigator draws one: `key back` presses its back button on iOS. */}
+            <View style={styles.back}>
+              <Button testID="back" title="Back" onPress={() => setDetail(undefined)} />
+            </View>
+            <Text testID="detail-screen" style={styles.title} onPress={() => setDetail(undefined)}>
+              Detail {detail}
+            </Text>
+          </View>
         ) : (
           <FlatList
             testID="content-list"
@@ -143,6 +149,7 @@ const styles = StyleSheet.create({
   // One gap between every item of the form; empty texts are left out, or they would widen it.
   form: {gap: 8, marginBottom: 8},
   title: {fontSize: 24},
+  back: {alignSelf: 'flex-start'},
   input: {borderBottomWidth: 1, paddingVertical: 4},
   row: {fontSize: 18, paddingVertical: 12},
 });

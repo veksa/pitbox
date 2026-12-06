@@ -2431,6 +2431,22 @@ describe('back where the device has no back key (iOS)', () => {
     expect(backButton(buildSnapshot(app, root))).toBeUndefined();
   });
 
+  it('finds a back button in a header the app draws itself, at its top left only, by a name that is back', async () => {
+    const {backButton} = await import('./ui/snapshot.ts');
+    const screen: UiNode = {p: -1, w: 0, c: 'Other', b: [0, 0, 402, 874]};
+    const header = (b: [number, number, number, number], named: Partial<UiNode>): UiNode[] => [screen, {p: 0, w: 0, c: 'Button', b, f: 'c', ...named}, {p: 0, w: 0, c: 'Text', b: [141, 458, 261, 498], t: 'Detail 7'}];
+    expect(backButton(buildSnapshot(app, header([8, 60, 80, 100], {t: 'Back'})))).toBe(1);
+    expect(backButton(buildSnapshot(app, header([8, 60, 80, 100], {id: 'header-back', d: 'Go back'})))).toBe(1);
+    expect(backButton(buildSnapshot(app, header([8, 60, 80, 100], {d: 'chevron.backward'})))).toBe(1);
+    // Not named back, not at the top, or not at the left: not a back button.
+    expect(backButton(buildSnapshot(app, header([8, 60, 80, 100], {t: 'Feedback'})))).toBeUndefined();
+    expect(backButton(buildSnapshot(app, header([8, 700, 80, 740], {t: 'Back'})))).toBeUndefined();
+    expect(backButton(buildSnapshot(app, header([300, 60, 390, 100], {t: 'Back'})))).toBeUndefined();
+    // A screen of a few nodes at its top: where the header ends is told by the screen's size.
+    const few: UiNode[] = [{p: -1, w: 0, c: 'Button', b: [16, 63, 72, 101], t: 'Back', f: 'c'}, {p: -1, w: 0, c: 'Text', b: [16, 101, 374, 129], t: 'Detail 42'}];
+    expect(backButton(buildSnapshot(app, few), {width: 390, height: 844})).toBe(0);
+  });
+
   const device = async (nodes: UiNode[]) => {
     const {DeviceUi} = await import('./ui/device.ts');
     const calls: string[] = [];

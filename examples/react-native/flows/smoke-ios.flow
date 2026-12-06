@@ -1,4 +1,4 @@
-# The smoke flow on iOS, where there is no back key: the detail screen closes when it is pressed.
+# The smoke flow on iOS, where there is no back key: `key back` presses the back button of the detail screen's header.
 tool reset
 open!
 wait id=title 90
@@ -15,5 +15,5 @@ expect text="removed"
 scroll down until text="Row 40"
 goto detail id=42
 wait text="Detail 42" 10
-press id=detail-screen
+key back
 expect id=content-list

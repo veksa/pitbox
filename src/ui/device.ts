@@ -1297,7 +1297,8 @@ export class DeviceUi {
    */
   async #back(): Promise<string> {
     let snap = await this.snapshot();
-    let i = backButton(snap);
+    const {width, height} = await this.size();
+    let i = backButton(snap, {width, height});
     const t0 = Date.now();
     let cover: number | undefined;
     let waited = false;
@@ -1305,7 +1306,7 @@ export class DeviceUi {
       waited = true;
       await new Promise(r => setTimeout(r, BACK_LOOK_MS));
       snap = await this.snapshot();
-      i = backButton(snap);
+      i = backButton(snap, {width, height});
     }
     const what = (s: Snapshot, j: number) => {
       const m = s.nodes[j]!;
@@ -1318,10 +1319,11 @@ export class DeviceUi {
       const at = tapPoint(snap, i);
       await this.#call('tap', {x: at.x, y: at.y, ...aim(n, snap)});
       const after = waited ? ` once what covered it went (${((Date.now() - t0) / 1000).toFixed(1)} s)` : '';
-      return `back: pressed the navigation bar's back button${n.t ? ` "${n.t}"` : ''}${after}`;
+      let inBar = false;
+      for (let k = n.p, seen = 0; k >= 0 && seen < 64 && !inBar; k = snap.nodes[k]!.p, seen++) inBar = snap.nodes[k]!.c === 'NavigationBar';
+      return `back: pressed the ${inBar || n.id === 'BackButton' ? "navigation bar's back button" : "back button of the screen's header"}${n.t ? ` "${n.t}"` : ''}${after}`;
     }
     if (i !== undefined && cover !== undefined) stayed = `the back button stayed under ${what(snap, cover)} for ${BACK_COVER_MS / 1000} s`;
-    const {width, height} = await this.size();
     const outside = menuOutside(snap, width, height);
     if (outside) {
       await this.#call('tap', outside);

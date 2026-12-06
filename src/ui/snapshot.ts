@@ -143,9 +143,10 @@ const has = (n: UiNode, flag: string) => (n.f ?? '').includes(flag);
 /**
  * The back button of the navigation bar on top, for `key back` where the platform has no back key (iOS): UIKit's
  * own (`BackButton`), or else the leftmost button of a navigation bar when it sits at the bar's start. The last bar
- * in reading order is the one on top (a pushed screen, the detail of a split view).
+ * in reading order is the one on top (a pushed screen, the detail of a split view). Without a navigation bar, a
+ * button named back at the top left of a header the app draws itself.
  */
-export const backButton = (snap: Pick<Snapshot, 'nodes'>): number | undefined => {
+export const backButton = (snap: Pick<Snapshot, 'nodes'>, screen?: {width: number; height: number}): number | undefined => {
   const bars = snap.nodes.flatMap((n, i) => (n.c === 'NavigationBar' ? [i] : []));
   const inBar = (i: number, bar: number) => {
     for (let k = snap.nodes[i]!.p, seen = 0; k >= 0 && seen < 64; k = snap.nodes[k]!.p, seen++) if (k === bar) return true;
@@ -161,8 +162,21 @@ export const backButton = (snap: Pick<Snapshot, 'nodes'>): number | undefined =>
   }
   // A bar that is not one to the runner (a header drawn by JS) still often carries UIKit's id for its back button.
   const any = snap.nodes.findLastIndex(n => n.c === 'Button' && n.id === 'BackButton');
-  return any >= 0 ? any : undefined;
+  if (any >= 0) return any;
+  // A header an app draws itself (React Native, Flutter, a web view): a button named back at the screen's top left.
+  // The screen's size: a screen of few nodes reaches only partway down.
+  const right = screen?.width ?? Math.max(0, ...snap.nodes.map(n => n.b[2]));
+  const bottom = screen?.height ?? Math.max(0, ...snap.nodes.map(n => n.b[3]));
+  const drawn = snap.nodes
+    .flatMap((n, i) => (interactive(n) && n.b[1] < bottom * HEADER_SHARE && n.b[2] <= right * 0.4 && [n.t, n.d, n.id].some(v => v && BACK_NAME.test(v)) ? [i] : []))
+    .sort((a, b) => snap.nodes[a]!.b[1] - snap.nodes[b]!.b[1] || snap.nodes[a]!.b[0] - snap.nodes[b]!.b[0]);
+  return drawn[0];
 };
+
+/** How far down the screen a header an app draws itself reaches, as a share of the screen. */
+const HEADER_SHARE = 0.2;
+/** A back button's name: the word on its own (`Back`, `Go back`, `header-back`, not `Feedback`), or its symbol. */
+const BACK_NAME = /(?:^|[^a-z])(?:go )?back(?:[^a-z]|$)|^назад$|chevron[._-]?(?:left|backward)|arrow[._-]?(?:left|back(?:ward)?)/i;
 /**
  * What the app draws over a control of a navigation bar at the point `at` (Apple runners): a node listed ahead of the
  * control's bar that holds the point and shows something — a text, a control, an image. UIKit lists a navigation bar
