@@ -3,6 +3,7 @@
 // reused emulator serial, and the push gateway's routing. Leases live in a temporary PITBOX_HOME (src/test-setup.ts).
 
 import {spawn} from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -1281,6 +1282,35 @@ describe('android driver: screenshots', () => {
     for (let i = 0; i < 2; i++) await fold.d.screenshot('emulator-5556', path.join(dir, 'b.png'));
     expect(fold.asked.filter(c => c === 'dumpsys display')).toHaveLength(2);
     expect(fold.asked.at(-1)).toBe('exec-out screencap -d 2 -p');
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+});
+
+describe('android driver: install', () => {
+  it('leaves the very APK already installed alone, and installs any other', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-apk-'));
+    const apk = path.join(dir, 'app.apk');
+    fs.writeFileSync(apk, 'build one');
+    const sha = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
+    const device = (installed: string, splits = false) => {
+      const installs: string[] = [];
+      const d = Object.assign(new AndroidDriver(process.execPath), {
+        shell: async (_s: string, cmd: string) =>
+          cmd.startsWith('pm path') ? `package:/data/app/~~x==/com.example.app-1/base.apk\n${splits ? 'package:/data/app/~~x==/com.example.app-1/split_config.arm64_v8a.apk\n' : ''}` : `${sha(installed)}  /data/app/~~x==/com.example.app-1/base.apk\n`,
+        adb: async (args: string[]) => (installs.push(args.join(' ')), {code: 0, stdout: 'Success\n', stderr: '', ms: 1}),
+      });
+      return {d, installs};
+    };
+    const same = device('build one');
+    expect(await same.d.install('emulator-5554', apk, {pkg: 'com.example.app'})).toMatchObject({same: true});
+    expect(same.installs).toEqual([]);
+    const other = device('build zero');
+    expect((await other.d.install('emulator-5554', apk, {pkg: 'com.example.app'})).same).toBeUndefined();
+    expect(other.installs).toHaveLength(1);
+    // Installed in parts: the base alone is not the whole app.
+    const split = device('build one', true);
+    await split.d.install('emulator-5554', apk, {pkg: 'com.example.app'});
+    expect(split.installs).toHaveLength(1);
     fs.rmSync(dir, {recursive: true, force: true});
   });
 });

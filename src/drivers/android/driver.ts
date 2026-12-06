@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync, spawn, type ChildProcess, type SpawnOptions} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {processStart, sameStart} from '../../lease/lease.ts';
 import {isAlive, launchHidden, run, type RunResult} from '../../util/proc.ts';
 import {tailLines} from '../../util/text.ts';
@@ -795,9 +795,11 @@ export class AndroidDriver {
     return {ms: Date.now() - t0, gone: false};
   }
 
-  async install(serial: string, apk: string, opts: {replace?: boolean; pkg?: string} = {}): Promise<{ms: number; replaced: boolean; note?: string}> {
+  async install(serial: string, apk: string, opts: {replace?: boolean; pkg?: string} = {}): Promise<{ms: number; replaced: boolean; same?: true; note?: string}> {
     if (!fs.existsSync(apk)) throw new AndroidError(`no such file: ${apk}`);
     const t0 = Date.now();
+    // The very APK already installed: nothing to do. An install takes seconds for a big APK and stops the app.
+    if (opts.pkg && (await this.#installedSame(serial, opts.pkg, apk).catch(() => false))) return {ms: Date.now() - t0, replaced: false, same: true};
     let grant = ['-g'];
     let note: string | undefined;
     let r = await this.#installApk(serial, ['install', '-r', '-d', ...grant, apk]);
@@ -1080,6 +1082,20 @@ export class AndroidDriver {
       if (cur) await this.shell(serial, `wm density ${cur}`);
     }
     return done;
+  }
+
+  /** Whether the package is installed from this very file: one APK (no splits) with the same SHA-256. */
+  async #installedSame(serial: string, pkg: string, apk: string): Promise<boolean> {
+    const paths = (await this.shell(serial, `pm path ${pkg}`, 10_000))
+      .split('\n')
+      .map(l => /^package:(\S+)/.exec(l.trim())?.[1])
+      .filter((x): x is string => !!x);
+    if (paths.length !== 1 || paths[0]!.includes("'")) return false;
+    const there = /^([0-9a-f]{64})\s/.exec(await this.shell(serial, `sha256sum '${paths[0]}'`, 30_000))?.[1];
+    if (!there) return false;
+    const hash = createHash('sha256');
+    for await (const chunk of fs.createReadStream(apk)) hash.update(chunk as Buffer);
+    return hash.digest('hex') === there;
   }
 
   async network(serial: string, profile: NetworkProfile): Promise<string> {

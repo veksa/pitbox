@@ -626,6 +626,7 @@ export const formatResult = (method: string, r: unknown): string => {
       return `${what} · ${x.inputs} native inputs${variant}${waited}${dropped}${inst ? `\ninstalled on ${inst.on} in ${seconds(inst.ms)}` : `\n${x.artifact}`}`;
     }
     case 'install':
+      if (x.same) return `already installed on ${x.serial ?? x.udid}: the same build (${seconds(x.ms as number)} to check)`;
       return `installed${x.bundleId ? ` ${x.bundleId}` : ''} on ${x.serial ?? x.udid} in ${seconds(x.ms as number)}${x.replaced ? ' (uninstalled the old build first)' : ''}${x.note ? `\nnote: ${x.note}` : ''}`;
     case 'uninstall':
       return x.absent ? `${x.uninstalled} was not installed on ${x.serial ?? x.udid}` : `uninstalled ${x.uninstalled} from ${x.serial ?? x.udid}`;
