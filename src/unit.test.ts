@@ -1066,3 +1066,25 @@ describe('daemon call timeouts', () => {
     expect(callTimeoutMs('press')).toBe(15 * 60_000);
   });
 });
+
+describe('config keys pitbox does not know', () => {
+  it('are named, typos above all, while the examples and editor keys pass clean', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-keys-'));
+    const file = path.join(dir, 'pitbox.config.json');
+    fs.writeFileSync(file, JSON.stringify({$schema: './schema.json', app: {android: 'com.example.app'}, devServer: {port: 1}, services: {api: {start: 'x', healthcheck: 'tcp:1'}}}));
+    expect((await loadConfig({file})).unknownKeys).toEqual(['devServer', 'services.api.healthcheck']);
+    fs.rmSync(dir, {recursive: true, force: true});
+    for (const example of ['android', 'apple', 'mac', 'react-native']) {
+      expect((await loadConfig({file: path.join('examples', example, 'pitbox.config.ts')})).unknownKeys, example).toBeUndefined();
+    }
+  });
+});
+
+describe('doctor on config keys', () => {
+  it('warns of each key pitbox does not know', async () => {
+    const {runDoctor} = await import('./doctor/run.ts');
+    const ctx = {root: '/work/app', config: {}, unknownKeys: ['devServer'], services: {} as never, exposedPorts: []};
+    const r = await runDoctor(ctx, {only: ['config-keys']});
+    expect(r.findings).toEqual([expect.objectContaining({rule: 'config-keys', severity: 'warn', message: expect.stringContaining('devServer')})]);
+  });
+});

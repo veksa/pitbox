@@ -34,6 +34,29 @@ export type LoadedConfig = {
   config: PitboxConfig;
   /** Where pitbox keeps logs and runtime state for this project. */
   stateDir: string;
+  /** Keys pitbox does not know, which the schema dropped (`services.api.healthcheck`): most often a typo. */
+  unknownKeys?: string[];
+};
+
+/**
+ * The paths of keys in `raw` that are gone from `parsed`: what the schema stripped as unknown. A typo (`devServer`,
+ * `healthcheck`) would otherwise be dropped without a word and its setting silently not apply. `$schema` and other
+ * `$` keys are an editor's, never a typo.
+ */
+export const strippedKeys = (raw: unknown, parsed: unknown, at = ''): string[] => {
+  if (!raw || !parsed || typeof raw !== 'object' || typeof parsed !== 'object') return [];
+  if (Array.isArray(raw)) return Array.isArray(parsed) ? raw.flatMap((r, i) => strippedKeys(r, parsed[i], `${at}[${i}]`)) : [];
+  if (Array.isArray(parsed)) return [];
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(raw)) {
+    const p = at ? `${at}.${k}` : k;
+    if (!(k in parsed)) {
+      if (!k.startsWith('$') && v !== undefined) out.push(p);
+      continue;
+    }
+    out.push(...strippedKeys(v, (parsed as Record<string, unknown>)[k], p));
+  }
+  return out;
 };
 
 /** Walks up from `from` to the first directory holding a config file. */
@@ -89,7 +112,8 @@ export const loadConfig = async (opts: {file?: string; cwd?: string} = {}): Prom
     throw new Error(`invalid config ${file}:\n  services.devserver: the name is reserved for the devserver section`);
   }
   const root = path.dirname(file);
-  return {root, file, config, stateDir: path.join(root, '.pitbox')};
+  const unknownKeys = strippedKeys(raw, config);
+  return {root, file, config, stateDir: path.join(root, '.pitbox'), ...(unknownKeys.length ? {unknownKeys} : {})};
 };
 
 /** Resolves a path from the config against the config's directory. */

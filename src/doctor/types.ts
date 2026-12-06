@@ -20,6 +20,8 @@ export type Finding = {
 export type DoctorContext = {
   root: string;
   config: PitboxConfig;
+  /** Keys in the config pitbox does not know, dropped when it was read (`LoadedConfig.unknownKeys`). */
+  unknownKeys?: string[];
   services: ServiceManager;
   /** Undefined when adb is not installed. */
   android?: AndroidDriver;

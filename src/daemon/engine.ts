@@ -3583,7 +3583,7 @@ export class Engine {
     doctor: async (p: Params) => {
       const extra = await loadProjectRules(this.#loaded.root, this.config.doctor);
       return runDoctor(
-        {root: this.#loaded.root, config: this.config, services: this.services, android: this.android, exposedPorts: exposedPorts(this.config), forwardHealth: () => this.forwardHealth(),
+        {root: this.#loaded.root, config: this.config, unknownKeys: this.#loaded.unknownKeys, services: this.services, android: this.android, exposedPorts: exposedPorts(this.config), forwardHealth: () => this.forwardHealth(),
           othersHold: (serial, instance) => this.#othersHold('android', serial, instance),
           offline: serial => this.#offline.has(serial),
           useRelay: serial => this.useRelay(serial),

@@ -653,6 +653,18 @@ export const deviceLeases: Rule = {
     })),
 };
 
+export const configKeys: Rule = {
+  id: 'config-keys',
+  title: 'every key in the config is one pitbox knows',
+  check: async ctx =>
+    (ctx.unknownKeys ?? []).map(key => ({
+      rule: 'config-keys',
+      severity: 'warn' as const,
+      message: `the config's ${key} is not a pitbox setting and does nothing`,
+      hint: 'a typo? docs/config.md lists every field',
+    })),
+};
+
 export const createdListAside: Rule = {
   id: 'created-list',
   title: 'pitbox knows every simulator and emulator it created',
@@ -665,4 +677,4 @@ export const createdListAside: Rule = {
     })),
 };
 
-export const builtinRules: Rule[] = [communityCli, bundlerOnLan, adbAvailable, adbServer, adbBinaries, androidDevice, reversePorts, forwardData, systemDialog, ciDevServer, leftoverDisplay, releaseBuild, deviceLocked, physicalApple, cleartext, animations, emulatorSlim, servicesHealthy, dataPartition, metroWindowsWatcher, macPermissions, daemonVersions, webTouch, toolDevices, portBlock, deviceLeases, createdListAside];
+export const builtinRules: Rule[] = [communityCli, bundlerOnLan, adbAvailable, adbServer, adbBinaries, androidDevice, reversePorts, forwardData, systemDialog, ciDevServer, leftoverDisplay, releaseBuild, deviceLocked, physicalApple, cleartext, animations, emulatorSlim, servicesHealthy, dataPartition, metroWindowsWatcher, macPermissions, daemonVersions, webTouch, toolDevices, portBlock, deviceLeases, createdListAside, configKeys];
