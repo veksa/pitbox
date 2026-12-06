@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 5
+let runnerVersion = 6
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -821,13 +821,18 @@ final class Commands {
   private func type(_ text: String, into field: XCUIElement, _ req: [String: Any]) throws -> [String: Any] {
     if !(req["append"] as? Bool ?? false) { try clear(field) }
     let before = req["append"] as? Bool ?? false ? ((field.value as? String) ?? "") : ""
+    // `field` can be the query for the focused element, which types into whichever field holds the focus when the
+    // keys go: a retype first checks that the focus is still on this field.
+    let frame = field.frame
+    let (a, _) = front(req)
     if field.elementType == .secureTextField {
-      return try secureText(field, text, held: before == (field.placeholderValue ?? "") ? 0 : before.count)
+      return try secureText(field, text, held: before == (field.placeholderValue ?? "") ? 0 : before.count, frame: frame, in: a)
     }
     if !text.isEmpty { Quiescence.waiting { field.typeText(text) } }
     // A controlled React Native input re-renders between keystrokes and can drop one that XCUITest typed
     // meanwhile. Checked, and typed again key by key when the field does not hold what was typed.
     if let got = field.value as? String, got != before + text {
+      try focusHeld(frame, in: a, timeout: 1)
       try clear(field)
       for ch in before + text {
         Quiescence.waiting { field.typeText(String(ch)) }
@@ -836,6 +841,28 @@ final class Commands {
       return ["set": true, "retyped": true]
     }
     return ["set": true]
+  }
+
+  /// Waits up to `timeout` for the field at `frame` to hold the keyboard focus, and fails naming the element that
+  /// holds it otherwise: keys typed then would go to that element.
+  private func focusHeld(_ frame: CGRect, in a: XCUIApplication, timeout: TimeInterval) throws {
+    #if !os(iOS)
+    // Only iOS types into the focus query: visionOS reports no keyboard focus (the field there is the element found
+    // by its bounds), and tvOS types through its own fullscreen keyboard.
+    return
+    #else
+    let focused = a.descendants(matching: .any).element(matching: NSPredicate(format: "hasKeyboardFocus == true"))
+    let end = Date().addingTimeInterval(timeout)
+    while true {
+      if focused.exists, Self.same(focused.frame, frame) { return }
+      if Date() >= end { break }
+      Thread.sleep(forTimeInterval: 0.05)
+    }
+    guard focused.exists else { throw RunnerError("no field holds the keyboard focus to type into again: nothing typed") }
+    let d = describe(focused)
+    let name = [d["c"] as? String, (d["id"] as? String).map { "#\($0)" }, (d["t"] as? String).map { "\"\($0)\"" }].compactMap { $0 }.joined(separator: " ")
+    throw RunnerError("the keyboard focus left the field for \(name) before it was typed into again: nothing typed")
+    #endif
   }
 
   /// What a field holds: an empty one reports its placeholder as its value.
@@ -880,7 +907,7 @@ final class Commands {
   /// the text arrives, or none — and a delete there empties the whole field, as iOS does for a secure field. A fill
   /// into an empty field is therefore typed again key by key from an empty field before the paste is tried: on the
   /// simulator the paste does not reach a secure field at all, so it alone would leave the field empty.
-  private func secureText(_ field: XCUIElement, _ text: String, held: Int) throws -> [String: Any] {
+  private func secureText(_ field: XCUIElement, _ text: String, held: Int, frame: CGRect, in a: XCUIApplication) throws -> [String: Any] {
     // An empty field reports its placeholder as its value.
     let count = { () -> Int in
       let value = (field.value as? String) ?? ""
@@ -892,11 +919,15 @@ final class Commands {
     // tvOS has no touch to tap the field again with.
     #if !os(tvOS)
     if held == 0 {
-      // Tapped again first: the keys of a burst that landed nowhere went to a field that had not yet taken them.
+      // Tapped again first: the keys of a burst that landed nowhere went to a field that had not yet taken them. The
+      // tap goes to the field's frame, not to `field`, which can be the query for the focused element; the keys go
+      // only once the focus is back on the field, never to another one.
       for settle in [0.5, 1.5] {
+        try focusHeld(frame, in: a, timeout: 1)
         try clear(field)
-        field.tap()
+        a.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
         Thread.sleep(forTimeInterval: settle)
+        try focusHeld(frame, in: a, timeout: 1.5)
         for ch in text {
           Quiescence.waiting { field.typeText(String(ch)) }
           Thread.sleep(forTimeInterval: 0.05)

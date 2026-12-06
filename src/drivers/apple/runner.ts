@@ -20,7 +20,7 @@ import {muxConnect} from './usbmux.ts';
 import {hid, hidChord} from './hid.ts';
 
 /** Must match `runnerVersion` in runners/apple/Runner/Commands.swift. */
-export const RUNNER_VERSION = 5;
+export const RUNNER_VERSION = 6;
 
 const DESTINATIONS: Record<SimKind, string> = {phone: 'iOS Simulator', foldable: 'iOS Simulator', tablet: 'iOS Simulator', tv: 'tvOS Simulator', xr: 'visionOS Simulator', watch: 'watchOS Simulator'};
 
@@ -277,6 +277,13 @@ export class AppleRunner {
   /** On iOS `text` waits for the field to take keyboard focus itself (`DeviceUi.fill`). */
   get waitsForFocus() {
     return this.#kind === 'phone' || this.#kind === 'tablet' || this.#kind === 'foldable';
+  }
+  /**
+   * On iOS `text` types into the field holding the keyboard focus, which `focus` reports (`hasKeyboardFocus`): a fill
+   * waits for its field to hold it (`DeviceUi.fill`). visionOS reports no keyboard focus; tvOS has no touch.
+   */
+  get typesIntoFocus() {
+    return this.waitsForFocus;
   }
   /** Told once with the next action's answer (`DeviceUi`). */
   readonly notices: string[] = [];

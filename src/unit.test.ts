@@ -382,9 +382,21 @@ describe('the apple runner tree', () => {
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
     const secure = swift.slice(swift.indexOf('private func secureText('), swift.indexOf('#if os(iOS) || os(visionOS)', swift.indexOf('private func secureText(')));
     expect(secure).toMatch(/if held == 0 \{/);
-    expect(secure).toMatch(/try clear\(field\)\s+field\.tap\(\)/);
-    expect(secure).toMatch(/for ch in text \{\s+Quiescence\.waiting \{ field\.typeText\(String\(ch\)\) \}/);
+    // Tapped at the field's frame, not through `field`, which can be the query for the focused element (the field
+    // focused before), and typed into only once the focus is back on the field.
+    expect(secure).toMatch(/try clear\(field\)\s+a\.coordinate\(withNormalizedOffset: \.zero\)\.withOffset\(CGVector\(dx: frame\.midX, dy: frame\.midY\)\)\.tap\(\)/);
+    expect(secure).not.toMatch(/field\.tap\(\)/);
+    expect(secure).toMatch(/try focusHeld\(frame, in: a, timeout: [\d.]+\)\s+for ch in text \{\s+Quiescence\.waiting \{ field\.typeText\(String\(ch\)\) \}/);
     expect(secure).toMatch(/return \["set": true, "retyped": true\]/);
+  });
+
+  it('types a dropped fill again only while the focus is still on its field', () => {
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('private func focusHeld('));
+    expect(type).toMatch(/got != before \+ text \{\s+try focusHeld\(frame, in: a, timeout: [\d.]+\)\s+try clear\(field\)/);
+    const held = swift.slice(swift.indexOf('private func focusHeld('), swift.indexOf('private func shown('));
+    expect(held).toMatch(/Self\.same\(focused\.frame, frame\)/);
+    expect(held).toMatch(/throw RunnerError\("the keyboard focus left the field for/);
   });
 });
 

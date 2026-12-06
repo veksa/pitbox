@@ -2650,3 +2650,82 @@ describe('a wait for a target among many alike controls', () => {
     expect(Date.now() - t1).toBeLessThan(3000);
   }, 15_000);
 });
+
+describe('a fill on a runner that types into the focused field', () => {
+  // The tap returns before the app has moved the keyboard focus: typed at once, the text goes to the field that
+  // held the focus before.
+  const email = (): UiNode => ({p: -1, w: 0, c: 'TextField', b: [0, 100, 400, 150], id: 'auth-email', f: 'cfe', t: 'a@example.test'});
+  const password = (): UiNode => ({p: -1, w: 0, c: 'SecureTextField', b: [0, 200, 400, 250], id: 'auth-password', f: 'cfep'});
+  /** `arrives(taps, looks)`: whether the focus is on the password field after that many taps on it and looks at the focus since. */
+  const fake = (arrives: (taps: number, looks: number) => boolean) => {
+    const typed: string[] = [];
+    let taps = 0;
+    let looks = 0;
+    const focused = () => (taps > 0 && arrives(taps, looks) ? password() : email());
+    const runner = {
+      waitsForFocus: true,
+      typesIntoFocus: true,
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap' && args.y === 225) {
+          taps++;
+          looks = 0;
+        }
+        if (cmd === 'focus') {
+          looks++;
+          return {input: focused()};
+        }
+        if (cmd === 'text') {
+          typed.push(`${focused().id} ${args.text}`);
+          return {set: true};
+        }
+        if (cmd === 'tree') return {windows: [{type: 'app', title: '', pkg: 'com.example.app'}], nodes: [email(), password()]};
+        if (cmd === 'info') return {width: 400, height: 900};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    return {runner, typed, taps: () => taps};
+  };
+
+  it('types only once the focus has come to its field', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake((_, looks) => looks > 3);
+    await new DeviceUi(f.runner as never).fill('id=auth-password', 'Secret-1');
+    expect(f.typed).toEqual(['auth-password Secret-1']);
+    expect(f.taps()).toBe(1);
+  });
+
+  it('taps its field once more when the focus has not come, and types once it has', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake(taps => taps >= 2);
+    const r = await new DeviceUi(f.runner as never).fill('id=auth-password', 'Secret-1');
+    expect(f.typed).toEqual(['auth-password Secret-1']);
+    expect(f.taps()).toBe(2);
+    expect(r.note).toMatch(/did not take the keyboard focus at first: tapped again/);
+  });
+
+  it('fails naming the field that holds the focus, typing nothing, when the focus stays there', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake(() => false);
+    await expect(new DeviceUi(f.runner as never).fill('id=auth-password', 'Secret-1')).rejects.toThrow(/"id=auth-password" did not take the keyboard focus after two taps: TextField #auth-email "a@example.test" holds it/);
+    expect(f.typed).toEqual([]);
+  }, 10_000);
+
+  it('types after a press of the field only once the focus has come to it', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake((_, looks) => looks > 3);
+    const ui = new DeviceUi(f.runner as never);
+    await ui.press('id=auth-password');
+    await ui.type('Secret-1');
+    expect(f.typed).toEqual(['auth-password Secret-1']);
+  });
+
+  it('refuses to type after a press of the field when the focus stays on another one', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const f = fake(() => false);
+    const ui = new DeviceUi(f.runner as never);
+    await ui.press('id=auth-password');
+    await expect(ui.type('Secret-1')).rejects.toThrow(/"id=auth-password" did not take the keyboard focus within 1500 ms: TextField #auth-email/);
+    expect(f.typed).toEqual([]);
+  });
+});

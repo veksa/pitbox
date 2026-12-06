@@ -9,6 +9,7 @@ import {keyOf} from '../drivers/android/formfactor.ts';
 import type {AppEvent} from '../drivers/android/events.ts';
 import {framesMotion, isMoving} from './motion.ts';
 import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
+import {awaitFocus} from './focus.ts';
 import {backButton, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** For a check that swallows a miss (a poll, a look again): the closest-nodes hint is for an error a person reads. */
@@ -108,6 +109,12 @@ export type UiRunner = {
    * instead of first waiting for the screen to go quiet while the keyboard slides in.
    */
   waitsForFocus?: boolean;
+  /**
+   * `text` types into whichever field holds the keyboard focus (XCUITest's typeText) and `focus` reports that field:
+   * a fill or a type first waits for its field to hold the focus (`awaitFocus`), as a tap moves it a moment after
+   * the tap returns and keys typed meanwhile go to the field focused before.
+   */
+  typesIntoFocus?: boolean;
   /**
    * `idle` answers quiet only once two trees `quiet` apart are the same, nodes where they were (XCUITest), rather
    * than when the platform's events stop: a change seen right after it needs no second look.
@@ -479,6 +486,30 @@ export class DeviceUi {
 
   /** Text went into a field: a keyboard may still be on its way up. */
   #typed = false;
+  /** The editable field the last action pressed or filled, for a `type` right after it to wait for its focus. */
+  #field?: {selector: string; node: UiNode};
+
+  /**
+   * On a runner that types into the focused field: waits for `node` to hold the keyboard focus (`awaitFocus`) and
+   * answers the node to type into; elsewhere the node as it is. `selector` finds the node again on a new screen, so
+   * never a ref (`steady`).
+   */
+  async #focusOn(selector: string, node: UiNode, retap: boolean): Promise<{node: UiNode; retapped: boolean}> {
+    if (!this.#runner.typesIntoFocus) return {node, retapped: false};
+    return awaitFocus(selector, node, {
+      focused: async () => (await this.#call<{input?: UiNode}>('focus').catch(() => ({}) as {input?: UiNode})).input,
+      relocate: async () => {
+        try {
+          return resolveTarget(await this.snapshot(), selector, QUIET).node;
+        } catch {
+          return undefined;
+        }
+      },
+      tap: async n => {
+        await this.#call('tap', {x: Math.round((n.b[0] + n.b[2]) / 2), y: Math.round((n.b[1] + n.b[3]) / 2)});
+      },
+    }, retap);
+  }
 
   /**
    * Resolves against the last snapshot for refs, against a fresh one for everything else. With `scroll`, a target
@@ -665,6 +696,7 @@ export class DeviceUi {
   }
 
   #begin() {
+    this.#field = undefined;
     this.phases = {};
     this.#asked = undefined;
     this.#step = undefined;
@@ -799,6 +831,8 @@ export class DeviceUi {
     // A system offer declined while the press settled (the sign-in it answered brought it up).
     const declined = this.declined.splice(0);
     if (declined.length) note = [note, ...declined].filter(Boolean).join('; ');
+    // A field pressed: a `type` right after waits for it to hold the keyboard focus.
+    if (kind === 'tap' && target.node && target.index !== undefined && (target.node.f ?? '').includes('e')) this.#field = {selector: selectorFor(snap, target.index), node: target.node};
     return {action: kind, target: target.ref ?? `${target.x},${target.y}`, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
   }
 
@@ -845,11 +879,15 @@ export class DeviceUi {
     await this.#call('tap', {x: target.x, y: target.y});
     if (!this.#runner.waitsForFocus) await this.#call('idle', {quiet: 150, timeout: 1000}, 6000);
     const editable = target.node && (target.node.f ?? '').includes('e');
-    const args = {text, ...(editable ? {bounds: target.node!.b} : {})};
+    let note: string | undefined;
+    // Typed only into the field once it holds the keyboard focus, never into the one that held it before the tap.
+    const steady = target.index !== undefined ? selectorFor(snap, target.index) : selector;
+    const focus = editable ? await this.#focusOn(steady, target.node!, true) : undefined;
+    if (focus?.retapped) note = 'the field did not take the keyboard focus at first: tapped again';
+    const args = {text, ...(focus ? {bounds: focus.node.b} : {})};
     let r = await this.#call<{set: boolean; retyped?: boolean}>('text', args);
     // The tap brought up a fullscreen keyboard, which hides the field's window: with the keyboard gone the field
     // keeps its focus and takes the text.
-    let note: string | undefined;
     const after = r.set ? undefined : await this.snapshot();
     if (after && editable && !after.windows.some(w => w.type === 'ime')) {
       // An editable field that took no focus and no keyboard up: the tap did not reach it (the system dropped the
@@ -863,7 +901,8 @@ export class DeviceUi {
       if (again?.node && (again.node.f ?? '').includes('e')) {
         await this.#call('tap', {x: again.x, y: again.y});
         if (!this.#runner.waitsForFocus) await this.#call('idle', {quiet: 150, timeout: 1000}, 6000);
-        r = await this.#call<{set: boolean; retyped?: boolean}>('text', {text, bounds: again.node.b});
+        const field = (await this.#focusOn(steady, again.node, false)).node;
+        r = await this.#call<{set: boolean; retyped?: boolean}>('text', {text, bounds: field.b});
         if (r.set) note = 'the field did not take the first tap: tapped again';
       }
     } else if (after?.windows.some(w => w.type === 'ime')) {
@@ -900,7 +939,7 @@ export class DeviceUi {
       const now = await this.snapshot();
       const field = astray(now);
       if (field) {
-        r = await this.#call<{set: boolean; retyped?: boolean}>('text', {text, bounds: field.b});
+        r = await this.#call<{set: boolean; retyped?: boolean}>('text', {text, bounds: (await this.#focusOn(steady, field, false)).node.b});
         note = [note, "the text went to the keyboard's window, not the field: typed into the field again"].filter(Boolean).join('; ');
         settled = await this.#settle(snap);
       }
@@ -920,6 +959,7 @@ export class DeviceUi {
     }
     // Without a keyboard yet, the next press still gives one a moment to come up.
     this.#typed = !ime(this.last);
+    if (target.node && editable) this.#field = {selector: steady, node: target.node};
     // The field dropped keys typed in one go and the runner typed it all again key by key: said, as a controlled
     // input then renders about twice per key (a render budget over the fill counts them).
     if (r.retyped) note = [note, 'the field dropped keys typed in one go: cleared and typed again key by key'].filter(Boolean).join('; ');
@@ -931,9 +971,16 @@ export class DeviceUi {
   }
 
   async #type(text: string): Promise<ActResult> {
+    const field = this.#field;
     const t0 = this.#begin();
     const before = this.last;
     this.#front(before);
+    // Right after a press or fill of a field: typed once that field holds the focus. Not tapped again, which would
+    // move the cursor inside the text appended to.
+    if (field) {
+      await this.#focusOn(field.selector, field.node, false);
+      this.#field = field;
+    }
     const r = await this.#call<{set: boolean}>('text', {text, append: true});
     if (!r.set) throw new Error('no focused text field to type into');
     this.record(`type ${quote(text)}`);
