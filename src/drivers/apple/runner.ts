@@ -20,7 +20,7 @@ import {muxConnect} from './usbmux.ts';
 import {hid, hidChord} from './hid.ts';
 
 /** Must match `runnerVersion` in runners/apple/Runner/Commands.swift. */
-export const RUNNER_VERSION = 9;
+export const RUNNER_VERSION = 10;
 
 const DESTINATIONS: Record<SimKind, string> = {phone: 'iOS Simulator', foldable: 'iOS Simulator', tablet: 'iOS Simulator', tv: 'tvOS Simulator', xr: 'visionOS Simulator', watch: 'watchOS Simulator'};
 

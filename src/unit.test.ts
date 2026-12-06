@@ -376,18 +376,43 @@ describe('the apple runner tree', () => {
     expect(swift).toMatch(/let visible = Self\.finite\(f\)/);
   });
 
-  it('types a secure fill again key by key before it tries the paste', () => {
-    // A secure field that has just taken the focus drops the first keys of a burst, a delete empties it whole, and
-    // on the simulator a paste never reaches it: the paste alone left the field empty and the fill failed.
+  it('pastes a secure fill the keys did not put in before it types it again key by key', () => {
+    // A layout with no keys for a character drops it, and the strong password sheet over the keyboard makes each key
+    // replace the field: typing again key by key failed the same way twice (about 20 s) before the paste that worked.
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
-    const secure = swift.slice(swift.indexOf('private func secureText('), swift.indexOf('#if os(iOS) || os(visionOS)', swift.indexOf('private func secureText(')));
-    expect(secure).toMatch(/if held == 0 \{/);
-    // Tapped where the field is now (a form scrolled under it moves it), not through `field`, which can be the query
-    // for the focused element (the field focused before), and typed into only once the focus is back on the field.
+    const secure = swift.slice(swift.indexOf('private func secureText('), swift.indexOf('private func paste('));
+    const paste = secure.indexOf('try paste(text, into: field');
+    const retype = secure.indexOf('for settle in [0.5, 1.5]');
+    expect(paste).toBeGreaterThan(0);
+    expect(retype).toBeGreaterThan(paste);
+    // Tried twice, each time only once the focus is on the field (⌘V goes to the field holding it).
+    expect(secure).toMatch(/for attempt in 1\.\.\.2 \{\s+(?:\/\/[^\n]*\s+)*guard try regain\(mark, in: a\) else \{ return \["set": true, "gone": true, "pasted": true\] \}/);
+    expect(secure).toMatch(/return \["set": true, "pasted": true\]/);
+    // The key-by-key rounds stay for a field that takes no paste, tapped where the field is now, never through `field`.
     expect(secure).toMatch(/try clear\(field\)\s+let frame = locate\(mark, in: a\) \?\? mark\.frame\s+a\.coordinate\(withNormalizedOffset: \.zero\)\.withOffset\(CGVector\(dx: frame\.midX, dy: frame\.midY\)\)\.tap\(\)/);
     expect(secure).not.toMatch(/field\.tap\(\)/);
     expect(secure).toMatch(/guard try regain\(mark, in: a\) else \{ throw RunnerError\([^\n]+\) \}\s+try typeKeys\(text, into: field, mark: mark, in: a\)/);
-    expect(secure).toMatch(/return \["set": true, "retyped": true\]/);
+    // A fill nothing put in fails saying what each try left.
+    expect(secure).toMatch(/throw RunnerError\("the secure field holds \\\(typed\) characters, not \\\(held \+ text\.count\) \(\\\(tried\.joined/);
+  });
+
+  it('keeps the text on the pasteboard until the field takes the paste, and never writes back what it could not read', () => {
+    // The app reads the pasteboard when it handles ⌘V, after XCUITest sent it: the pasteboard "restored" at once was
+    // pasted empty ("holds 0 characters"). Another app's items read from the runner come back empty, so the restore
+    // only ever emptied it.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const paste = swift.slice(swift.indexOf('private func paste('), swift.indexOf('/// Android key codes'));
+    expect(swift).not.toMatch(/let saved = board\.items/);
+    expect(paste).toMatch(/board\.string = text\s+let mine = board\.changeCount/);
+    expect(paste).toMatch(/guard board\.string == text else \{ throw RunnerError\("the pasteboard did not take the text to paste: nothing pasted"\) \}\s+Quiescence\.waiting \{ field\.typeKey\(XCUIKeyboardKey\(rawValue: "v"\), modifierFlags: \.command\) \}/);
+    expect(paste).toMatch(/let end = Date\(\)\.addingTimeInterval\(3\)/);
+    expect(paste).toMatch(/while now == before && Date\(\) < end \{/);
+    // A prompt asking to allow the paste is answered, once.
+    expect(paste).toMatch(/prompt = allowPaste\(a\)/);
+    // Emptied only after the wait, and only while it still holds this text.
+    const wait = paste.indexOf('while now == before');
+    const empty = paste.indexOf('if board.changeCount == mine { board.items = [] }');
+    expect(empty).toBeGreaterThan(wait);
   });
 
   it('types a dropped fill again only while the focus is on its field, taking the focus back rather than giving up', () => {

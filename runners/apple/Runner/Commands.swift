@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 9
+let runnerVersion = 10
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -1070,16 +1070,16 @@ final class Commands {
     if !left.isEmpty { throw RunnerError("the field still holds \"\(left)\" after it was cleared") }
   }
 
-  /// A secure field reports only bullets, one per character, so what it holds is checked by their count.
-  /// XCUITest types into it by pressing the software keyboard's keys, and a character the current layout has no
-  /// key for is dropped without an error: on a Cyrillic keyboard only the digits and punctuation of a Latin
-  /// password arrive. The text then goes in through the pasteboard and ⌘V — a paste the person started from the
-  /// keyboard, which iOS does not ask about — and the pasteboard gets back what it held.
-  ///
-  /// A secure field that has just taken the focus also drops the first keys of a burst typed into it — a part of
-  /// the text arrives, or none — and a delete there empties the whole field, as iOS does for a secure field. A fill
-  /// into an empty field is therefore typed again key by key from an empty field before the paste is tried: on the
-  /// simulator the paste does not reach a secure field at all, so it alone would leave the field empty.
+  /// A secure field reports only bullets, one per character, so what it holds is checked by their count — and the
+  /// count is what it holds: a single bullet after a whole word typed is one character, not a masked word.
+  /// XCUITest types into it by pressing the keyboard's keys, and two things on iOS keep typed keys out of it:
+  /// - a keyboard layout with no key for a character drops it without an error (on a Cyrillic layout only the digits
+  ///   and punctuation of a Latin password arrive);
+  /// - a field for a new password brings up the system's strong password sheet in place of the keyboard, and while it
+  ///   is up each key replaces what the field holds: a whole password typed leaves its last character.
+  /// Typing again key by key fails the same way, so a fill the keys did not put in goes in through the pasteboard
+  /// and ⌘V (`paste`) — a paste the person started from the keyboard — at once, tried twice. Only a field that takes
+  /// no paste either is typed again key by key from an empty field, and then the fill fails, naming all three.
   private func secureText(_ field: XCUIElement, _ text: String, held: Int, mark: FieldMark, in a: XCUIApplication) throws -> [String: Any] {
     // An empty field reports its placeholder as its value.
     let count = { () -> Int in
@@ -1093,6 +1093,27 @@ final class Commands {
     if let done = movedOn(landing(field, mark, in: a), since: issued) { return done }
     var typed = count()
     if typed == held + text.count { return ["set": true] }
+    var tried: [String] = ["typed \(typed - held) of \(text.count)"]
+    #if os(iOS) || os(visionOS)
+    for attempt in 1...2 {
+      // ⌘V goes to whichever field holds the focus: pasted only once the focus is on this field. A field gone by
+      // the second try took the first paste: the app moved on.
+      guard try regain(mark, in: a) else { return ["set": true, "gone": true, "pasted": true] }
+      // What the keys (or a paste of something else) put in goes first. A delete in a secure field that has just
+      // taken the focus empties it whole: an empty field is cleared, not counted down.
+      if typed != held {
+        if held == 0 { try clear(field) } else if typed > held { Quiescence.waiting { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed - held)) } }
+      }
+      let pasted = try paste(text, into: field, from: count(), count: count, in: a)
+      if var done = movedOn(landing(field, mark, in: a), since: issued) {
+        done["pasted"] = true
+        return done
+      }
+      typed = count()
+      if typed == held + text.count { return ["set": true, "pasted": true] }
+      tried.append(pasted.changed ? "paste \(attempt) left \(typed - held)" : "paste \(attempt) changed nothing\(pasted.note)")
+    }
+    #endif
     // tvOS has no touch to tap the field again with.
     #if !os(tvOS)
     if held == 0 {
@@ -1111,27 +1132,59 @@ final class Commands {
         if let done = movedOn(landing(field, mark, in: a), since: issued, retyped: true) { return done }
         typed = count()
         if typed == text.count { return ["set": true, "retyped": true] }
+        tried.append("key by key \(typed)")
       }
     }
     #endif
-    #if os(iOS) || os(visionOS)
-    if typed > held { Quiescence.waiting { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed - held)) } }
-    let board = UIPasteboard.general
-    let saved = board.items
-    board.string = text
-    Quiescence.waiting { field.typeKey(XCUIKeyboardKey(rawValue: "v"), modifierFlags: .command) }
-    board.items = saved
-    if var done = movedOn(landing(field, mark, in: a), since: issued) {
-      done["pasted"] = true
-      return done
-    }
-    let pasted = count()
-    if pasted == held + text.count { return ["set": true, "pasted": true] }
-    throw RunnerError("the secure field holds \(pasted) characters, not \(held + text.count): neither the keyboard nor a paste put the text in")
-    #else
-    throw RunnerError("the secure field holds \(typed) characters, not \(held + text.count): the keyboard has no keys for some of them")
-    #endif
+    throw RunnerError("the secure field holds \(typed) characters, not \(held + text.count) (\(tried.joined(separator: ", "))): the keyboard has no keys for some of them, or a sheet over the keyboard takes them, and the field took no paste")
   }
+
+  #if os(iOS) || os(visionOS)
+  /// Pastes `text` into the field holding the focus with ⌘V, and answers whether the field changed from holding
+  /// `before` characters. The pasteboard is set right before and read back. The app reads it when it handles the key,
+  /// which can be well after XCUITest has sent it (a busy JS thread): the pasteboard keeps the text until the field
+  /// changes, for up to 3 seconds, and loses it after — a pasteboard emptied at once was pasted empty. What it held
+  /// before cannot be given back: another app's items read from the runner come back empty, so writing them back
+  /// only emptied it.
+  /// A system prompt asking to allow the paste (iOS asks for a paste the app starts itself) is allowed.
+  private func paste(_ text: String, into field: XCUIElement, from before: Int, count: () -> Int, in a: XCUIApplication) throws -> (changed: Bool, note: String) {
+    let board = UIPasteboard.general
+    board.string = text
+    let mine = board.changeCount
+    // Its own item reads back without a prompt; a pasteboard that kept something else is not pasted from.
+    guard board.string == text else { throw RunnerError("the pasteboard did not take the text to paste: nothing pasted") }
+    Quiescence.waiting { field.typeKey(XCUIKeyboardKey(rawValue: "v"), modifierFlags: .command) }
+    let end = Date().addingTimeInterval(3)
+    var prompt = false
+    var asked = false
+    var now = count()
+    while now == before && Date() < end {
+      Thread.sleep(forTimeInterval: 0.1)
+      now = count()
+      // Asked once, after a moment: every look at an alert is a query of the whole shell.
+      if now == before && !asked && Date() > end.addingTimeInterval(-2.4) {
+        asked = true
+        prompt = allowPaste(a)
+      }
+    }
+    // The text stays on the pasteboard no longer than it is needed, unless something has written over it since.
+    if board.changeCount == mine { board.items = [] }
+    return (now != before, prompt ? " (a prompt to allow the paste was allowed)" : "")
+  }
+
+  /// Allows a paste the system asks about — the prompt over the app or the shell whose buttons name the paste — and
+  /// answers whether there was one.
+  private func allowPaste(_ a: XCUIApplication) -> Bool {
+    for alert in [a.alerts.firstMatch, systemAlert()] where alert.exists {
+      let buttons = alert.buttons.allElementsBoundByIndex
+      let allow = buttons.first { $0.label.localizedCaseInsensitiveContains("paste") && !$0.label.contains("Don") }
+      guard let button = allow else { continue }
+      button.tap()
+      return true
+    }
+    return false
+  }
+  #endif
 
   /// Android key codes, so flows stay the same across platforms.
   private func key(_ req: [String: Any]) throws -> [String: Any] {
