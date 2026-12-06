@@ -608,9 +608,12 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
     try {
       if (group.length > 1) {
         clock.touched = true;
-        const limit = group.reduce((sum, g) => sum + (stepLimitMs(g) ?? 0), 0);
+        // Each step as it would run alone: one for another platform is passed, and the values set so far filled in.
+        const platform = group.some(g => g.only) && clock.host.platform ? await clock.host.platform() : undefined;
+        const live = group.filter(g => !g.only || !platform || g.only === platform).map(g => (g.text.includes('${') ? {...g, args: fillValues(g.args, values)} : g));
+        const limit = live.reduce((sum, g) => sum + (stepLimitMs(g) ?? 0), 0);
         log?.(`line ${s.line}: ${group.length} press? steps`);
-        await withinLimit(pressFirstShown(clock.host, group), limit, `the press? steps at line ${s.line}`).catch((e: Error & {step?: Step}) => {
+        await withinLimit(pressFirstShown(clock.host, live), limit, `the press? steps at line ${s.line}`).catch((e: Error & {step?: Step}) => {
           if (e.step) s = e.step;
           throw e;
         });

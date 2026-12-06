@@ -601,6 +601,14 @@ describe('flows', () => {
     expect(r.notes).toEqual(expect.arrayContaining(['line 1: two = "rows: 2"', 'line 2: three = "rows: 3"']));
   });
 
+  it('watches optional presses in a row for this platform only, with the values set before them', async () => {
+    const {host, calls} = fakeHost([['Allow', 'rows: 2'], ['Home']]);
+    host.platform = async () => 'android';
+    const r = await runFlow(host, 'tool sql query=ab as n\nios: press? text=Allow 0.5\nandroid: press? text="${n}" 0.5\nexpect text=Home');
+    expect(r).toMatchObject({ok: true, steps: 4});
+    expect(calls).toEqual(['press text="rows: 2"']);
+  });
+
   it('presses an optional target when it shows and goes on when it does not', async () => {
     const {host, calls} = fakeHost([['Save Password?', 'Not Now'], ['Home']]);
     const r = await runFlow(host, 'press? text="Not Now" 1\npress? text=Later\nexpect text=Home');
