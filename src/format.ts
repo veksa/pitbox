@@ -321,13 +321,15 @@ export const formatResult = (method: string, r: unknown): string => {
       const push = x.push as {port: number; running: boolean; error?: string} | undefined;
       if (push) lines.push(push.running ? `✓ push gateway :${push.port}` : `⚠ push gateway :${push.port} not started: ${push.error ?? 'unknown error'}`);
       for (const f of (x.forwards as {serial: string; ports: number[]}[]) ?? []) lines.push(`forwarded ${f.ports.join(',')} → ${f.serial}`);
+      if (typeof x.forwardsError === 'string') lines.push(`⚠ forwards to devices: ${x.forwardsError}`);
       lines.push(...fmtPrewarm(x.prewarm as Prewarm | undefined));
       return lines.join('\n');
     }
     case 'down': {
       const lines = fmtServices(x.services as ServiceState[]);
-      const devices = x.devices as {released: string[]; shutDown?: string[]} | undefined;
+      const devices = x.devices as {released: string[]; shutDown?: string[]; notShutDown?: string[]} | undefined;
       if (devices?.released.length) lines.push(`gave back ${devices.released.join(', ')}${devices.shutDown?.length ? ` (shut down ${devices.shutDown.join(', ')})` : ''}`);
+      for (const n of devices?.notShutDown ?? []) lines.push(`⚠ not shut down: ${n}`);
       if (x.daemon) lines.push(x.daemon === 'stopping' ? 'daemon: stopped, with the browsers it started' : `daemon ${x.daemon}`);
       return lines.join('\n');
     }

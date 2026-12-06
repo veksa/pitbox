@@ -2077,6 +2077,9 @@ export class Engine {
     return this.#wearRestored;
   }
 
+  /** The last reason the watch tick failed, so the log has it once and not every tick. */
+  #tickError?: string;
+
   startWatching() {
     void this.#restoreMocks();
     // A daemon that died while an iOS simulator's sound played left the Mac's input on the loopback: put it back.
@@ -2086,8 +2089,12 @@ export class Engine {
         await this.refresh();
         await this.ensureForwards();
         if (this.#dev && !this.#dev.proxy.listening) await this.#devUp(true);
-      } catch {
-        // adb hiccups are retried on the next tick
+        this.#tickError = undefined;
+      } catch (e) {
+        // Retried on the next tick (most are adb hiccups); written to the log once per new reason, not every 5 s.
+        const why = (e as Error).message.split('\n')[0] ?? String(e);
+        if (why !== this.#tickError) this.#log(`watch: ${why} (retrying every 5 s)`);
+        this.#tickError = why;
       }
       this.#watchTimer = setTimeout(tick, 5000);
       this.#watchTimer.unref();
@@ -2233,8 +2240,10 @@ export class Engine {
       const services = blocked && !rest.length ? [] : await this.services.up(rest);
       if (blocked) services.push(blocked);
       const prewarm = !blocked && (!names.length || names.includes(DEVSERVER)) ? await this.#devUp(true) : undefined;
-      const forwards = await this.ensureForwards(true).catch(() => []);
-      return {services, mock, push, forwards, prewarm};
+      // A stand the device cannot reach is up only on the Mac: said, not shown as no forwards at all.
+      let forwardsError: string | undefined;
+      const forwards = await this.ensureForwards(true).catch((e: Error) => ((forwardsError = e.message), []));
+      return {services, mock, push, forwards, ...(forwardsError ? {forwardsError} : {}), prewarm};
     },
 
     down: async (p: Params) => {

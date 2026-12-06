@@ -1030,3 +1030,13 @@ describe('killing a process tree', () => {
     }
   });
 });
+
+describe('stand output', () => {
+  it('says when forwards to devices failed and when a device would not shut down', async () => {
+    const {formatResult} = await import('./format.ts');
+    const up = formatResult('up', {services: [], forwards: [], forwardsError: 'adb reverse could not forward 8081 to emulator-5554'});
+    expect(up).toContain('⚠ forwards to devices: adb reverse could not forward 8081');
+    const down = formatResult('down', {services: [], devices: {released: [], notShutDown: ['Pixel: timed out (still leased)']}});
+    expect(down).toContain('⚠ not shut down: Pixel: timed out');
+  });
+});
