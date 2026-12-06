@@ -859,6 +859,37 @@ describe('scroll until a target shows', () => {
     const snap = ui.last!;
     expect(snap.nodes.find(n => n.t === 'Row 20')?.b[1]).toBe(800);
   });
+
+  it('with the probe in the app, waits for the app to say the list stopped, not for the runner', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    // The list glides on until the app says it is still; its tree shows the resting place a read after that.
+    let gliding = false;
+    let reads = 0;
+    const idles: unknown[] = [];
+    const row = (y: number): UiNode => ({p: 0, w: 0, c: 'Button', b: [0, y, 1080, y + 120], t: 'Row 20', f: 'c'});
+    const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 1080, 2400], f: 's'};
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'swipe') gliding = true;
+        if (cmd === 'idle') idles.push(args);
+        if (cmd === 'tree') return {windows: app, nodes: gliding ? [list] : [list, row(reads++ === 0 ? 1200 : 800)]};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never, {
+      appQuiet: async quietMs => {
+        await new Promise(r => setTimeout(r, quietMs));
+        const busy = gliding;
+        gliding = false;
+        return {idle: true, busy};
+      },
+    });
+    await ui.scrollUntil('down', 'text=Row 20');
+    expect(idles).toEqual([]);
+    expect(ui.last!.nodes.find(n => n.t === 'Row 20')?.b[1]).toBe(800);
+  });
 });
 
 describe('actions at once on one device', () => {

@@ -321,7 +321,34 @@ export class DeviceUi {
    * React Native's ScrollView and UIScrollView both take the tap for themselves, and the control under it never
    * gets it.
    */
+  /**
+   * Waits for the UI to go quiet: the app's own word when it has pitbox's probe (a list still gliding is moving
+   * there), else the runner's. The quiet time is the runner's, between two trees; the app's is at most QUIET_MS.
+   */
+  async #quiet(quietMs: number, timeoutMs: number): Promise<boolean> {
+    const app = await this.#hooks.appQuiet?.(Math.min(quietMs, QUIET_MS), timeoutMs);
+    if (app) return app.idle;
+    return (await this.#call<{idle: boolean}>('idle', {quiet: quietMs, timeout: timeoutMs}, timeoutMs + 5000)).idle;
+  }
+
   async #untilStill(snap: Snapshot): Promise<Snapshot> {
+    // The app says when its lists stop gliding; its tree is then read until two reads agree, as it catches up a read
+    // after the app stops.
+    const app = await this.#hooks.appQuiet?.(APP_STILL_MS, STILL_MS);
+    if (app) {
+      snap = await this.snapshot();
+      for (let i = 0; i < 3; i++) {
+        await new Promise(res => setTimeout(res, LOOK_MS));
+        const next = await this.snapshot();
+        const same = sameScreen(next, snap);
+        snap = next;
+        if (same) {
+          this.#sawStill(snap);
+          break;
+        }
+      }
+      return snap;
+    }
     const end = Date.now() + STILL_MS;
     let still = 0;
     while (still < 2 && Date.now() < end) {
@@ -1484,7 +1511,7 @@ export class DeviceUi {
       for (let i = 0; i < SCROLL_FIND && !inSight(snap, selector, area); i++) {
         const prev = snap.lines.join('\n');
         await this.#call('swipe', await this.#dirCoords(dir === 'down' ? 'up' : 'down', snap), 12_000);
-        await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
+        await this.#quiet(200, 1500);
         swipes++;
         snap = await this.snapshot();
         if (snap.lines.join('\n') === prev) break;
@@ -1552,7 +1579,7 @@ export class DeviceUi {
     for (let i = 0; i < max && !inSight(snap, selector, area); i++) {
       const prev = snap.lines.join('\n');
       await this.#call('swipe', await this.#dirCoords(swipeDir, snap, within), 12_000);
-      await this.#call('idle', {quiet: 200, timeout: 1500}, 6000);
+      await this.#quiet(200, 1500);
       snap = await this.snapshot();
       if (snap.lines.join('\n') === prev) break;
     }
