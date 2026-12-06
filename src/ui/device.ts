@@ -1411,7 +1411,8 @@ export class DeviceUi {
   }
 
   async #seek(swipeDir: string, direction: string, selector: string, max: number, within?: string): Promise<ActResult> {
-    const t0 = Date.now();
+    // An action of its own: its step, trace and phases, never the ones the last press left.
+    const t0 = this.#begin();
     const start = this.last;
     let snap = await this.snapshot();
     this.#front(snap);

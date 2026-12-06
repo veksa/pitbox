@@ -822,6 +822,28 @@ describe('scroll until a target shows', () => {
   });
 });
 
+describe('a scroll after a press', () => {
+  it("answers with its own step, not the one the press before it chose", async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const save: UiNode = {p: -1, w: 0, c: 'Button', b: [0, 100, 1080, 220], id: 'save', t: 'Save', f: 'c'};
+    const row: UiNode = {p: -1, w: 0, c: 'Button', b: [0, 800, 1080, 920], t: 'Row 20', f: 'c'};
+    const runner = {
+      call: async (cmd: string) => {
+        if (cmd === 'tree') return {windows: app, nodes: [save, row]};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never);
+    const pressed = await ui.press('text=Save');
+    expect(pressed.step).toBe('press id=save');
+    const scrolled = await ui.scrollUntil('down', 'text=Row 20');
+    expect(scrolled.step).toBeUndefined();
+  });
+});
+
 describe('the direction of a swipe', () => {
   // A list taller than the screen: each finger swipe up moves it up by 600 px (shows what is below).
   const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
