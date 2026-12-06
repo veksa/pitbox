@@ -25,10 +25,12 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Node first, then corepack: on Windows a corepack enabled before setup-node loses to the image's yarn 1.
       # setup-node's own cache would call that yarn 1 before corepack is on, so it is off.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
@@ -36,7 +38,7 @@ jobs:
       - run: yarn install --immutable
       - run: yarn compile
       # shallowlint's Kotlin frontend runs on Java 17+; its Swift frontend is skipped off macOS.
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
@@ -49,9 +51,11 @@ jobs:
     name: npm package contents
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: corepack enable
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: yarn
@@ -77,7 +81,9 @@ jobs:
     name: swift package
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: swift build
       - run: swift test
       - run: pod ipc spec PitboxConnect.podspec > /dev/null
@@ -90,7 +96,9 @@ jobs:
       matrix:
         destination: [iOS Simulator, tvOS Simulator]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The same build pitbox runs on a Mac on first use (src/drivers/apple/runner.ts).
       - run: >
           xcodebuild build-for-testing -project runners/apple/PitboxRunner.xcodeproj -scheme PitboxRunner
@@ -101,7 +109,9 @@ jobs:
     name: mac runner and example
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The same build pitbox runs on a Mac on first use (src/drivers/mac/runner.ts), and the example app it drives.
       - run: mkdir -p build && xcrun swiftc -O runners/apple/Mac/*.swift -o build/pitbox-mac
       - run: xcrun swiftc -Onone examples/mac/App/main.swift -o build/PitboxExample
@@ -110,12 +120,14 @@ jobs:
     name: android runner and connect library
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - run: ./runners/android/gradlew -p runners/android assembleRelease
       - run: ./runners/android/gradlew -p android/standalone publishToMavenLocal
       # The release variant an app's release build takes in: no component, no code but the package class, no rules.

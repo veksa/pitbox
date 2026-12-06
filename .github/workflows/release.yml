@@ -26,8 +26,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           package-manager-cache: false
@@ -37,8 +39,8 @@ jobs:
         run: test "$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: yarn install --immutable
       - run: yarn build
-      # `npm stage` needs npm 11.15 or later; Node 22 comes with npm 10.
-      - run: npm install --global npm@11
+      # `npm stage` needs npm 11.15 or later; Node 22 comes with npm 10. An exact version: this job can publish.
+      - run: npm install --global npm@11.21.3
       # A pre-release (1.2.0-beta.1) goes to the `next` dist-tag.
       - run: npm stage publish --provenance --access public --tag ${{ contains(github.ref_name, '-') && 'next' || 'latest' }}
         env:
@@ -68,7 +70,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
         env:
           GH_TOKEN: ${{ github.token }}
