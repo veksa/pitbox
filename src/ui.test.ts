@@ -1606,6 +1606,35 @@ describe('a target still moving when it is pressed', () => {
     expect(b.reads()).toBe(4);
   });
 
+  it('costs a press right after an action that saw the screen stand still only the read that finds it, until input', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    // A key sets the banner shaking for a while, past the key's own settle: nothing it saw stood still.
+    let shakeUntil = 0;
+    let k = 0;
+    const b = springing(() => (Date.now() < shakeUntil ? 100 + (k++ % 2) * 10 : 100));
+    let reads = 0;
+    const readsAtTap: number[] = [];
+    const call = b.runner.call;
+    b.runner.call = async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'tree') reads++;
+      if (cmd === 'tap') readsAtTap.push(reads);
+      if (cmd === 'key') shakeUntil = Date.now() + 1200;
+      return call(cmd, args);
+    };
+    const ui = new DeviceUi(b.runner as never);
+    // The first press changes nothing: its grace looks see the screen stand still.
+    await ui.press('id=push-banner');
+    await new Promise(r => setTimeout(r, 300));
+    const after = reads;
+    await ui.press('id=push-banner');
+    expect(readsAtTap[1]! - after).toBe(1);
+    await ui.key(['enter']);
+    await new Promise(r => setTimeout(r, Math.max(0, shakeUntil - Date.now()) + 50));
+    const afterKey = reads;
+    await ui.press('id=push-banner');
+    expect(readsAtTap[2]! - afterKey).toBeGreaterThan(1);
+  });
+
   it('is not taken for standing still where two reads either side of a turning point agree', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     // Swinging past its rest to 320 and back up before it settles at 100.

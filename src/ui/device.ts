@@ -72,6 +72,8 @@ const STEADY_MS = 1500;
 const STEADY_LOOK_MS = Math.max(FRESH_MS, Math.ceil(STEADY_SPAN_MS / (STEADY_READS - 1)) + 5);
 /** How many of the last reads of the screen are kept for telling whether a target stands still. */
 const READS_KEPT = 12;
+/** Runner commands that only look: any other one is input, after which a screen seen standing still may move. */
+const LOOKS = new Set(['tree', 'idle', 'inflight', 'info', 'screenshot', 'fingerprint', 'frames', 'focus', 'settle', 'node-actions']);
 
 /** The same lines, each with its node where it was: a screen that has stopped moving. */
 const sameScreen = (a: Snapshot, b: Snapshot) =>
@@ -242,6 +244,7 @@ export class DeviceUi {
 
   async #call<T extends Record<string, unknown> = Record<string, unknown>>(cmd: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
     const t = Date.now();
+    if (!LOOKS.has(cmd)) this.#seenStill = undefined;
     try {
       return await this.#runner.call<T>(cmd, args, timeoutMs);
     } finally {
@@ -315,7 +318,20 @@ export class DeviceUi {
       still = sameScreen(next, snap) ? still + 1 : 0;
       snap = next;
     }
+    if (still >= 2) this.#sawStill(snap);
     return snap;
+  }
+
+  /**
+   * The last screen looks running agreed on, nodes where they were, and when; dropped on any input. A read later
+   * that is that same screen is a look of its own a while after: with the looks before, three reads that span more
+   * than STEADY_SPAN_MS, so a press after an action that settled needs no looks of its own to know its target stands
+   * still. A screen changed outside the runner (a link, a launch) is not that screen any more.
+   */
+  #seenStill?: {snap: Snapshot; at: number};
+
+  #sawStill(snap: Snapshot) {
+    this.#seenStill = {snap, at: Date.now()};
   }
 
   /** The part of the screen a tap reaches, for where a press lands and for when a scroll has brought a target in. */
@@ -497,7 +513,9 @@ export class DeviceUi {
     const graceEnd = (waited ? Date.now() : t0) + graceMs;
     while (!diff.changed && Date.now() < graceEnd) {
       await new Promise(res => setTimeout(res, Math.min(LOOK_MS, Math.max(0, graceEnd - Date.now()))));
-      snap = await this.snapshot();
+      const next = await this.snapshot();
+      if (sameScreen(next, snap)) this.#sawStill(next);
+      snap = next;
       diff = diffSnapshots(before, snap);
     }
     t = this.#phase('grace', t);
@@ -513,6 +531,7 @@ export class DeviceUi {
         await new Promise(res => setTimeout(res, LOOK_MS));
         const next = await this.snapshot();
         const same = sameScreen(next, snap);
+        if (same) this.#sawStill(next);
         snap = next;
         diff = diffSnapshots(before, snap);
         if ((same && !onlyGone(diff)) || Date.now() > end) break;
@@ -975,6 +994,8 @@ export class DeviceUi {
       }
     };
     const looks = (): Look[] => this.#reads.map(r => ({sent: r.sent, answered: r.answered, b: find(r.snap)?.node?.b}));
+    const seen = this.#seenStill;
+    if (seen && Date.now() - seen.at >= STEADY_SPAN_MS && this.#reads.at(-1)?.snap === snap && sameScreen(snap, seen.snap)) return {snap, target, moving: false};
     const end = Date.now() + STEADY_MS;
     for (;;) {
       if (this.#reads.at(-1)?.snap === snap && standsStill(looks(), Date.now())) return {snap, target, moving: false};
