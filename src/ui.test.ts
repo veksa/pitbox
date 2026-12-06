@@ -1113,6 +1113,20 @@ describe('a target with something drawn over its centre', () => {
     expect(x >= 900 && x < 1060 && y >= 100 && y < 260).toBe(true);
   });
 
+  it('is the switch of a row-wide switch, away from its label, which takes no tap', async () => {
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const row: UiNode = {p: -1, w: 0, c: 'Switch', b: [36, 131, 354, 159], t: 'Bold Text', id: 'bold', f: 'cx'};
+    const label: UiNode = {p: 0, w: 0, c: 'Button', b: [36, 135, 107, 155], t: 'Bold Text', id: 'bold', f: 'c'};
+    expect(tapPoint(buildSnapshot(windows, [row, label]), 0)).toEqual({x: 328, y: 145});
+    // Right to left: the label on the right, the switch on the left.
+    expect(tapPoint(buildSnapshot(windows, [row, {...label, b: [283, 135, 354, 155]}]), 0)).toEqual({x: 62, y: 145});
+    expect(tapPoint(buildSnapshot(windows, [row]), 0)).toEqual({x: 328, y: 145});
+    // A switch of its own size, and a row that is not a switch, are tapped in the centre.
+    expect(tapPoint(buildSnapshot(windows, [{...row, b: [300, 131, 351, 162]}]), 0)).toEqual({x: 326, y: 147});
+    expect(tapPoint(buildSnapshot(windows, [{...row, c: 'Cell'}]), 0)).toEqual({x: 195, y: 145});
+  });
+
   it('is not covered in an iOS shell alert, which the runner lists after the app but which is on top', async () => {
     const {tapPoint} = await import('./ui/snapshot.ts');
     const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: 'Allow?', pkg: 'com.apple.springboard'}];

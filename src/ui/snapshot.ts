@@ -760,9 +760,27 @@ const MAX_BAR_HEIGHT = 160;
  * sight (under a tab bar below the list), off the screen or in a band the system keeps (`area`) is not reached
  * either: `edge` says so, with the region past that edge as the cover, and the point is the nearest one in sight.
  */
-export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true; edge?: true} => {
+/** Half a switch's width: UIKit's is 51 points (63 from iOS 26), a Material one about as wide. */
+const SWITCH_HALF = 26;
+
+/**
+ * Where a tap on a node aims: its centre, except on a switch as wide as a row (a settings cell, whose switch on iOS
+ * spans the cell with its label): there the centre is the label, which takes no tap, so the tap goes to the end
+ * away from the label — the trailing end when the switch holds no label of its own (right to left, the left one).
+ */
+const aimOf = (snap: Snapshot, index: number): {x: number; y: number} => {
   const n = snap.nodes[index]!;
   const c = centre(n.b);
+  const w = n.b[2] - n.b[0];
+  if (!/switch|toggle/i.test(n.c) || w < 3 * (n.b[3] - n.b[1]) || w < 4 * SWITCH_HALF) return c;
+  const labels = snap.nodes.filter(m => m.p === index && (m.t || m.d));
+  const labelX = labels.length ? labels.reduce((sum, m) => sum + (m.b[0] + m.b[2]) / 2, 0) / labels.length : n.b[0];
+  return {x: labelX <= c.x ? n.b[2] - SWITCH_HALF : n.b[0] + SWITCH_HALF, y: c.y};
+};
+
+export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: number; y: number; coveredBy?: string; cover?: Bounds; guess?: true; edge?: true} => {
+  const n = snap.nodes[index]!;
+  const c = aimOf(snap, index);
   const {limit, seen, by} = seenPart(snap, index, area);
   const grid = () => {
     const pts: {x: number; y: number}[] = [];
