@@ -171,6 +171,12 @@ describe('apple driver', () => {
     const ps = [`${app}/PlugIns/Widgets.appex/Widgets`, '/usr/libexec/other', `${app.replace('B1', 'B0')}/MyApp`, `${app.replace('/AAA/', '/BBB/')}/MyApp`].join('\n');
     expect(appProcess(ps, app)).toBe(false);
     expect(appProcess(`${ps}\n${app}/MyApp -AppleLanguages (en)`, app)).toBe(true);
+    // simctl names a container under /private/var, the process list by /var where it was started from.
+    const tmpApp = '/private/var/folders/xy/T/MyApp.app';
+    expect(appProcess('/var/folders/xy/T/MyApp.app/MyApp', tmpApp)).toBe(true);
+    // A system app runs from the runtime all simulators of the version share: the process list cannot tell whose.
+    const system = '/private/var/run/com.apple.security.cryptexd/mnt/Runtime/RuntimeRoot/Applications/Preferences.app';
+    expect(appProcess('/var/run/com.apple.security.cryptexd/mnt/Runtime/RuntimeRoot/Applications/Preferences.app/Preferences', system)).toBeUndefined();
     // The watcher asks the process list and not launchctl when the driver can.
     let spawned = 0;
     const driver = {simctl: async () => (spawned++, {stdout: '', stderr: '', code: 0, timedOut: false, ms: 0}), appRunning: async () => true, simulators: async () => [{udid: 'AAA', kind: 'phone'}]};

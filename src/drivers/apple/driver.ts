@@ -200,10 +200,20 @@ export const deviceSetStamp = (dir: string): string | undefined => {
 
 /**
  * Whether a process list (`ps -o command=`) has the app started from the .app at `bundle`: its main executable, not an
- * extension of it (PlugIns/…appex, a widget's process).
+ * extension of it (PlugIns/…appex, a widget's process); undefined when the list cannot tell (a system app).
  */
-export const appProcess = (ps: string, bundle: string): boolean =>
-  ps.split('\n').some(l => l.startsWith(`${bundle}/`) && !l.slice(bundle.length + 1).split(' ')[0]!.includes('/'));
+export const appProcess = (ps: string, bundle: string): boolean | undefined => {
+  // A system app lives in the runtime every simulator of that version shares: a process of it can be another
+  // simulator's. Only launchctl inside the simulator tells.
+  if (bundle.includes('/RuntimeRoot/')) return undefined;
+  // simctl names /var and /tmp by where they lead (/private/var), a process by the path it was started from.
+  const plain = (p: string) => p.replace(/^\/private\/(var|tmp)\//, '/$1/');
+  const b = plain(bundle);
+  return ps.split('\n').some(l => {
+    const line = plain(l);
+    return line.startsWith(`${b}/`) && !line.slice(b.length + 1).split(' ')[0]!.includes('/');
+  });
+};
 
 /** Files of an app's container reached one by one (a device's, through devicectl): `rel` from the container's root. */
 export type HookFiles = {put(rel: string, text: string): Promise<void>; get(rel: string): Promise<string | undefined>};
