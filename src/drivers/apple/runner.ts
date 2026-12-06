@@ -320,7 +320,6 @@ export class AppleRunner {
   #child?: ChildProcess;
   #kind?: SimKind;
   #socket?: net.Socket;
-  #buffer = '';
   #nextId = 1;
   readonly #pending = new Map<number, Pending>();
   #starting?: Promise<void>;
@@ -619,28 +618,39 @@ export class AppleRunner {
     this.#socket = s;
     s.on('close', () => this.#fail(new AppleError('runner connection closed')));
     s.on('error', e => this.#socket === s && this.#fail(e));
-    s.on('data', (d: Buffer) => this.#onData(d));
+    s.on('data', this.#lines());
   }
 
-  #onData(d: Buffer) {
-    this.#buffer += d.toString('utf8');
-    let k: number;
-    while ((k = this.#buffer.indexOf('\n')) >= 0) {
-      const line = this.#buffer.slice(0, k);
-      this.#buffer = this.#buffer.slice(k + 1);
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        continue;
+  /**
+   * A reader of one connection's lines. Each connection keeps its own partial line: a reconnect's first answer is
+   * never glued to the end of a line the old connection cut off, and a late chunk of an old one is never parsed.
+   */
+  #lines(): (d: Buffer) => void {
+    let buffer = '';
+    return d => {
+      buffer += d.toString('utf8');
+      let k: number;
+      while ((k = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, k);
+        buffer = buffer.slice(k + 1);
+        this.#onLine(line);
       }
-      const p = this.#pending.get(Number(msg.id));
-      if (!p) continue;
-      this.#pending.delete(Number(msg.id));
-      clearTimeout(p.timer);
-      if (msg.ok) p.resolve(msg);
-      else p.reject(new AppleError(`runner: ${msg.error}`));
+    };
+  }
+
+  #onLine(line: string) {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
     }
+    const p = this.#pending.get(Number(msg.id));
+    if (!p) return;
+    this.#pending.delete(Number(msg.id));
+    clearTimeout(p.timer);
+    if (msg.ok) p.resolve(msg);
+    else p.reject(new AppleError(`runner: ${msg.error}`));
   }
 
   #fail(e: Error) {
