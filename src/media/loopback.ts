@@ -15,6 +15,7 @@ import path from 'node:path';
 import {pitboxHome} from '../lease/lease.ts';
 import {run, which} from '../util/proc.ts';
 import {ffmpegPath, NO_FFMPEG} from './ffmpeg.ts';
+import {writeWhole} from '../util/files.ts';
 
 export const DEFAULT_LOOPBACK = 'BlackHole 2ch';
 
@@ -126,7 +127,7 @@ export class InputSwitch {
 
   #write(s: SwitchState) {
     fs.mkdirSync(path.dirname(this.#file), {recursive: true});
-    fs.writeFileSync(this.#file, JSON.stringify(s));
+    writeWhole(this.#file, JSON.stringify(s));
   }
 
   #clear() {

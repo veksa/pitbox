@@ -14,6 +14,7 @@ import {withLockAsync} from '../lease/lease.ts';
 import {tokenMatches} from '../util/net.ts';
 import {IDLE_MS, watchLoop} from './activity.ts';
 import {DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION, VERSION_HEADER, type DaemonInfo} from './info.ts';
+import {writeWhole} from '../util/files.ts';
 
 export {DAEMON_STOP, daemonFile, VERSION, type DaemonInfo};
 
@@ -194,7 +195,8 @@ const start = async (configFile: string | undefined, project: {file: string; sta
   const address = server.address();
   if (!address || typeof address !== 'object') throw new Error('daemon failed to listen');
   const info: DaemonInfo = {pid: process.pid, port: address.port, token, config: file, root, startedAt: Date.now(), version: VERSION};
-  fs.writeFileSync(daemonFile(stateDir), JSON.stringify(info, null, 2));
+  // It holds the token: readable by this user only.
+  writeWhole(daemonFile(stateDir), JSON.stringify(info, null, 2), {mode: 0o600});
   engine.startWatching();
   watchLoop(log, () => engine.activity.running());
   // A stray rejection in one request must not take the stand down with it; it goes to the log instead.

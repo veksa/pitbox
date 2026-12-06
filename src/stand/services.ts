@@ -10,6 +10,7 @@ import {isAlive, killTree, killTreeAndWait, liveTree, run, runShell, startServic
 import {tailLines} from '../util/text.ts';
 import {checkStack, composeTarget, startServices, stopServices, type ComposeTarget, type StackVerdict} from './compose.ts';
 import {checkProbe, localProbePort, waitForProbe, type ProbeResult} from './health.ts';
+import {writeWhole} from '../util/files.ts';
 
 export type ServiceStatus = 'stopped' | 'starting' | 'up' | 'external' | 'down' | 'failed';
 
@@ -197,7 +198,7 @@ export class ServiceManager {
       else if (s.detached) pids[s.name] = {startedAt: s.startedAt, detached: true, ...(s.own ? {own: s.own} : {})};
     }
     fs.mkdirSync(this.#ctx.stateDir, {recursive: true});
-    fs.writeFileSync(this.#pidFile, JSON.stringify(pids, null, 2));
+    writeWhole(this.#pidFile, JSON.stringify(pids, null, 2));
   }
 
   #set(name: string, patch: Partial<ServiceState>) {

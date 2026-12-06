@@ -50,13 +50,14 @@ import {run, isAlive} from '../util/proc.ts';
 import {DeviceLeases, type Candidate, type Held} from '../lease/devices.ts';
 import {bootWarning} from '../lease/resources.ts';
 import {forgetTemplate, isTemplate, listTemplates, readSimCpu, recordTemplate, templateName, templateOf, waitQuiet} from '../drivers/apple/templates.ts';
-import {acquire as acquireLease, DAEMON_TTL_MS, describeHolder, listLeases, machineLock, processStart, refusal, release as releaseLease, staleReason, type Lease} from '../lease/lease.ts';
+import {acquire as acquireLease, DAEMON_TTL_MS, describeHolder, listLeases, machineLock, processStart, refusal, release as releaseLease, staleReason, withLock, type Lease} from '../lease/lease.ts';
 import {describeReaped, reapLeases, stillBootedByPitbox, type Running} from '../lease/reap.ts';
 import {createdEntry, forgetCreated, isCreated, listCreated, recordCreated, updateCreated, type Created} from '../lease/created.ts';
 import {WearRelay} from '../drivers/android/wearRelay.ts';
 import {Activity} from './activity.ts';
 import {VERSION} from './info.ts';
 import {buildInputs, ensureBuild, type NativePlatform} from '../native/builds.ts';
+import {writeWhole} from '../util/files.ts';
 
 type Params = Record<string, unknown>;
 
@@ -1849,26 +1850,31 @@ export class Engine {
     return new Set([...read(machineRelayFile()), ...read(path.join(this.#loaded.stateDir, 'relay-avds.json'))]);
   }
 
+  // The list is machine-wide: read, changed and written under its lock, so two daemons never drop each other's entries.
   #forgetRelay(avd: string) {
-    const set = this.#relayAvds();
-    if (!set.delete(avd)) return;
     fs.mkdirSync(path.dirname(machineRelayFile()), {recursive: true});
-    fs.writeFileSync(machineRelayFile(), JSON.stringify([...set]));
-    // The project's own older list would bring it back.
-    const local = path.join(this.#loaded.stateDir, 'relay-avds.json');
-    try {
-      const list = (JSON.parse(fs.readFileSync(local, 'utf8')) as string[]).filter(x => x !== avd);
-      fs.writeFileSync(local, JSON.stringify(list));
-    } catch {
-      // no project list
-    }
+    withLock(machineRelayFile(), () => {
+      const set = this.#relayAvds();
+      if (!set.delete(avd)) return;
+      writeWhole(machineRelayFile(), JSON.stringify([...set]));
+      // The project's own older list would bring it back.
+      const local = path.join(this.#loaded.stateDir, 'relay-avds.json');
+      try {
+        const list = (JSON.parse(fs.readFileSync(local, 'utf8')) as string[]).filter(x => x !== avd);
+        writeWhole(local, JSON.stringify(list));
+      } catch {
+        // no project list
+      }
+    });
   }
 
   #rememberRelay(avd: string) {
-    const set = this.#relayAvds();
-    set.add(avd);
     fs.mkdirSync(path.dirname(machineRelayFile()), {recursive: true});
-    fs.writeFileSync(machineRelayFile(), JSON.stringify([...set]));
+    withLock(machineRelayFile(), () => {
+      const set = this.#relayAvds();
+      set.add(avd);
+      writeWhole(machineRelayFile(), JSON.stringify([...set]));
+    });
   }
 
   /**

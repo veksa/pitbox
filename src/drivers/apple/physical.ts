@@ -10,6 +10,8 @@ import {run} from '../../util/proc.ts';
 import type {SimKind, Simulator} from './driver.ts';
 import {AppleError} from './error.ts';
 import {DeviceLog, formatLog} from './syslog.ts';
+import {writeWhole} from '../../util/files.ts';
+import {withLock} from '../../lease/lease.ts';
 
 /** The runtime a physical device is listed with: tells it from a simulator everywhere a Simulator is passed. */
 export const PHYSICAL_RUNTIME = 'device';
@@ -257,10 +259,10 @@ const installSources = (): Record<string, string> => {
     return {};
   }
 };
+// Machine-wide: changed under its lock, so two daemons installing at once keep both entries.
 const rememberSource = (udid: string, bundleId: string, from: string) => {
-  const all = {...installSources(), [`${udid} ${bundleId}`]: from};
   fs.mkdirSync(path.dirname(sourcesFile()), {recursive: true});
-  fs.writeFileSync(sourcesFile(), JSON.stringify(all, null, 1));
+  withLock(sourcesFile(), () => writeWhole(sourcesFile(), JSON.stringify({...installSources(), [`${udid} ${bundleId}`]: from}, null, 1)));
 };
 
 export class PhysicalDevices {

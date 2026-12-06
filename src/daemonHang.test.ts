@@ -60,6 +60,8 @@ describe('a daemon at work', () => {
     expect(log).toMatch(/ run ok: 1 step in /);
     expect(log).toMatch(/ run done in \d+\.\d s\n/);
     expect(log).not.toMatch(/ ping started/);
+    // The file holding the token is this user's alone.
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(path.dirname(config), '.pitbox', 'daemon.json')).mode & 0o777).toBe(0o600);
   });
 
   // Windows has no SIGTERM a process can catch: process.kill ends it at once.
