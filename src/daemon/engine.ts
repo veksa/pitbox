@@ -191,6 +191,9 @@ export const checkAppIds = (p: Params) => {
 };
 /** What the cached UIs of an engine were built from, compared after a config edit. */
 type UiKeys = {app: string; web: Record<string, string>; mac: Record<string, string>};
+/** The most lines one `docs` answer brings. */
+const DOC_MAX_LINES = 200;
+
 export class Engine {
   #loaded: LoadedConfig;
   #mtime: number;
@@ -3669,15 +3672,20 @@ export class Engine {
       if (!rel) throw new Error(`unknown doc: ${name} (known: ${Object.keys(docs).join(', ') || 'none'})`);
       const text = readDoc(path.resolve(this.#loaded.root, rel));
       const op = str(p, 'op') ?? 'toc';
+      // Every answer is held to DOC_MAX_LINES, with a line on how to read on: one call never brings a whole book.
+      const capped = (lines: string[], more: string) => (lines.length > DOC_MAX_LINES ? [...lines.slice(0, DOC_MAX_LINES), `… ${lines.length - DOC_MAX_LINES} more lines: ${more}`] : lines);
       switch (op) {
         case 'toc':
-          return {lines: toc(text, num(p, 'depth') ?? 3)};
+          return {lines: capped(toc(text, num(p, 'depth') ?? 3), 'a smaller depth, or section <query>')};
         case 'section':
           return {lines: section(text, req(p, 'query'), num(p, 'maxLines') ?? 120)};
         case 'grep':
           return {lines: grep(text, req(p, 'query'), num(p, 'context') ?? 0, num(p, 'max') ?? 30)};
-        case 'lines':
-          return {lines: lineRange(text, num(p, 'from') ?? 1, num(p, 'to') ?? (num(p, 'from') ?? 1) + 40)};
+        case 'lines': {
+          const from = num(p, 'from') ?? 1;
+          const to = num(p, 'to') ?? from + 40;
+          return {lines: capped(lineRange(text, from, to), `lines from ${from + DOC_MAX_LINES}`)};
+        }
         default:
           throw new Error(`unknown docs op: ${op} (toc, section, grep, lines)`);
       }

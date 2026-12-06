@@ -1191,3 +1191,19 @@ describe('a command that prints more than run keeps', () => {
     expect(r.stderr.endsWith('e'.repeat(1000))).toBe(true);
   });
 });
+
+describe('a long project document', () => {
+  it('comes 200 lines at a time, with where to read on', async () => {
+    const {Engine} = await import('./daemon/engine.ts');
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'guide.md'), Array.from({length: 1000}, (_, i) => `## Part ${i}\ntext ${i}`).join('\n'));
+    fs.writeFileSync(path.join(dir, 'pitbox.config.json'), JSON.stringify({docs: {guide: 'guide.md'}}));
+    const engine = await Engine.create(path.join(dir, 'pitbox.config.json'));
+    const all = (await engine.methods.docs({name: 'guide', op: 'lines', from: 1, to: 99_999})) as {lines: string[]};
+    expect(all.lines).toHaveLength(201);
+    expect(all.lines.at(-1)).toBe('… 1800 more lines: lines from 201');
+    const toc = (await engine.methods.docs({name: 'guide'})) as {lines: string[]};
+    expect(toc.lines).toHaveLength(201);
+    expect(toc.lines.at(-1)).toMatch(/^… 800 more lines: /);
+  });
+});
