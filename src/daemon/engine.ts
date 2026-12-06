@@ -1722,8 +1722,24 @@ export class Engine {
     return pkg;
   }
 
-  /** Re-applies port forwards to devices that came online or lost them. Runs every few seconds. */
-  async ensureForwards(force = false): Promise<{serial: string; ports: number[]}[]> {
+  /** The forwarding under way, which the next one waits for. */
+  #forwarding: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Re-applies port forwards to devices that came online or lost them. Runs every few seconds, and on `up`, a
+   * relay switch and a device taken: one at a time, as each reads and changes the same sets and the same device's
+   * forwards (two at once would remove a forward the other just made).
+   */
+  ensureForwards(force = false): Promise<{serial: string; ports: number[]}[]> {
+    const run = this.#forwarding.then(
+      () => this.#ensureForwards(force),
+      () => this.#ensureForwards(force),
+    );
+    this.#forwarding = run.catch(() => undefined);
+    return run;
+  }
+
+  async #ensureForwards(force: boolean): Promise<{serial: string; ports: number[]}[]> {
     const android = this.android;
     const ports = exposedPorts(this.config);
     if (!ports.length) return [];
@@ -1758,66 +1774,73 @@ export class Engine {
     const verify = force || Date.now() - this.#lastForwardCheck > 30_000;
     if (verify) this.#lastForwardCheck = Date.now();
     const applied: {serial: string; ports: number[]; via?: string}[] = [];
-    const mode = this.config.android?.forward ?? 'auto';
     for (const d of online) {
       if (this.#forwarded.has(d.serial) && !verify) continue;
-      // A device seen for the first time is checked at once: a flow may need the stand seconds after a boot.
-      const fresh = !this.#forwarded.has(d.serial);
-      if (d.avd && this.#relayAvds().has(d.avd) && !this.#noRelay.has(d.serial)) this.#relayed.add(d.serial);
-      if (this.#relayed.has(d.serial) || (mode === 'relay' && d.emulator)) {
-        // The relay lives in the runner; a restarted runner has none, so re-apply when they are gone.
+      applied.push(...(await this.#forwardDevice(android, d, ports, verify)));
+    }
+    return applied;
+  }
+
+  /** One device's forwards: adb reverse or the runner's relay, whichever carries; tried again on the other way. */
+  async #forwardDevice(android: AndroidDriver, d: AndroidDevice, ports: number[], verify: boolean): Promise<{serial: string; ports: number[]; via?: string}[]> {
+    const applied: {serial: string; ports: number[]; via?: string}[] = [];
+    const mode = this.config.android?.forward ?? 'auto';
+    // A device seen for the first time is checked at once: a flow may need the stand seconds after a boot.
+    const fresh = !this.#forwarded.has(d.serial);
+    if (d.avd && this.#relayAvds().has(d.avd) && !this.#noRelay.has(d.serial)) this.#relayed.add(d.serial);
+    if (this.#relayed.has(d.serial) || (mode === 'relay' && d.emulator)) {
+      // The relay lives in the runner; a restarted runner has none, so re-apply when they are gone.
+      const ui = await this.ui(d.serial);
+      const r = await ui.command<{relayed: number[]}>('relays');
+      const missing = ports.filter(p => !r.relayed.includes(p));
+      if (missing.length) {
+        // Only this stand's ports: a forward someone else made on the device is not ours to remove.
+        for (const p of missing) await android.adb(['reverse', '--remove', `tcp:${p}`], d.serial).catch(() => undefined);
+        await ui.command('relay', {ports: missing, target: '10.0.2.2'});
+        applied.push({serial: d.serial, ports: missing, via: 'relay'});
+      }
+      this.#relayed.add(d.serial);
+      this.#forwarded.add(d.serial);
+      // The relay needs the emulator's network (the host alias); an image without one (some glasses) has only
+      // loopback. Then adb reverse is the only way, and the device goes back to it for good.
+      if (mode === 'auto' && (verify || fresh) && !(await this.#carriesSettled(d.serial, ports))) {
+        await ui.command('unrelay');
+        this.#relayed.delete(d.serial);
+        this.#noRelay.add(d.serial);
+        if (d.avd) this.#forgetRelay(d.avd);
+        this.#forwarded.delete(d.serial);
+        applied.push(...(await this.#forwardDevice(android, d, ports, true)));
+      }
+      return applied;
+    }
+    const have = await android.reverseList(d.serial);
+    const missing = ports.filter(p => !have.includes(p));
+    if (missing.length) {
+      const now = await android.reverse(d.serial, missing);
+      const failed = missing.filter(p => !now.includes(p));
+      if (failed.length && d.emulator) {
+        // A runner relay left by an earlier daemon outlives it and holds the ports on the device, so `adb
+        // reverse` cannot bind them ("Address already in use"). Adopt the relay instead of reporting forwards
+        // that do not exist.
         const ui = await this.ui(d.serial);
         const r = await ui.command<{relayed: number[]}>('relays');
-        const missing = ports.filter(p => !r.relayed.includes(p));
-        if (missing.length) {
-          // Only this stand's ports: a forward someone else made on the device is not ours to remove.
-          for (const p of missing) await android.adb(['reverse', '--remove', `tcp:${p}`], d.serial).catch(() => undefined);
-          await ui.command('relay', {ports: missing, target: '10.0.2.2'});
-          applied.push({serial: d.serial, ports: missing, via: 'relay'});
+        if (failed.every(p => r.relayed.includes(p))) {
+          this.#relayed.add(d.serial);
+          applied.push(...(await this.#forwardDevice(android, d, ports, true)));
+          return applied;
         }
-        this.#relayed.add(d.serial);
-        this.#forwarded.add(d.serial);
-        // The relay needs the emulator's network (the host alias); an image without one (some glasses) has only
-        // loopback. Then adb reverse is the only way, and the device goes back to it for good.
-        if (mode === 'auto' && (verify || fresh) && !(await this.#carriesSettled(d.serial, ports))) {
-          await ui.command('unrelay');
-          this.#relayed.delete(d.serial);
-          this.#noRelay.add(d.serial);
-          if (d.avd) this.#forgetRelay(d.avd);
-          this.#forwarded.delete(d.serial);
-          applied.push(...(await this.ensureForwards(true)).filter(a => a.serial === d.serial));
-        }
-        continue;
       }
-      const have = await android.reverseList(d.serial);
-      const missing = ports.filter(p => !have.includes(p));
-      if (missing.length) {
-        const now = await android.reverse(d.serial, missing);
-        const failed = missing.filter(p => !now.includes(p));
-        if (failed.length && d.emulator) {
-          // A runner relay left by an earlier daemon outlives it and holds the ports on the device, so `adb
-          // reverse` cannot bind them ("Address already in use"). Adopt the relay instead of reporting forwards
-          // that do not exist.
-          const ui = await this.ui(d.serial);
-          const r = await ui.command<{relayed: number[]}>('relays');
-          if (failed.every(p => r.relayed.includes(p))) {
-            this.#relayed.add(d.serial);
-            applied.push(...(await this.ensureForwards(true)).filter(a => a.serial === d.serial));
-            continue;
-          }
-        }
-        if (failed.length) throw new Error(`adb reverse could not forward ${failed.join(', ')} to ${d.serial} — a device process may hold the port`);
-        applied.push({serial: d.serial, ports: missing});
-      }
-      this.#forwarded.add(d.serial);
-      // `adb reverse` can list its forwards and carry nothing; on an emulator, try the relay then. It is
-      // remembered for the AVD only once the relay is seen carrying data.
-      if (mode === 'auto' && d.emulator && !this.#noRelay.has(d.serial) && (verify || fresh) && !(await this.#carriesSettled(d.serial, ports))) {
-        this.#relayed.add(d.serial);
-        this.#forwarded.delete(d.serial);
-        applied.push(...(await this.ensureForwards(true)).filter(a => a.serial === d.serial));
-        if (this.#relayed.has(d.serial) && d.avd) this.#rememberRelay(d.avd);
-      }
+      if (failed.length) throw new Error(`adb reverse could not forward ${failed.join(', ')} to ${d.serial} — a device process may hold the port`);
+      applied.push({serial: d.serial, ports: missing});
+    }
+    this.#forwarded.add(d.serial);
+    // `adb reverse` can list its forwards and carry nothing; on an emulator, try the relay then. It is
+    // remembered for the AVD only once the relay is seen carrying data.
+    if (mode === 'auto' && d.emulator && !this.#noRelay.has(d.serial) && (verify || fresh) && !(await this.#carriesSettled(d.serial, ports))) {
+      this.#relayed.add(d.serial);
+      this.#forwarded.delete(d.serial);
+      applied.push(...(await this.#forwardDevice(android, d, ports, true)));
+      if (this.#relayed.has(d.serial) && d.avd) this.#rememberRelay(d.avd);
     }
     return applied;
   }
