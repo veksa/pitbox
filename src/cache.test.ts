@@ -77,6 +77,27 @@ describe('shared caches', () => {
     expect(fs.existsSync(path.join(cache, 'v1.lock'))).toBe(false);
   });
 
+  it('never removes a lock another process placed after the dead one was judged left behind', async () => {
+    const {takeOver} = await import('./util/cache.ts');
+    const cache = fs.mkdtempSync(path.join(cacheRoot, 'steal-'));
+    const lock = path.join(cache, 'v1.lock');
+    fs.writeFileSync(lock, String(DEAD_PID));
+    // Judged left behind, then taken over by another process before this one removes it.
+    takeOver(lock, () => {
+      fs.writeFileSync(lock, String(process.pid));
+      return true;
+    });
+    expect(fs.readFileSync(lock, 'utf8')).toBe(String(process.pid));
+    // One takeover at a time: while another holds the steal, nothing is removed.
+    fs.writeFileSync(lock, String(DEAD_PID));
+    fs.writeFileSync(`${lock}.steal`, '1');
+    takeOver(lock, () => true);
+    expect(fs.existsSync(lock)).toBe(true);
+    fs.rmSync(`${lock}.steal`);
+    takeOver(lock, () => true);
+    expect(fs.existsSync(lock)).toBe(false);
+  });
+
   it('takes over the build lock of a builder that died', async () => {
     const cache = fs.mkdtempSync(path.join(cacheRoot, 'lock-'));
     fs.writeFileSync(path.join(cache, 'v1.lock'), String(DEAD_PID));

@@ -69,6 +69,38 @@ export const builder = (cache: string, version: string, alive: (pid: number) => 
   }
 };
 
+/** A steal file left by a process that died in the middle of a takeover (held for microseconds by a live one). */
+const STEAL_STALE_MS = 10_000;
+
+/** Removes the lock `file`, judged left behind, if it still is that lock: one process at a time. */
+export const takeOver = (file: string, left: () => boolean) => {
+  let seen: string;
+  try {
+    seen = fs.readFileSync(file, 'utf8');
+  } catch {
+    return;
+  }
+  const steal = `${file}.steal`;
+  try {
+    fs.writeFileSync(steal, String(process.pid), {flag: 'wx'});
+  } catch {
+    try {
+      if (Date.now() - fs.statSync(steal).mtimeMs > STEAL_STALE_MS) fs.rmSync(steal, {force: true});
+    } catch {
+      // gone already
+    }
+    return;
+  }
+  try {
+    // Judged first, compared last: with the steal held nobody else replaces the lock, so it is still the one seen.
+    if (left() && fs.readFileSync(file, 'utf8') === seen) fs.rmSync(file, {force: true});
+  } catch {
+    // gone already
+  } finally {
+    fs.rmSync(steal, {force: true});
+  }
+};
+
 /**
  * Runs a build of `version` with its lock held. Another process building the same version is waited for (up to
  * `waitMs`), after which `fn` runs and usually finds the build done. A dead builder's lock is taken over.
@@ -90,13 +122,9 @@ export const withBuildLock = async <T>(cache: string, version: string, fn: () =>
       fs.rmSync(tmp, {force: true});
     }
     if (builder(cache, version) === undefined) {
-      // Left by a process that died or wedged: remove it only if it is still the same file.
-      try {
-        const before = fs.readFileSync(file, 'utf8');
-        if (builder(cache, version) === undefined && fs.readFileSync(file, 'utf8') === before) fs.rmSync(file, {force: true});
-      } catch {
-        // gone already
-      }
+      // Left by a process that died or wedged: removed by one process at a time, under `<lock>.steal`, and only while
+      // it is still the very lock judged left behind — never one another process placed after taking it over.
+      takeOver(file, () => builder(cache, version) === undefined);
       continue;
     }
     if (Date.now() > deadline) throw new Error(`another pitbox (pid ${builder(cache, version)}) has been building ${path.basename(cache)} ${version} for too long`);
