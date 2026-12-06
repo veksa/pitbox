@@ -18,7 +18,8 @@ import {backButton, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapsho
  * keys were typed; `left`: it stayed but gave up the keyboard focus as the last key went in — either way the app moved
  * on and the text counts as typed.
  */
-type TextAnswer = {set: boolean; retyped?: boolean; pasted?: boolean; gone?: boolean; left?: boolean};
+/** `pasteVia`: how the Apple runner pasted a secure fill — from the field's edit menu, or with ⌘V. */
+type TextAnswer = {set: boolean; retyped?: boolean; pasted?: boolean; pasteVia?: 'menu' | 'shortcut'; gone?: boolean; left?: boolean};
 
 /** For a check that swallows a miss (a poll, a look again): the closest-nodes hint is for an error a person reads. */
 const QUIET = {hint: false} as const;
@@ -1053,8 +1054,9 @@ export class DeviceUi {
     // input then renders about twice per key (a render budget over the fill counts them).
     if (r.retyped) note = [note, 'the field dropped keys typed in one go: cleared and typed again key by key'].filter(Boolean).join('; ');
     // A secure field the keys did not fill (a layout without keys for some characters, the strong password sheet
-    // over the keyboard) took the text as a paste.
-    if (r.pasted) note = [note, 'the keyboard did not type it all: pasted'].filter(Boolean).join('; ');
+    // over the keyboard) took the text as a paste, from its edit menu or with ⌘V.
+    const via = r.pasteVia === 'menu' ? ' from the edit menu' : r.pasteVia === 'shortcut' ? ' with ⌘V' : '';
+    if (r.pasted) note = [note, `the keyboard did not type it all: pasted${via}`].filter(Boolean).join('; ');
     return {action: 'fill', target: target.ref, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
   }
 

@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 10
+let runnerVersion = 11
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -1078,8 +1078,8 @@ final class Commands {
   /// - a field for a new password brings up the system's strong password sheet in place of the keyboard, and while it
   ///   is up each key replaces what the field holds: a whole password typed leaves its last character.
   /// Typing again key by key fails the same way, so a fill the keys did not put in goes in through the pasteboard
-  /// and ⌘V (`paste`) — a paste the person started from the keyboard — at once, tried twice. Only a field that takes
-  /// no paste either is typed again key by key from an empty field, and then the fill fails, naming all three.
+  /// (`paste`: the edit menu's Paste, else ⌘V) at once, tried twice. Only a field that takes no paste either is typed
+  /// again key by key from an empty field, and then the fill fails, naming all three.
   private func secureText(_ field: XCUIElement, _ text: String, held: Int, mark: FieldMark, in a: XCUIApplication) throws -> [String: Any] {
     // An empty field reports its placeholder as its value.
     let count = { () -> Int in
@@ -1095,6 +1095,8 @@ final class Commands {
     if typed == held + text.count { return ["set": true] }
     var tried: [String] = ["typed \(typed - held) of \(text.count)"]
     #if os(iOS) || os(visionOS)
+    // The second try goes the other way: a field that took no paste from its menu is sent ⌘V, and the other way round.
+    var via: String?
     for attempt in 1...2 {
       // ⌘V goes to whichever field holds the focus: pasted only once the focus is on this field. A field gone by
       // the second try took the first paste: the app moved on.
@@ -1104,14 +1106,17 @@ final class Commands {
       if typed != held {
         if held == 0 { try clear(field) } else if typed > held { Quiescence.waiting { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed - held)) } }
       }
-      let pasted = try paste(text, into: field, from: count(), count: count, in: a)
+      let pasted = try paste(text, into: field, mark: mark, menu: via != "menu", from: count(), count: count, in: a)
+      via = pasted.via
       if var done = movedOn(landing(field, mark, in: a), since: issued) {
         done["pasted"] = true
+        done["pasteVia"] = pasted.via
         return done
       }
       typed = count()
-      if typed == held + text.count { return ["set": true, "pasted": true] }
-      tried.append(pasted.changed ? "paste \(attempt) left \(typed - held)" : "paste \(attempt) changed nothing\(pasted.note)")
+      if typed == held + text.count { return ["set": true, "pasted": true, "pasteVia": pasted.via] }
+      let how = pasted.via == "menu" ? "from the edit menu" : "with ⌘V"
+      tried.append(pasted.changed ? "paste \(attempt) \(how) left \(typed - held)" : "paste \(attempt) \(how) changed nothing\(pasted.note)")
     }
     #endif
     // tvOS has no touch to tap the field again with.
@@ -1140,20 +1145,25 @@ final class Commands {
   }
 
   #if os(iOS) || os(visionOS)
-  /// Pastes `text` into the field holding the focus with ⌘V, and answers whether the field changed from holding
-  /// `before` characters. The pasteboard is set right before and read back. The app reads it when it handles the key,
+  /// Pastes `text` into the field holding the focus, and answers whether the field changed from holding `before`
+  /// characters, and how it was pasted (`via`). With `menu`, an empty field is pasted into from its edit menu
+  /// (`pasteFromMenu`), which goes around the keyboard; ⌘V when no menu with a Paste item came up, when the field holds
+  /// text a press would put the cursor into, or without `menu`. ⌘V alone was not enough: on a simulator whose first
+  /// keyboard is Cyrillic a field once took neither of two ⌘V while the pasteboard held the text. The pasteboard is set
+  /// right before and read back. The app reads it when it handles the key,
   /// which can be well after XCUITest has sent it (a busy JS thread): the pasteboard keeps the text until the field
   /// changes, for up to 3 seconds, and loses it after — a pasteboard emptied at once was pasted empty. What it held
   /// before cannot be given back: another app's items read from the runner come back empty, so writing them back
   /// only emptied it.
   /// A system prompt asking to allow the paste (iOS asks for a paste the app starts itself) is allowed.
-  private func paste(_ text: String, into field: XCUIElement, from before: Int, count: () -> Int, in a: XCUIApplication) throws -> (changed: Bool, note: String) {
+  private func paste(_ text: String, into field: XCUIElement, mark: FieldMark, menu: Bool, from before: Int, count: () -> Int, in a: XCUIApplication) throws -> (changed: Bool, note: String, via: String) {
     let board = UIPasteboard.general
     board.string = text
     let mine = board.changeCount
     // Its own item reads back without a prompt; a pasteboard that kept something else is not pasted from.
     guard board.string == text else { throw RunnerError("the pasteboard did not take the text to paste: nothing pasted") }
-    Quiescence.waiting { field.typeKey(XCUIKeyboardKey(rawValue: "v"), modifierFlags: .command) }
+    let via = menu && before == 0 && pasteFromMenu(mark, in: a) ? "menu" : "shortcut"
+    if via == "shortcut" { Quiescence.waiting { field.typeKey(XCUIKeyboardKey(rawValue: "v"), modifierFlags: .command) } }
     let end = Date().addingTimeInterval(3)
     var prompt = false
     var asked = false
@@ -1169,8 +1179,48 @@ final class Commands {
     }
     // The text stays on the pasteboard no longer than it is needed, unless something has written over it since.
     if board.changeCount == mine { board.items = [] }
-    return (now != before, prompt ? " (a prompt to allow the paste was allowed)" : "")
+    return (now != before, prompt ? " (a prompt to allow the paste was allowed)" : "", via)
   }
+
+  /// Pastes into the marked field from its edit menu, as a person does: a long press on the field brings the menu up,
+  /// and its Paste item is pressed. The menu works whatever the keyboard layout, and a paste the person chose from it
+  /// asks no permission. The press waits for the field to stand still (`stillFrame`) and is tried three times: on a
+  /// simulator with a hardware keyboard the first touch on the focused field brought no menu up and the form scrolled
+  /// the field 67 points up (every time, a tap, a long press or a double tap alike); the next press, on the field where
+  /// it then stood, did. False when no Paste item came up: nothing was pasted.
+  private func pasteFromMenu(_ mark: FieldMark, in a: XCUIApplication) -> Bool {
+    let item = a.menuItems.matching(NSPredicate(format: "label IN %@", Self.pasteLabels)).firstMatch
+    for _ in 1...3 {
+      guard let f = stillFrame(mark, in: a) else { return false }
+      a.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).press(forDuration: 0.8)
+      if item.waitForExistence(timeout: 1.5) {
+        item.tap()
+        return true
+      }
+    }
+    return false
+  }
+
+  /// Where the marked field is once three reads in a row, over a quarter second, agree to a point — or after
+  /// two seconds, where it was last. Nil when the field is gone.
+  private func stillFrame(_ mark: FieldMark, in a: XCUIApplication) -> CGRect? {
+    let end = Date().addingTimeInterval(2)
+    var frames: [CGRect] = []
+    while true {
+      guard let f = locate(mark, in: a) else { return nil }
+      frames.append(f)
+      if frames.count >= 3, frames.suffix(3).allSatisfy({ abs($0.minY - f.minY) < 1 && abs($0.minX - f.minX) < 1 }) { return f }
+      if Date() >= end { return f }
+      Thread.sleep(forTimeInterval: 0.12)
+    }
+  }
+
+  /// The Paste item's label: the menu has no identifier for it, only its title in the device's language, which UIKit
+  /// translates from its own table.
+  private static let pasteLabels: [String] = {
+    let own = Bundle(identifier: "com.apple.UIKitCore")?.localizedString(forKey: "Paste", value: nil, table: nil)
+    return Array(Set(["Paste", own].compactMap { $0 }))
+  }()
 
   /// Allows a paste the system asks about — the prompt over the app or the shell whose buttons name the paste — and
   /// answers whether there was one.

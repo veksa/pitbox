@@ -387,7 +387,7 @@ describe('the apple runner tree', () => {
     expect(retype).toBeGreaterThan(paste);
     // Tried twice, each time only once the focus is on the field (⌘V goes to the field holding it).
     expect(secure).toMatch(/for attempt in 1\.\.\.2 \{\s+(?:\/\/[^\n]*\s+)*guard try regain\(mark, in: a\) else \{ return \["set": true, "gone": true, "pasted": true\] \}/);
-    expect(secure).toMatch(/return \["set": true, "pasted": true\]/);
+    expect(secure).toMatch(/return \["set": true, "pasted": true, "pasteVia": pasted\.via\]/);
     // The key-by-key rounds stay for a field that takes no paste, tapped where the field is now, never through `field`.
     expect(secure).toMatch(/try clear\(field\)\s+let frame = locate\(mark, in: a\) \?\? mark\.frame\s+a\.coordinate\(withNormalizedOffset: \.zero\)\.withOffset\(CGVector\(dx: frame\.midX, dy: frame\.midY\)\)\.tap\(\)/);
     expect(secure).not.toMatch(/field\.tap\(\)/);
@@ -404,7 +404,7 @@ describe('the apple runner tree', () => {
     const paste = swift.slice(swift.indexOf('private func paste('), swift.indexOf('/// Android key codes'));
     expect(swift).not.toMatch(/let saved = board\.items/);
     expect(paste).toMatch(/board\.string = text\s+let mine = board\.changeCount/);
-    expect(paste).toMatch(/guard board\.string == text else \{ throw RunnerError\("the pasteboard did not take the text to paste: nothing pasted"\) \}\s+Quiescence\.waiting \{ field\.typeKey\(XCUIKeyboardKey\(rawValue: "v"\), modifierFlags: \.command\) \}/);
+    expect(paste).toMatch(/guard board\.string == text else \{ throw RunnerError\("the pasteboard did not take the text to paste: nothing pasted"\) \}\s+let via = menu && before == 0 && pasteFromMenu\(mark, in: a\) \? "menu" : "shortcut"\s+if via == "shortcut" \{ Quiescence\.waiting \{ field\.typeKey\(XCUIKeyboardKey\(rawValue: "v"\), modifierFlags: \.command\) \} \}/);
     expect(paste).toMatch(/let end = Date\(\)\.addingTimeInterval\(3\)/);
     expect(paste).toMatch(/while now == before && Date\(\) < end \{/);
     // A prompt asking to allow the paste is answered, once.
@@ -413,6 +413,29 @@ describe('the apple runner tree', () => {
     const wait = paste.indexOf('while now == before');
     const empty = paste.indexOf('if board.changeCount == mine { board.items = [] }');
     expect(empty).toBeGreaterThan(wait);
+  });
+
+  it('pastes an empty secure field from its edit menu, pressed once the field stands still, and with ⌘V the other try', () => {
+    // On a simulator whose first keyboard is Russian a secure fill typed 5 of 14 characters (the digits and dashes)
+    // and two ⌘V changed nothing with the text on the pasteboard; the edit menu's Paste goes around the keyboard.
+    // The first touch on the focused field brought no menu and scrolled the form 67 points; the next press did.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const menu = swift.slice(swift.indexOf('private func pasteFromMenu('), swift.indexOf('private func stillFrame('));
+    expect(menu).toMatch(/for _ in 1\.\.\.3 \{\s+guard let f = stillFrame\(mark, in: a\) else \{ return false \}\s+a\.coordinate\(withNormalizedOffset: \.zero\)\.withOffset\(CGVector\(dx: f\.midX, dy: f\.midY\)\)\.press\(forDuration: 0\.8\)/);
+    // The item by its label (it has no identifier), in English and in the device's language.
+    expect(menu).toMatch(/a\.menuItems\.matching\(NSPredicate\(format: "label IN %@", Self\.pasteLabels\)\)\.firstMatch/);
+    expect(menu).toMatch(/if item\.waitForExistence\(timeout: 1\.5\) \{\s+item\.tap\(\)\s+return true/);
+    expect(swift).toMatch(/localizedString\(forKey: "Paste", value: nil, table: nil\)/);
+    // Still: three reads in a row agree; a field gone is no field to press.
+    const still = swift.slice(swift.indexOf('private func stillFrame('), swift.indexOf("/// The Paste item's label"));
+    expect(still).toMatch(/guard let f = locate\(mark, in: a\) else \{ return nil \}/);
+    expect(still).toMatch(/frames\.count >= 3, frames\.suffix\(3\)\.allSatisfy/);
+    // The menu only for an empty field (a press into text moves the cursor); the second try goes the other way.
+    expect(swift).toMatch(/let via = menu && before == 0 && pasteFromMenu\(mark, in: a\) \? "menu" : "shortcut"/);
+    expect(swift).toMatch(/try paste\(text, into: field, mark: mark, menu: via != "menu", from: count\(\), count: count, in: a\)\s+via = pasted\.via/);
+    // The host is told how it went in, and a failed paste names it.
+    expect(swift).toMatch(/return \["set": true, "pasted": true, "pasteVia": pasted\.via\]/);
+    expect(swift).toMatch(/let how = pasted\.via == "menu" \? "from the edit menu" : "with ⌘V"/);
   });
 
   it('types a dropped fill again only while the focus is on its field, taking the focus back rather than giving up', () => {

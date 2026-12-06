@@ -2567,6 +2567,26 @@ describe('a secure fill the keyboard did not type', () => {
     const r = await new DeviceUi(runner as never).fill('id=password', 'Secret-1');
     expect(r.note).toMatch(/the keyboard did not type it all: pasted/);
   });
+
+  it('says that it went in from the edit menu, where a Cyrillic layout dropped the letters and ⌘V', async () => {
+    // Seen on a simulator whose first keyboard is Russian: "Smoke-pass-123" typed as 5 of 14 (only the digits and
+    // dashes), two ⌘V changed nothing; the edit menu's Paste filled it.
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const secret: UiNode = {p: -1, w: 0, c: 'SecureTextField', b: [0, 0, 400, 50], id: 'password', f: 'cfep'};
+    const runner = {
+      waitsForFocus: true,
+      call: async (cmd: string) => {
+        if (cmd === 'tree') return {windows: app, nodes: [secret]};
+        if (cmd === 'info') return {width: 400, height: 900};
+        if (cmd === 'text') return {set: true, pasted: true, pasteVia: 'menu'};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const r = await new DeviceUi(runner as never).fill('id=password', 'Smoke-pass-123');
+    expect(r.note).toMatch(/the keyboard did not type it all: pasted from the edit menu/);
+  });
 });
 
 describe('a fill whose tap the field did not take', () => {
