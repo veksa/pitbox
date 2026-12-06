@@ -376,6 +376,20 @@ export class Engine {
     return true;
   }
 
+  /**
+   * The UI of a device this session holds and has driven already: the device it names by its id, or the only one
+   * the session holds when it names none. Taken without listing the devices (`adb devices`, simctl) and writing the
+   * lease on every call — the beat keeps the lease fresh. Anything else (a name, a web or Mac target, a watch pair,
+   * a device not driven yet) goes the full way.
+   */
+  #heldUi(device?: string): DeviceUi | undefined {
+    const held = this.#leases.held();
+    const id = device ?? (held.length === 1 ? held[0]!.id : undefined);
+    const h = id === undefined ? undefined : held.find(x => x.id === id);
+    if (!h || !this.#uis.has(h.id) || !this.#leases.holds(h.platform, h.id, h.instance)) return undefined;
+    return this.#uis.get(h.id);
+  }
+
   /** What the cached UIs were built from: the app ids for devices, each web target's and Mac app's own config. */
   #uiKeys(): UiKeys {
     const each = (o: Record<string, unknown> | undefined) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k, JSON.stringify(v)]));
@@ -488,6 +502,8 @@ export class Engine {
 
   /** The UI session of a device (one runner per device, kept between calls). */
   async ui(device?: string): Promise<DeviceUi> {
+    const cached = this.#heldUi(device);
+    if (cached) return cached;
     const mac = await this.#macTarget(device);
     const web = mac ? undefined : await this.#webTarget(device);
     const t = web || mac ? undefined : await this.#target(device);
