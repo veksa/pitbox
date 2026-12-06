@@ -39,8 +39,10 @@ final class Server {
     while true {
       let client = accept(listener, nil, nil)
       if client < 0 { continue }
-      var noDelay: Int32 = 1
-      setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &noDelay, socklen_t(MemoryLayout<Int32>.size))
+      var yes: Int32 = 1
+      setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &yes, socklen_t(MemoryLayout<Int32>.size))
+      // A reply to a host that went away mid-call answers EPIPE instead of ending the runner with SIGPIPE.
+      setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
       var buffer = Data()
       var chunk = [UInt8](repeating: 0, count: 65536)
       var stop = false
