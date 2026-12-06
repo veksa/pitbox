@@ -609,6 +609,14 @@ describe('flows', () => {
     expect(calls).toEqual(['press text="rows: 2"']);
   });
 
+  it("keeps what a sub-flow noted, such as its screenshots", async () => {
+    const {host} = fakeHost([['Home']]);
+    host.loadFlow = () => 'screenshot home';
+    const r = await runFlow(host, 'run shots\nexpect text=Home');
+    expect(r).toMatchObject({ok: true});
+    expect(r.notes).toContain('shots: screenshot: /shots/home.jpg');
+  });
+
   it('presses an optional target when it shows and goes on when it does not', async () => {
     const {host, calls} = fakeHost([['Save Password?', 'Not Now'], ['Home']]);
     const r = await runFlow(host, 'press? text="Not Now" 1\npress? text=Later\nexpect text=Home');

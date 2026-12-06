@@ -509,6 +509,8 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
     case 'run': {
       if (depth > 5) throw new Error('flows nested too deep');
       const r = await runFlow(host.nested?.() ?? host, host.loadFlow(unquote(a[0]!)), kvArgs(a.slice(1)), depth + 1);
+      // What the sub-flow noted (screenshots, baselines saved, numbers) is the run's too, passed or failed.
+      notes.push(...r.notes.map(n => `${unquote(a[0]!)}: ${n}`));
       if (!r.ok) throw new Error(`${a[0]} failed at line ${r.failed?.line} (${r.failed?.step}): ${r.failed?.error}`);
       return r.timing;
     }
