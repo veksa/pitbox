@@ -207,10 +207,11 @@ export class DeviceLeases {
    * `stillBootedByPitbox`): an emulator that took the serial since, a simulator booted again by hand, or a lease with
    * no boot mark is only released. Devices it found running stay running.
    */
-  async releaseAll(shutdown?: (h: Held) => Promise<unknown>, stillBooted: (l: Lease) => boolean = () => false): Promise<{released: Held[]; shutDown: Held[]; kept: Held[]}> {
+  async releaseAll(shutdown?: (h: Held) => Promise<unknown>, stillBooted: (l: Lease) => boolean = () => false): Promise<{released: Held[]; shutDown: Held[]; kept: Held[]; failed: {held: Held; error: string}[]}> {
     const released: Held[] = [];
     const shutDown: Held[] = [];
     const kept: Held[] = [];
+    const failed: {held: Held; error: string}[] = [];
     for (const h of [...this.#held.values()]) {
       const l = readLease(h.platform, h.id);
       // Someone else's by now, or a shell lease of this project that this daemon only used: not ours to end.
@@ -223,13 +224,16 @@ export class DeviceLeases {
         try {
           await shutdown(h);
           shutDown.push(h);
-        } catch {
-          // gone already, or it would not stop: the lease goes anyway
+        } catch (e) {
+          // Still running and booted by pitbox: the lease stays, so the next release tries again, or once this daemon
+          // is gone the reaper does. Given back here it would run on unleased, and nothing would ever shut it down.
+          failed.push({held: h, error: (e as Error).message.split('\n')[0] ?? String(e)});
+          continue;
         }
       }
       this.release(h.platform, h.id);
       released.push(h);
     }
-    return {released, shutDown, kept};
+    return {released, shutDown, kept, failed};
   }
 }

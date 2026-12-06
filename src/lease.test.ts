@@ -591,6 +591,20 @@ describe("a daemon's leases", () => {
     expect(listLeases()).toEqual([]);
   });
 
+  it('keeps the lease of a device it booted that would not shut down, and says why', async () => {
+    const d = new DeviceLeases('/work/alice', {label: 'alice'});
+    d.claim('apple', 'STUCK', {booted: true});
+    const r = await d.releaseAll(async () => {
+      throw new Error('simctl shutdown timed out\nmore');
+    }, () => true);
+    expect(r.released).toEqual([]);
+    expect(r.failed).toEqual([{held: expect.objectContaining({id: 'STUCK'}), error: 'simctl shutdown timed out'}]);
+    expect(readLease('apple', 'STUCK')?.owner).toBe('daemon:/work/alice');
+    const again = await d.releaseAll(async () => undefined, () => true);
+    expect(again.shutDown.map(h => h.id)).toEqual(['STUCK']);
+    expect(listLeases()).toEqual([]);
+  });
+
   it('adopts the leases a previous daemon of the project left, booted flag and all', () => {
     acquire('apple', 'U1', {owner: 'daemon:/work/alice', label: 'alice', pid: DEAD_PID, root: '/work/alice'}, {booted: true});
     const d = new DeviceLeases('/work/alice', {label: 'alice'});

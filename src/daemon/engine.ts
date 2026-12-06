@@ -1008,7 +1008,8 @@ export class Engine {
       this.#uis.delete(h.id);
       this.#forwarded.delete(h.id);
     }
-    return {released: r.released.map(h => h.name ?? h.id), shutDown: r.shutDown.map(h => h.name ?? h.id), ...(r.kept.length ? {keptRunning: r.kept.map(h => h.name ?? h.id)} : {})};
+    const failed = r.failed.map(f => `${f.held.name ?? f.held.id}: ${f.error} (still leased; the next release or the reaper tries again)`);
+    return {released: r.released.map(h => h.name ?? h.id), shutDown: r.shutDown.map(h => h.name ?? h.id), ...(r.kept.length ? {keptRunning: r.kept.map(h => h.name ?? h.id)} : {}), ...(failed.length ? {notShutDown: failed} : {})};
   }
 
   async #shutdownNow(t: {platform: 'android'; id: string; a: AndroidDriver} | {platform: 'apple'; id: string; s: AppleDevices}) {
