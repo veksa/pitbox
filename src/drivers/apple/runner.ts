@@ -160,9 +160,13 @@ export const directPlan = (xctestrun: unknown, testRoot: string, developerDir: s
  * xcodebuild.
  */
 export const startsDirect = (sim: {kind: SimKind; os: string}): boolean => {
-  if (sim.kind !== 'phone' && sim.kind !== 'tablet' && sim.kind !== 'foldable') return false;
-  const m = /^iOS (\d+)/.exec(sim.os);
-  return !!m && Number(m[1]) >= 17;
+  const version = (name: string) => Number(new RegExp(`^${name} (\\d+)`).exec(sim.os)?.[1] ?? 0);
+  if (sim.kind === 'phone' || sim.kind === 'tablet' || sim.kind === 'foldable') return version('iOS') >= 17;
+  // Measured on 27: 2.0 s instead of 2.5 on tvOS, 1.1 s instead of 3.4 on watchOS. visionOS's runner launched so
+  // never answers (xcodebuild sets up something it needs): it keeps xcodebuild.
+  if (sim.kind === 'tv') return version('tvOS') >= 26;
+  if (sim.kind === 'watch') return version('watchOS') >= 26;
+  return false;
 };
 
 /** Builds whose start without xcodebuild failed once: the daemon starts them with xcodebuild from then on. */

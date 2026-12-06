@@ -682,15 +682,17 @@ describe('apple runner start without xcodebuild', () => {
     expect(directPlan({__xctestrun_metadata__: {}}, '/r', '/d')).toBeUndefined();
   });
 
-  it('starts without xcodebuild on iOS and iPadOS 17 and later only', async () => {
+  it('starts without xcodebuild on iOS and iPadOS 17 and later, tvOS and watchOS 26 and later, never on visionOS', async () => {
     const {startsDirect} = await import('./drivers/apple/runner.ts');
     expect(startsDirect({kind: 'phone', os: 'iOS 27.2'})).toBe(true);
     expect(startsDirect({kind: 'tablet', os: 'iOS 17.0'})).toBe(true);
     expect(startsDirect({kind: 'foldable', os: 'iOS 27.2'})).toBe(true);
     expect(startsDirect({kind: 'phone', os: 'iOS 16.4'})).toBe(false);
-    expect(startsDirect({kind: 'tv', os: 'tvOS 27.2'})).toBe(false);
+    expect(startsDirect({kind: 'tv', os: 'tvOS 27.2'})).toBe(true);
+    expect(startsDirect({kind: 'tv', os: 'tvOS 18.4'})).toBe(false);
+    expect(startsDirect({kind: 'watch', os: 'watchOS 27.2'})).toBe(true);
+    expect(startsDirect({kind: 'watch', os: 'watchOS 11.4'})).toBe(false);
     expect(startsDirect({kind: 'xr', os: 'visionOS 27.2'})).toBe(false);
-    expect(startsDirect({kind: 'watch', os: 'watchOS 27.2'})).toBe(false);
   });
 
   it('installs the runner again only when the simulator holds other code of it', async () => {
