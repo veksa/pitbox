@@ -209,10 +209,15 @@ export const startHidden = async (file: string, args: string[], opts: {cwd: stri
   const pid = await launchHidden(process.execPath, [wrapper, spec], opts.cwd);
   const events = new EventEmitter();
   const timer = setInterval(() => {
-    let r: {code: number | null; signal: string | null} | undefined;
+    let r: {code: number | null; signal: string | null; pid?: number} | undefined;
     try {
       r = JSON.parse(fs.readFileSync(status, 'utf8'));
     } catch {
+      // none yet
+    }
+    // A status another wrapper wrote (the one of a process killed just before this start) is not this one's exit.
+    if (r && pid !== undefined && r.pid !== undefined && r.pid !== pid) r = undefined;
+    if (!r) {
       if (pid !== undefined && isAlive(pid)) return;
       r = {code: null, signal: 'SIGKILL'};
     }

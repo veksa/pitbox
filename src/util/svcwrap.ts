@@ -17,7 +17,9 @@ const log = path.resolve(spec.log);
 const status = path.resolve(spec.status);
 const fd = fs.openSync(log, 'a');
 const done = (code: number | null, signal: string | null) => {
-  fs.writeFileSync(status, JSON.stringify({code, signal}));
+  // With its own pid: the wrapper of a process killed just before may write the same file after the next start
+  // cleared it, and that next start must not take it for its own exit.
+  fs.writeFileSync(status, JSON.stringify({code, signal, pid: process.pid}));
   process.exit(code ?? 1);
 };
 const child = spawn(spec.file, spec.args, {cwd: spec.cwd, env: {...process.env, ...spec.env}, stdio: ['ignore', fd, fd], windowsHide: true});

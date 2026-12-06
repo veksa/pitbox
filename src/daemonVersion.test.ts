@@ -13,7 +13,7 @@ import {DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION} from './daemon/info.t
 import {leaseDir, processStart} from './lease/lease.ts';
 import {daemonVersions} from './doctor/rules.ts';
 import type {DoctorContext} from './doctor/types.ts';
-import {isAlive} from './util/proc.ts';
+import {isAlive, startHidden} from './util/proc.ts';
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -281,5 +281,21 @@ describe('the wrapper a Windows service runs under', () => {
       if (pid) process.kill(pid);
       await gone(wrapper.pid!);
     }
+  }, 30_000);
+
+  it("takes for its exit only the status its own wrapper wrote, not one a killed process's wrapper writes after the start", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-version-'));
+    dirs.push(dir);
+    const logFile = path.join(dir, 'service.log');
+    const child = await startHidden(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], {cwd: dir, env: {}, logFile});
+    let exit: number | null | undefined;
+    child.on('exit', code => (exit = code));
+    // Written late by the wrapper of the process before, after this start cleared the file.
+    fs.writeFileSync(`${logFile}.exit`, JSON.stringify({code: 1, signal: null, pid: child.pid! + 1}));
+    await new Promise(r => setTimeout(r, 1000));
+    expect(exit).toBeUndefined();
+    const end = Date.now() + 10_000;
+    while (exit === undefined && Date.now() < end) await new Promise(r => setTimeout(r, 100));
+    expect(exit).toBe(0);
   }, 30_000);
 });
