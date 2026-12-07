@@ -425,6 +425,24 @@ export type Target = {node?: UiNode; index?: number; x: number; y: number; ref?:
 
 const centre = (b: Bounds) => ({x: Math.round((b[0] + b[2]) / 2), y: Math.round((b[1] + b[3]) / 2)});
 
+/**
+ * The field a fill aimed at a field's wrapper means: a target that is not editable itself but holds exactly one
+ * editable field (a form row with its label and input) stands for that field. The target itself otherwise.
+ */
+export const fieldOf = (snap: Snapshot, target: Target): Target => {
+  const i = target.index;
+  if (i === undefined || !target.node || has(target.node, 'e')) return target;
+  const inside = (j: number) => {
+    for (let k = snap.nodes[j]!.p, guard = 0; k >= 0 && guard < 500; k = snap.nodes[k]?.p ?? -1, guard++) if (k === i) return true;
+    return false;
+  };
+  const fields = snap.nodes.flatMap((n, j) => (has(n, 'e') && inside(j) ? [j] : []));
+  if (fields.length !== 1) return target;
+  const j = fields[0]!;
+  const node = snap.nodes[j]!;
+  return {node, index: j, ...centre(node.b), ...(snap.refOf.get(j) ? {ref: snap.refOf.get(j)} : {})};
+};
+
 const STATE_WORDS = new Set(['on', 'off', 'checked', 'selected', 'focused', 'disabled', 'enabled']);
 const RELATIONS = ['in', 'below', 'above', 'left-of', 'right-of'] as const;
 type Relation = (typeof RELATIONS)[number];

@@ -1127,6 +1127,27 @@ describe('a target with something drawn over its centre', () => {
     expect(tapPoint(buildSnapshot(windows, [{...row, c: 'Cell'}]), 0)).toEqual({x: 195, y: 145});
   });
 
+  it('is a field wrapper by fill: the one field inside it is tapped and takes the text', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const row: UiNode = {c: 'View', id: 'email', b: [0, 100, 400, 300], p: -1, w: 0};
+    const label: UiNode = {c: 'Text', t: 'E-mail', b: [0, 100, 400, 150], p: 0, w: 0};
+    const input: UiNode = {c: 'TextField', id: 'email-input', f: 'ce', b: [0, 200, 400, 300], p: 0, w: 0};
+    const taps: string[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') taps.push(`${args.x},${args.y}`);
+        if (cmd === 'tree') return {windows: app, nodes: [row, label, input]};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        // Typed only into the field it is pointed at: with nothing focused, text without bounds goes nowhere.
+        if (cmd === 'text') return {set: !!args.bounds};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).fill('id=email', 'a@example.test');
+    expect(taps[0]).toBe('200,250');
+  });
+
   it('is not covered in an iOS shell alert, which the runner lists after the app but which is on top', async () => {
     const {tapPoint} = await import('./ui/snapshot.ts');
     const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: 'Allow?', pkg: 'com.apple.springboard'}];

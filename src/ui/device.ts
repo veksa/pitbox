@@ -13,7 +13,7 @@ import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
 import {scrolledBy, SEEN_KEPT, sideOf} from './seen.ts';
 import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
-import {backButton, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, fieldOf, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** A wait whose target never came (or never went) in its time: the one failure an optional step skips on. */
 export class WaitTimeout extends Error {}
@@ -1139,7 +1139,11 @@ export class DeviceUi {
     const t0 = this.#begin();
     await this.#hooks.beforePointer?.();
     const t = await this.#target(selector);
-    const {snap, target, moving} = await this.#steady(selector, t.snap, t.target);
+    const steadied = await this.#steady(selector, t.snap, t.target);
+    const {snap, moving} = steadied;
+    // A field's wrapper (a form row with its label) holding one field stands for that field: the tap goes to the field
+    // and the text waits for its focus, as it would aimed at the field itself.
+    const target = fieldOf(snap, steadied.target);
     this.#front(snap);
     // Where the screen shows the field, as a press would tap it: a button drawn over its centre would take the tap.
     const at = target.index !== undefined ? tapPoint(snap, target.index, await this.#tapArea()) : target;
@@ -1161,7 +1165,7 @@ export class DeviceUi {
       // touch). Tapped once more where the field is now, then typed into.
       let again: ReturnType<typeof resolveTarget> | undefined;
       try {
-        again = resolveTarget(after, selector, QUIET);
+        again = resolveTarget(after, steady, QUIET);
       } catch {
         again = undefined;
       }
@@ -1174,10 +1178,10 @@ export class DeviceUi {
       }
     } else if (after?.windows.some(w => w.type === 'ime')) {
       // The layout may have moved with the keyboard: the field where it is now, or the one with input focus.
-      const now = await this.#hideKeyboard(selector);
+      const now = await this.#hideKeyboard(steady);
       let node: UiNode | undefined;
       try {
-        node = resolveTarget(now, selector, QUIET).node;
+        node = resolveTarget(now, steady, QUIET).node;
       } catch {
         node = undefined;
       }
