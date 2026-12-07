@@ -13,7 +13,7 @@ import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
 import {scrolledBy, SEEN_KEPT, sideOf} from './seen.ts';
 import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
-import {backButton, fieldOf, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, fieldOf, shellAlertOver, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** A wait whose target never came (or never went) in its time: the one failure an optional step skips on. */
 export class WaitTimeout extends Error {}
@@ -948,6 +948,10 @@ export class DeviceUi {
         unhid = `scrolled the target out from under ${covered}`;
       }
     }
+    // The shell's alert over the app (a permission request) takes every touch until it is answered: a tap on the app
+    // around it would do nothing and the step pass on with "no change on screen".
+    const alert = target.node ? shellAlertOver(snap, target.node) : undefined;
+    if (alert) throw new Error(`"${selector}" is under a system alert: "${alert}" — the system takes every tap until it is answered\nhint: answer it first (press? text="Allow"), or grant the permission before: settings grant=<permission>`);
     if (hidden() && !at.guess && target.index !== undefined && (at.cover || at.edge)) {
       throw new Error(`"${selector}" is under ${at.coveredBy}: a tap there would ${at.edge && /^the /.test(at.coveredBy!) ? 'miss it' : 'press it instead'}${dragged ? ', and scrolling did not bring the target out' : ''}\nhint: scroll the target into view (swipe), or close what covers it`);
     }

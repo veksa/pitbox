@@ -37,7 +37,7 @@ server keeps its own footprint small: frequent actions have a tool each, rarer o
   than the screen shows (runners read only what is on the screen) is scrolled to — the screen's list down, then back
   up, 8 swipes each way at most — and the note says so. A target still moving (a banner springing in) is read again
   until it stands still, 1.5 s at most, and pressed where it settles: no `wait` before pressing it. A permission request over the app is named in the error of
-  a selector that finds nothing.
+  a selector that finds nothing, and a press on the app under it is refused naming it (the system takes every tap until it is answered).
 - **Selectors:** `@e12` from the last snapshot, `id=…` (testID), `text=…` (the string a line quotes), `label=…`,
   plain words, or `x,y`.
   Prefer ids: they survive copy changes and locales.

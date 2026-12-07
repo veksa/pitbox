@@ -68,6 +68,21 @@ export const inSystemAlert = (snap: Pick<Snapshot, 'windows'>, n: UiNode): boole
 };
 
 /**
+ * The shell's alert (an Apple runner's permission request, "Open in …?") over the app when `n` is not in it: the
+ * system takes every touch until it is answered, so a tap on the app around its frame does nothing. Its title or
+ * first words; undefined when no such alert is up, or `n` is in it. iOS's offer to save a password is left out:
+ * pitbox declines it by itself.
+ */
+export const shellAlertOver = (snap: Pick<Snapshot, 'windows' | 'nodes'>, n: UiNode): string | undefined => {
+  if (SHELL_ALERT.test(snap.windows[n.w]?.pkg ?? '')) return undefined;
+  const w = snap.windows.findIndex(x => SHELL_ALERT.test(x.pkg));
+  if (w < 0) return undefined;
+  const nodes = snap.nodes.filter(m => m.w === w);
+  if (!nodes.some(m => m.c === 'Button') || passwordOffer(snap)) return undefined;
+  return snap.windows[w]!.title || nodes.find(m => m.t)?.t || 'a system alert';
+};
+
+/**
  * A system alert's buttons that flows name in English, found in the device's language too: Android's permission
  * request by its button's id, the shell's alert (an Apple runner's permission request) by the button's text in the
  * languages below. Apostrophes compare as `'`.

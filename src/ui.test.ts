@@ -892,6 +892,31 @@ describe('scroll until a target shows', () => {
   });
 });
 
+describe('a target under an iOS permission request', () => {
+  it('is refused with the request named, not tapped around the alert, which takes every touch', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: '', pkg: 'com.apple.springboard'}];
+    const nodes: UiNode[] = [
+      {p: -1, w: 0, c: 'Button', b: [0, 300, 400, 400], id: 'next', t: 'Next', f: 'c'},
+      {p: -1, w: 1, c: 'StaticText', b: [40, 320, 360, 360], t: '“MyApp” Would Like to Send You Notifications'},
+      {p: -1, w: 1, c: 'Button', b: [40, 380, 200, 420], t: 'Allow', f: 'c'},
+    ];
+    const taps: string[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tap') taps.push(`${args.x},${args.y}`);
+        if (cmd === 'tree') return {windows, nodes};
+        if (cmd === 'info') return {width: 400, height: 800};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never);
+    await expect(ui.press('id=next')).rejects.toThrow(/under a system alert: "“MyApp” Would Like to Send You Notifications"/);
+    expect(taps).toEqual([]);
+  });
+});
+
 describe('a target in an app that never stops animating', () => {
   it('is told standing still by its own frame, not waited on for the whole time a moving one gets', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
@@ -1443,7 +1468,7 @@ describe('a target under a control listed after it, in a tree with no painting o
     const {DeviceUi} = await import('./ui/device.ts');
     const windows: UiWindow[] = [...app, {type: 'app', title: 'Allow?', pkg: 'com.apple.springboard'}];
     const r = largeTitle(windows, [{p: -1, w: 1, c: 'Button', b: [0, 40, 402, 180], t: 'Allow', f: 'c'}]);
-    await expect(new DeviceUi(r as never).press('id=push-banner')).rejects.toThrow(/"id=push-banner" is under .*Allow.*: a tap there would press it instead/);
+    await expect(new DeviceUi(r as never).press('id=push-banner')).rejects.toThrow(/"id=push-banner" is under a system alert: "Allow\?"/);
     expect(r.calls).toEqual([]);
   });
 });
