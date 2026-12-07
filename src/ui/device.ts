@@ -13,7 +13,7 @@ import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
 import {scrolledBy, SEEN_KEPT, sideOf} from './seen.ts';
 import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
-import {backButton, fieldOf, shellAlertOver, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, fieldOf, shellAlert, shellAlertOver, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** A wait whose target never came (or never went) in its time: the one failure an optional step skips on. */
 export class WaitTimeout extends Error {}
@@ -1708,7 +1708,7 @@ export class DeviceUi {
       }
       if (Date.now() > deadline) {
         const dialog = this.systemDialog(snap);
-        const permission = permissionPrompt(snap);
+        const permission = permissionPrompt(snap) ?? shellAlert(snap);
         const why = dialog
           ? ` — a system dialog is on top: "${dialog}" (doctor fix=true dismisses it)`
           : permission

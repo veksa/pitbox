@@ -915,6 +915,21 @@ describe('a target under an iOS permission request', () => {
     await expect(ui.press('id=next')).rejects.toThrow(/under a system alert: "“MyApp” Would Like to Send You Notifications"/);
     expect(taps).toEqual([]);
   });
+
+  it('is named when a wait for the app under it times out', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: '', pkg: 'com.apple.springboard'}];
+    // Under the alert the runner reads only the shell: the app's nodes are not in the tree.
+    const nodes: UiNode[] = [
+      {p: -1, w: 1, c: 'StaticText', b: [40, 320, 360, 360], t: '“MyApp” Would Like to Send You Notifications'},
+      {p: -1, w: 1, c: 'Button', b: [40, 380, 200, 420], t: 'Allow', f: 'c'},
+    ];
+    const runner = {
+      call: async (cmd: string) => (cmd === 'tree' ? {windows, nodes} : cmd === 'info' ? {width: 400, height: 800} : {idle: true}),
+      stop: async () => undefined,
+    };
+    await expect(new DeviceUi(runner as never).wait('id=sign-in', {timeoutMs: 300})).rejects.toThrow(/a permission request is on top: "“MyApp” Would Like to Send You Notifications"/);
+  });
 });
 
 describe('a target in an app that never stops animating', () => {

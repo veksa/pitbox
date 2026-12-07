@@ -73,8 +73,11 @@ export const inSystemAlert = (snap: Pick<Snapshot, 'windows'>, n: UiNode): boole
  * first words; undefined when no such alert is up, or `n` is in it. iOS's offer to save a password is left out:
  * pitbox declines it by itself.
  */
-export const shellAlertOver = (snap: Pick<Snapshot, 'windows' | 'nodes'>, n: UiNode): string | undefined => {
-  if (SHELL_ALERT.test(snap.windows[n.w]?.pkg ?? '')) return undefined;
+export const shellAlertOver = (snap: Pick<Snapshot, 'windows' | 'nodes'>, n: UiNode): string | undefined =>
+  SHELL_ALERT.test(snap.windows[n.w]?.pkg ?? '') ? undefined : shellAlert(snap);
+
+/** The shell's alert up over the app (an Apple runner's permission request): its title or first words. */
+export const shellAlert = (snap: Pick<Snapshot, 'windows' | 'nodes'>): string | undefined => {
   const w = snap.windows.findIndex(x => SHELL_ALERT.test(x.pkg));
   if (w < 0) return undefined;
   const nodes = snap.nodes.filter(m => m.w === w);
