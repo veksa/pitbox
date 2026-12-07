@@ -427,16 +427,20 @@ const centre = (b: Bounds) => ({x: Math.round((b[0] + b[2]) / 2), y: Math.round(
 
 /**
  * The field a fill aimed at a field's wrapper means: a target that is not editable itself but holds exactly one
- * editable field (a form row with its label and input) stands for that field. The target itself otherwise.
+ * editable field (a form row with its label and input) stands for that field. Held: under it in the tree, or, as an
+ * Apple runner lists a wrapper's children beside it rather than under it, inside its frame in the same window.
+ * The target itself otherwise.
  */
 export const fieldOf = (snap: Snapshot, target: Target): Target => {
   const i = target.index;
-  if (i === undefined || !target.node || has(target.node, 'e')) return target;
-  const inside = (j: number) => {
+  const t = target.node;
+  if (i === undefined || !t || has(t, 'e')) return target;
+  const under = (j: number) => {
     for (let k = snap.nodes[j]!.p, guard = 0; k >= 0 && guard < 500; k = snap.nodes[k]?.p ?? -1, guard++) if (k === i) return true;
     return false;
   };
-  const fields = snap.nodes.flatMap((n, j) => (has(n, 'e') && inside(j) ? [j] : []));
+  const framed = (n: UiNode) => n.w === t.w && n.b[0] >= t.b[0] && n.b[1] >= t.b[1] && n.b[2] <= t.b[2] && n.b[3] <= t.b[3];
+  const fields = snap.nodes.flatMap((n, j) => (j !== i && has(n, 'e') && (under(j) || framed(n)) ? [j] : []));
   if (fields.length !== 1) return target;
   const j = fields[0]!;
   const node = snap.nodes[j]!;

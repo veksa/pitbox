@@ -1148,6 +1148,19 @@ describe('a target with something drawn over its centre', () => {
     expect(taps[0]).toBe('200,250');
   });
 
+  it('is a field wrapper by fill also when an Apple runner lists the field beside it, inside its frame', async () => {
+    const {fieldOf} = await import('./ui/snapshot.ts');
+    const form: UiNode = {c: 'Other', b: [0, 0, 400, 800], p: -1, w: 0};
+    const row: UiNode = {c: 'Other', id: 'email', b: [0, 100, 400, 300], p: 0, w: 0};
+    const label: UiNode = {c: 'StaticText', t: 'E-mail', b: [0, 100, 400, 150], p: 0, w: 0};
+    const input: UiNode = {c: 'TextField', id: 'email-input', f: 'e', b: [0, 200, 400, 300], p: 0, w: 0};
+    const other: UiNode = {c: 'TextField', id: 'password-input', f: 'e', b: [0, 400, 400, 500], p: 0, w: 0};
+    const snap = {windows: app, nodes: [form, row, label, input, other], lines: [], refs: new Map(), refOf: new Map()} as never;
+    expect(fieldOf(snap, {node: row, index: 1, x: 200, y: 200}).index).toBe(3);
+    // A wrapper of two fields is no single field: the target stays.
+    expect(fieldOf(snap, {node: form, index: 0, x: 200, y: 400}).index).toBe(0);
+  });
+
   it('is not covered in an iOS shell alert, which the runner lists after the app but which is on top', async () => {
     const {tapPoint} = await import('./ui/snapshot.ts');
     const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: 'Allow?', pkg: 'com.apple.springboard'}];
