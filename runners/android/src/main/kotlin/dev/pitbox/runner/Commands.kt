@@ -522,7 +522,10 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
 
   private fun setText(text: String, append: Boolean, bounds: JSONArray?): Boolean {
     val node = findEditable(bounds) ?: return false
-    val value = if (append) (node.text?.toString() ?: "") + text else text
+    // An empty field reports its hint as its text (API 26+ says so with isShowingHintText): appending
+    // to it would type after the placeholder.
+    val shown = if (Build.VERSION.SDK_INT >= 26 && node.isShowingHintText) "" else node.text?.toString() ?: ""
+    val value = if (append) shown + text else text
     val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
     return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
   }
@@ -712,5 +715,5 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
 }
 
 object BuildInfo {
-  const val VERSION = 26
+  const val VERSION = 27
 }

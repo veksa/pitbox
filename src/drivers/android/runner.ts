@@ -14,7 +14,7 @@ import {AndroidError} from './error.ts';
 
 export const RUNNER_PACKAGE = 'dev.pitbox.runner';
 /** Must match `versionCode` in runners/android/build.gradle.kts. */
-export const RUNNER_VERSION = 26;
+export const RUNNER_VERSION = 27;
 /** The runner's abstract socket on the device: only adb's connections are served (RunnerInstrumentation.kt). */
 const DEVICE_SOCKET = 'pitbox-runner';
 /** The instrumentation's output on the device: its ready line or why it failed. */
