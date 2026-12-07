@@ -296,7 +296,19 @@ export type SnapshotOptions = {
   bounds?: boolean;
 };
 
-export const buildSnapshot = (windows: UiWindow[], nodes: UiNode[], opts: SnapshotOptions = {}): Snapshot => {
+/**
+ * A control an Apple runner lists as a plain element whose accessibility value is its state — a radio button or a
+ * checkbox a cross-platform framework draws as a view: "radio button, checked", "checkbox, unchecked" — is
+ * checkable, and checked or not, as a native one is: `[on]`, `[off]` and `[checked]` find it.
+ */
+const VALUE_STATE = /^(?:[a-z ]+,\s*)?(checked|unchecked)$/i;
+export const checkedByValue = (n: UiNode): UiNode => {
+  const m = n.d && !/[xX]/.test(n.f ?? '') ? VALUE_STATE.exec(n.d.trim()) : null;
+  return m ? {...n, f: `${n.f ?? ''}${m[1]!.toLowerCase() === 'checked' ? 'X' : 'x'}`} : n;
+};
+
+export const buildSnapshot = (windows: UiWindow[], read: UiNode[], opts: SnapshotOptions = {}): Snapshot => {
+  const nodes = read.map(checkedByValue);
   const kids = childrenOf(nodes);
   const hidden = new Set<number>();
   const label = new Map<number, string>();

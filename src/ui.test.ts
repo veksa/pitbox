@@ -76,6 +76,21 @@ describe('snapshot', () => {
     expect(buildSnapshot(windows, rn).lines).toEqual(['@e1 button "The Blue Box, 11 parts" #hero', '@e2 text "The Blue Box" #hero-title']);
   });
 
+  it('takes a view whose apple accessibility value is its checked state as a checkable control', () => {
+    const w: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const list = buildSnapshot(w, [
+      {p: -1, w: 0, c: 'Other', b: [0, 0, 400, 800]},
+      {p: 0, w: 0, c: 'Other', b: [0, 0, 400, 100], id: 'dark', t: 'Dark', d: 'radio button, checked', f: 'c'},
+      {p: 0, w: 0, c: 'Other', b: [0, 100, 400, 200], id: 'light', t: 'Light', d: 'radio button, unchecked', f: 'c'},
+      {p: 0, w: 0, c: 'Other', b: [0, 200, 400, 300], id: 'note', t: 'Note', d: 'Read it, checked by hand later'},
+    ]);
+    expect(resolveTarget(list, 'id=dark [on]').index).toBe(1);
+    expect(resolveTarget(list, 'id=light [off]').index).toBe(2);
+    expect(() => resolveTarget(list, 'id=light [on]')).toThrow(/none \[on\]/);
+    expect(() => resolveTarget(list, 'id=note [off]')).toThrow(/none \[off\]/);
+    expect(list.lines.find(l => l.includes('#dark'))).toMatch(/\[on\]$/);
+  });
+
   it('narrows a selector by state, place, regex and a relation to another selector', () => {
     const w: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
     const list = buildSnapshot(w, [
