@@ -250,9 +250,10 @@ export const configSchema = z.object({
       /**
        * Slim emulators (default true): a boot disables the image's background apps an app under test does not need
        * (YouTube, Maps, Gmail, the Google app, assistants…) once per AVD, and a headless one renders on the Mac's GPU.
-       * `false` boots stock and enables again what pitbox disabled. `{keep: [...], disable: [...]}` tunes the list.
+       * `false` boots stock and enables again what pitbox disabled. `{keep: [...], disable: [...]}` tunes the list;
+       * `animations: true` keeps the window, transition and animator animations on, which the boot otherwise turns off.
        */
-      slim: z.union([z.boolean(), z.object({keep: z.array(z.string()).optional(), disable: z.array(z.string()).optional()}).strict()]).optional(),
+      slim: z.union([z.boolean(), z.object({keep: z.array(z.string()).optional(), disable: z.array(z.string()).optional(), animations: z.boolean().optional()}).strict()]).optional(),
       /**
        * Warm templates (default true): an AVD copy pitbox makes for a session (another holds the AVD asked for) is a
        * clone of a template of that AVD — booted once until quiet, a snapshot saved, shut down — and starts from the

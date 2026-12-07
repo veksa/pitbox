@@ -38,7 +38,8 @@ export const SLIM_PACKAGES = [
 /** Packages pitbox disabled on this device, one per line; gone with a wipe. */
 export const SLIM_RECORD = '/data/local/tmp/pitbox-slim';
 
-export type SlimOptions = {keep?: string[]; disable?: string[]};
+/** `animations: true` keeps the window, transition and animator animations on (an app that reads them as reduced motion). */
+export type SlimOptions = {keep?: string[]; disable?: string[]; animations?: boolean};
 
 /** What a slim boot disables: the default list and `disable`, less `keep`. */
 export const slimList = (opts: SlimOptions = {}): string[] => {
@@ -147,22 +148,34 @@ export const SLIM_SETTINGS: {name: string; ns: 'global' | 'secure' | 'system'; k
 /** `ns key earlier-value` per setting pitbox changed; `null`: the setting had no value. */
 export const SETTINGS_RECORD = '/data/local/tmp/pitbox-slim-settings';
 
-export type TuneResult = {off: string[]; failed: string[]};
+export type TuneResult = {off: string[]; failed: string[]; on: string[]};
 
-/** Turns the per-boot switches and the settings off in one shell call; what refused is said, never thrown. */
-export const tune = async (shell: Shell): Promise<TuneResult> => {
+/**
+ * Turns the per-boot switches and the settings off in one shell call; what refused is said, never thrown. With
+ * `animations`, the animation scales stay as they are, and the ones an earlier slim boot turned off are put back
+ * (said in `on`).
+ */
+export const tune = async (shell: Shell, opts: {animations?: boolean} = {}): Promise<TuneResult> => {
+  const kept = (s: (typeof SLIM_SETTINGS)[number]) => opts.animations === true && s.name === 'animations';
   const script = [
     'sdk=$(getprop ro.build.version.sdk)',
     ...BOOT_TUNING.map((t, i) => `if [ "$sdk" -ge ${t.minSdk} ]; then echo "#${i} $(${t.command} 2>&1 | tr '\\n' ' ' | sed 's/ *$//')"; fi`),
-    ...SLIM_SETTINGS.map(
+    ...SLIM_SETTINGS.filter(s => !kept(s)).map(
       s =>
         `grep -q '^${s.ns} ${s.key} ' ${SETTINGS_RECORD} 2>/dev/null || echo "${s.ns} ${s.key} $(settings get ${s.ns} ${s.key})" >> ${SETTINGS_RECORD}; ` +
         `settings put ${s.ns} ${s.key} ${s.value} && echo '+${s.name}' || echo '-${s.name}'`,
     ),
+    // A kept setting an earlier slim boot changed gets its earlier value back, and leaves the record.
+    ...SLIM_SETTINGS.filter(kept).map(
+      s =>
+        `v=$(grep '^${s.ns} ${s.key} ' ${SETTINGS_RECORD} 2>/dev/null | head -n 1 | cut -d ' ' -f 3); ` +
+        `case "$v" in '') ;; null) settings delete ${s.ns} ${s.key} && echo '=${s.name}';; *[!0-9A-Za-z._-]*) ;; *) settings put ${s.ns} ${s.key} "$v" && echo '=${s.name}';; esac; ` +
+        `if [ -n "$v" ]; then grep -v '^${s.ns} ${s.key} ' ${SETTINGS_RECORD} > ${SETTINGS_RECORD}.new; mv ${SETTINGS_RECORD}.new ${SETTINGS_RECORD}; fi`,
+    ),
     'true',
   ].join('; ');
   const out = await shell(script, 30_000);
-  const r: TuneResult = {off: [], failed: []};
+  const r: TuneResult = {off: [], failed: [], on: []};
   for (const line of out.split('\n')) {
     const m = /^#(\d+) ?(.*)$/.exec(line.trim());
     if (m) {
@@ -170,10 +183,12 @@ export const tune = async (shell: Shell): Promise<TuneResult> => {
       (t.ok.test(m[2]!.trim()) ? r.off : r.failed).push(t.name);
     } else if (line.startsWith('+')) r.off.push(line.slice(1).trim());
     else if (line.startsWith('-')) r.failed.push(line.slice(1).trim());
+    else if (line.startsWith('=')) r.on.push(line.slice(1).trim());
   }
   // Several settings of one name (the three animation scales) are said once; one that failed is not said done.
   r.failed = [...new Set(r.failed)];
   r.off = [...new Set(r.off)].filter(n => !r.failed.includes(n));
+  r.on = [...new Set(r.on)];
   return r;
 };
 

@@ -165,7 +165,7 @@ const stubShell = (sdk: number, settings: Record<string, string> = {}) => {
 describe.skipIf(process.platform === 'win32')('slim tuning', () => {
   it('turns background dexopt, flag sync, the spell checker and animations off, said once each; stock puts the settings back', async () => {
     const d = stubShell(36, {'secure spell_checker_enabled': '1', 'global window_animation_scale': '1.0', 'global transition_animation_scale': '1.0', 'global animator_duration_scale': '1.0'});
-    expect(await tune(d.shell)).toEqual({off: ['background dexopt', 'flag sync', 'spell check', 'animations'], failed: []});
+    expect(await tune(d.shell)).toEqual({off: ['background dexopt', 'flag sync', 'spell check', 'animations'], failed: [], on: []});
     expect(d.get('secure spell_checker_enabled')).toBe('0');
     expect(d.get('global window_animation_scale')).toBe('0');
     // A second boot keeps the first earlier value, not the 0 it finds.
@@ -186,10 +186,39 @@ describe.skipIf(process.platform === 'win32')('slim tuning', () => {
     d.done();
   });
 
+  it('keeps animations on when asked, and puts back the scales an earlier slim boot turned off', async () => {
+    const d = stubShell(36, {'global window_animation_scale': '1.0', 'global transition_animation_scale': '1.0'});
+    await tune(d.shell);
+    expect(d.get('global window_animation_scale')).toBe('0');
+    expect(await tune(d.shell, {animations: true})).toEqual({off: ['background dexopt', 'flag sync', 'spell check'], failed: [], on: ['animations']});
+    expect(d.get('global window_animation_scale')).toBe('1.0');
+    expect(d.get('global transition_animation_scale')).toBe('1.0');
+    // The scale that had no value has none again.
+    expect(d.get('global animator_duration_scale')).toBeNull();
+    expect((await tune(d.shell, {animations: true})).on).toEqual([]);
+    // Stock puts back only the spell checker now.
+    expect(await untune(d.shell)).toBe(1);
+    expect(d.get('global window_animation_scale')).toBe('1.0');
+    d.done();
+  });
+
   it('never sends bg-dexopt-job before API 34, where it would start a dexopt run', async () => {
     const d = stubShell(33);
     expect((await tune(d.shell)).off).toEqual(['flag sync', 'spell check', 'animations']);
     expect(d.log()).not.toContain('bg-dexopt-job');
     d.done();
+  });
+});
+
+describe('doctor device-animations', () => {
+  const rule = builtinRules.find(r => r.id === 'device-animations')!;
+  const android = {
+    devices: async () => [{serial: 'emulator-5554', state: 'device', avd: 'Pixel', emulator: true}],
+    shell: async () => '1.0',
+  } as unknown as DoctorContext['android'];
+
+  it('says animations are on, unless the config keeps them', async () => {
+    expect((await rule.check({config: {}, android} as unknown as DoctorContext)).map(x => x.message)).toEqual(['Pixel: animations on (1.0)']);
+    expect(await rule.check({config: {android: {slim: {animations: true}}}, android} as unknown as DoctorContext)).toEqual([]);
   });
 });

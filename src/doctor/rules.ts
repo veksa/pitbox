@@ -267,12 +267,16 @@ const releaseBuild: Rule = {
   },
 };
 
-/** Animations make waits slower and flakier; turning them off is the usual setting for automated runs. */
+/**
+ * Animations make waits slower and flakier; turning them off is the usual setting for automated runs. A project that
+ * keeps them (`android.slim.animations`: its app reads them as reduced motion) is not told otherwise.
+ */
 const animations: Rule = {
   id: 'device-animations',
   title: 'animations are off for automated runs',
   check: async ctx => {
-    if (!ctx.android) return [];
+    const slim = ctx.config.android?.slim;
+    if (!ctx.android || (typeof slim === 'object' && slim.animations === true)) return [];
     const findings: Finding[] = [];
     for (const d of await ownDevices(ctx)) {
       const v = (await ctx.android.shell(d.serial, 'settings get global animator_duration_scale').catch(() => '')).trim();

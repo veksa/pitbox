@@ -1788,8 +1788,8 @@ export class Engine {
         return parts.length ? `stock: ${parts.join(', ')}` : undefined;
       }
       const apps = describeSlim(await slim(sh, typeof cfg === 'object' ? cfg : {}));
-      const t = await tune(sh);
-      return [apps, ...(t.off.length ? [`${t.off.join(', ')} off`] : []), ...(t.failed.length ? [`not turned off: ${t.failed.join(', ')}`] : [])].join('; ');
+      const t = await tune(sh, {animations: typeof cfg === 'object' && cfg.animations === true});
+      return [apps, ...(t.off.length ? [`${t.off.join(', ')} off`] : []), ...(t.on.length ? [`${t.on.join(', ')} on again (kept)`] : []), ...(t.failed.length ? [`not turned off: ${t.failed.join(', ')}`] : [])].join('; ');
     } catch (e) {
       return `failed: ${(e as Error).message.split('\n')[0]}`;
     }

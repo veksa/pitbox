@@ -260,7 +260,9 @@ Each slim boot also turns off work that starts on its own in the middle of a run
   window_animation_scale`, `transition_animation_scale`, `animator_duration_scale` all 0): every action waits for the
   screen to settle, and a press that opens a screen answered in about 0.36 s without them instead of 0.55–0.9 s
   (`settings animations=true` turns them on again). The earlier values are written down
-  (`/data/local/tmp/pitbox-slim-settings`) and a stock boot puts them back.
+  (`/data/local/tmp/pitbox-slim-settings`) and a stock boot puts them back. With the scales at 0 Android reports
+  reduced motion, and an app that follows it (React Native, Reanimated, Compose, Flutter) drops its motion:
+  `android.slim: {animations: true}` keeps them on, and puts back the ones an earlier slim boot turned off.
 
 Wi-Fi and Bluetooth scanning are already off in the emulator images. A cold boot (the default) runs `-no-snapshot`:
 `-no-snapshot-load` only skipped loading the quickboot snapshot, and the emulator still wrote the guest's RAM to
