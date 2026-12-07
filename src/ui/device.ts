@@ -1099,16 +1099,19 @@ export class DeviceUi {
     const looks = (): Look[] => this.#reads.map(r => ({sent: r.sent, answered: r.answered, b: find(r.snap)?.node?.b}));
     const seen = this.#seenStill;
     if (seen && Date.now() - seen.at >= STEADY_SPAN_MS && this.#reads.at(-1)?.snap === snap && sameScreen(snap, seen.snap)) return {snap, target, moving: false};
-    // The app's own word: nothing in it animating, no transition, so nothing moves. Moving for a while: the target is
-    // found again in a tree read once it stopped.
-    const app = await this.#hooks.appQuiet?.(APP_STILL_MS, STEADY_MS);
+    const end = Date.now() + STEADY_MS;
+    // The app's own word: nothing in it animating, no transition, so nothing moves. Moving a moment: the target is
+    // found again in a tree read once it stopped. Still moving after that moment: something of the app animates
+    // (a spinner, a shimmer, a looping banner), maybe not the target, which its own frame tells, read again below.
+    const app = await this.#hooks.appQuiet?.(APP_STILL_MS, STEADY_SPAN_MS);
     if (app) {
       if (!app.busy) return {snap, target, moving: false};
-      const next = await this.snapshot();
-      const found = find(next);
-      return found ? {snap: next, target: found, moving: !app.idle} : {snap, target, moving: false};
+      if (app.idle) {
+        const next = await this.snapshot();
+        const found = find(next);
+        return found ? {snap: next, target: found, moving: false} : {snap, target, moving: false};
+      }
     }
-    const end = Date.now() + STEADY_MS;
     for (;;) {
       if (this.#reads.at(-1)?.snap === snap && standsStill(looks(), Date.now())) return {snap, target, moving: false};
       if (Date.now() > end) return {snap, target, moving: true};

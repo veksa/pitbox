@@ -892,6 +892,35 @@ describe('scroll until a target shows', () => {
   });
 });
 
+describe('a target in an app that never stops animating', () => {
+  it('is told standing still by its own frame, not waited on for the whole time a moving one gets', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    // A spinner elsewhere on the screen keeps the probe saying the app moves; the button itself stands still.
+    const nodes: UiNode[] = [{p: -1, w: 0, c: 'Button', b: [0, 100, 1080, 220], id: 'save', t: 'Save', f: 'c'}];
+    let tappedAt = 0;
+    const runner = {
+      call: async (cmd: string) => {
+        if (cmd === 'tap' && !tappedAt) tappedAt = Date.now();
+        if (cmd === 'tree') return {windows: app, nodes};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never, {
+      appQuiet: async (_quietMs, timeoutMs) => {
+        await new Promise(r => setTimeout(r, timeoutMs));
+        return {idle: false, busy: true};
+      },
+    });
+    const t0 = Date.now();
+    const r = await ui.press('id=save');
+    expect(r.note ?? '').not.toMatch(/still moving/);
+    expect(tappedAt - t0).toBeLessThan(900);
+  });
+});
+
 describe('actions at once on one device', () => {
   it('run one after another, each with its own step', async () => {
     const {DeviceUi} = await import('./ui/device.ts');

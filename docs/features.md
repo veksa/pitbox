@@ -131,7 +131,7 @@ compact text.
   would drop it. An app pitbox launches on an iOS or visionOS simulator gets a small probe (`runners/apple/Probe`, loaded
   through `DYLD_INSERT_LIBRARIES`) that says from the app's main thread whether anything still moves — an
   animation that ends, a view controller transition, a scroll view gliding on, a main thread slow to answer — so an
-  action waits for the app instead of comparing trees, and a target is known to stand still without reading it again
+  action waits for the app instead of comparing trees, and a target is known to stand still without reading it again (while something else of the app still animates after a quarter second — images fading in, a carousel — the target's own frame decides, as without the probe)
   (a press on Settings: 0.93 s instead of 1.5 s; a back: 0.83 s instead of 1.16 s). The accessibility tree catches up
   a read after the app stops (up to about 110 ms), so a changed screen is still looked at once more. Apps launched
   outside pitbox settle by trees as before, and so do tvOS apps (their tree holds the next screen as soon as a push
