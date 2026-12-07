@@ -202,6 +202,19 @@ describe.skipIf(process.platform === 'win32')('slim tuning', () => {
     d.done();
   });
 
+  it('keeps animations on when asked, also when something else turned them off with nothing on record', async () => {
+    const d = stubShell(36, {'global window_animation_scale': '0', 'global transition_animation_scale': '0.0', 'global animator_duration_scale': '0'});
+    expect((await tune(d.shell, {animations: true})).on).toEqual(['animations']);
+    expect(d.get('global window_animation_scale')).toBe('1');
+    expect(d.get('global transition_animation_scale')).toBe('1');
+    expect(d.get('global animator_duration_scale')).toBe('1');
+    expect((await tune(d.shell, {animations: true})).on).toEqual([]);
+    // Nothing of the scales is on record, so stock leaves them on.
+    expect(await untune(d.shell)).toBe(1);
+    expect(d.get('global animator_duration_scale')).toBe('1');
+    d.done();
+  });
+
   it('never sends bg-dexopt-job before API 34, where it would start a dexopt run', async () => {
     const d = stubShell(33);
     expect((await tune(d.shell)).off).toEqual(['flag sync', 'spell check', 'animations']);

@@ -152,8 +152,8 @@ export type TuneResult = {off: string[]; failed: string[]; on: string[]};
 
 /**
  * Turns the per-boot switches and the settings off in one shell call; what refused is said, never thrown. With
- * `animations`, the animation scales stay as they are, and the ones an earlier slim boot turned off are put back
- * (said in `on`).
+ * `animations`, the animation scales are kept on: the ones an earlier slim boot turned off are put back, and one
+ * still at 0 with nothing on record goes to 1 (said in `on`).
  */
 export const tune = async (shell: Shell, opts: {animations?: boolean} = {}): Promise<TuneResult> => {
   const kept = (s: (typeof SLIM_SETTINGS)[number]) => opts.animations === true && s.name === 'animations';
@@ -170,7 +170,10 @@ export const tune = async (shell: Shell, opts: {animations?: boolean} = {}): Pro
       s =>
         `v=$(grep '^${s.ns} ${s.key} ' ${SETTINGS_RECORD} 2>/dev/null | head -n 1 | cut -d ' ' -f 3); ` +
         `case "$v" in '') ;; null) settings delete ${s.ns} ${s.key} && echo '=${s.name}';; *[!0-9A-Za-z._-]*) ;; *) settings put ${s.ns} ${s.key} "$v" && echo '=${s.name}';; esac; ` +
-        `if [ -n "$v" ]; then grep -v '^${s.ns} ${s.key} ' ${SETTINGS_RECORD} > ${SETTINGS_RECORD}.new; mv ${SETTINGS_RECORD}.new ${SETTINGS_RECORD}; fi`,
+        `if [ -n "$v" ]; then grep -v '^${s.ns} ${s.key} ' ${SETTINGS_RECORD} > ${SETTINGS_RECORD}.new; mv ${SETTINGS_RECORD}.new ${SETTINGS_RECORD}; fi; ` +
+        // Still off with nothing on record (`doctor --fix`, `settings` or a hand): a project that keeps animations
+        // reads 0 as reduced motion, so the scale goes back to the default.
+        `case "$(settings get ${s.ns} ${s.key})" in 0|0.0) settings put ${s.ns} ${s.key} 1 && echo '=${s.name}';; esac`,
     ),
     'true',
   ].join('; ');
