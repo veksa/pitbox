@@ -412,6 +412,15 @@ same app, and two sessions on JS-only branches build the same native code twice,
 - **Single flight.** Sessions asking for the same missing fingerprint build it once: the first builds, the others
   wait and take its result. Native builds of any app take turns on the machine (one `native-build` lock), as
   several at once only make each slower and starve the devices.
+- **Made in the caller's environment.** The config is code that reads the environment when it loads, and the
+  daemon serving every session of the project loaded it in the environment of whichever session started it. A build
+  reads the config again in the caller's environment — the shell that ran `pitbox build`, or the MCP server's
+  environment with `env={…}` of `app action=build` over it — in a worker thread of its own, so a build the config
+  chooses from a variable (`APP_BUILD=debug pitbox build ios` with `...(process.env.APP_BUILD === 'debug' ? {build:
+  debugBuilds} : {})`) is the one made, and its app id keys the cache, without restarting the daemon or touching the
+  leases other sessions hold in it. Two sessions building different specs at once never mix: each spec has its own
+  fingerprint (its command and output are in it) and app folder, and native builds take turns, so one's output
+  is copied into its slot before the other's command runs.
 - **Variants.** A build whose output depends on the environment (an instrumented variant, an architecture, a
   config preset) declares those variables in `env` (`['APP_PROBE', 'APP_PUBLIC_*']`): their values are in the
   fingerprint, an unset variable and an empty one differ, and the build runs with the values of the caller — the

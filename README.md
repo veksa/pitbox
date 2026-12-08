@@ -98,6 +98,9 @@ reaches a flow, whose next step waits for the target it brings
 | After a JS-only edit | 0.08 s | 0.11 s |
 | In another checkout of the app | 0.26 s | 0.16 s |
 
+A build is made in the caller's environment, not the daemon's: the config is read in it, so `APP_BUILD=debug pitbox
+build ios` builds what the config chooses for that variable, and two sessions' builds of different specs never mix.
+
 ## Quick start
 
 ```sh
