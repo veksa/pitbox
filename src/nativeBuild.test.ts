@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {loadConfigIn} from './config/load.ts';
 import {configSchema} from './config/schema.ts';
+import {Engine} from './daemon/engine.ts';
 import {BuildError, STRICT_ENV, buildEnv, buildInputs, buildsDir, ensureBuild, envEntries, fingerprint, gcBuilds, globRe, jsAppInputs, listFiles} from './native/builds.ts';
 
 let root: string;
@@ -416,5 +418,71 @@ describe('native build variables, exclusions and outside files', () => {
     } finally {
       process.env.HOME = home;
     }
+  });
+});
+
+describe("the build made in the caller's environment", () => {
+  // A config that is code reading the environment when it loads: APP_VARIANT chooses the build and the app id, as a
+  // project chooses a release or a debug build; with none set there is no build at all (the daemon's environment).
+  const variantConfig = () =>
+    write(
+      'pitbox.config.mjs',
+      [
+        'const v = process.env.APP_VARIANT;',
+        "export default {app: {android: v === 'debug' ? 'com.example.app.debug' : 'com.example.app', ...(v ? {build: {android: {",
+        "  command: `sleep 0.2; mkdir -p out; printf '${v}/%s' \"\\${APP_FLAG-unset}\" > out/app.apk`, output: 'out/app.apk', env: ['APP_FLAG'], inputs: ['**', '!out/**']}}} : {})}};",
+      ].join('\n'),
+    );
+  let home: string | undefined;
+  beforeEach(() => {
+    // The engine keeps builds under the home folder's cache: a temporary one here.
+    home = process.env.HOME;
+    process.env.HOME = cache;
+    delete process.env.APP_VARIANT;
+  });
+  afterEach(() => {
+    process.env.HOME = home;
+  });
+  const engine = () => Engine.create(path.join(root, 'pitbox.config.mjs'), undefined, {android: null, apple: null});
+
+  it('loads the config in the given environment, leaving this process\'s alone', async () => {
+    variantConfig();
+    const [release, debug] = await Promise.all([loadConfigIn(path.join(root, 'pitbox.config.mjs'), {APP_VARIANT: 'release'}), loadConfigIn(path.join(root, 'pitbox.config.mjs'), {APP_VARIANT: 'debug'})]);
+    expect(release.config.app?.build?.android?.command).toContain("printf 'release/");
+    expect(debug.config.app?.build?.android?.command).toContain("printf 'debug/");
+    expect(debug.config.app?.android).toBe('com.example.app.debug');
+    expect((await loadConfigIn(path.join(root, 'pitbox.config.mjs'), {})).config.app?.build).toBeUndefined();
+    expect(process.env.APP_VARIANT).toBeUndefined();
+  });
+
+  it('says a config that fails to load in the given environment', async () => {
+    write('pitbox.config.mjs', "if (process.env.APP_VARIANT === 'bad') throw new Error('no such variant'); export default {};");
+    await expect(loadConfigIn(path.join(root, 'pitbox.config.mjs'), {APP_VARIANT: 'bad'})).rejects.toThrow(/no such variant/);
+    await expect(loadConfigIn(path.join(root, 'pitbox.config.mjs'), {})).resolves.toBeTruthy();
+  });
+
+  it("builds the spec the caller's environment chooses, not the daemon's", async () => {
+    variantConfig();
+    const e = await engine();
+    expect(e.config.app?.build).toBeUndefined();
+    await expect(e.methods.build({platform: 'android', install: false, env: {}})).rejects.toThrow(/no android build.*caller's environment/);
+    const r = (await e.methods.build({platform: 'android', install: false, env: {APP_VARIANT: 'release', APP_FLAG: '1'}})) as {artifact: string};
+    expect(fs.readFileSync(r.artifact, 'utf8')).toBe('release/1');
+    expect(r.artifact.startsWith(buildsDir('com.example.app', 'android', path.join(cache, 'Library', 'Caches', 'pitbox', 'builds')))).toBe(true);
+  });
+
+  it('concurrent builds of different specs from different sessions keep apart, each under its own app and fingerprint', async () => {
+    variantConfig();
+    const [a, b] = await Promise.all([engine(), engine()]);
+    const [release, debug, again] = (await Promise.all([
+      a.methods.build({platform: 'android', install: false, env: {APP_VARIANT: 'release'}}),
+      b.methods.build({platform: 'android', install: false, env: {APP_VARIANT: 'debug', APP_FLAG: 'x'}}),
+      a.methods.build({platform: 'android', install: false, env: {APP_VARIANT: 'release', APP_FLAG: 'x'}}),
+    ])) as {artifact: string; fingerprint: string}[];
+    expect(fs.readFileSync(release!.artifact, 'utf8')).toBe('release/unset');
+    expect(fs.readFileSync(debug!.artifact, 'utf8')).toBe('debug/x');
+    expect(fs.readFileSync(again!.artifact, 'utf8')).toBe('release/x');
+    expect(debug!.artifact).toContain(`${path.sep}com.example.app.debug${path.sep}`);
+    expect(new Set([release!.fingerprint, again!.fingerprint]).size).toBe(2);
   });
 });

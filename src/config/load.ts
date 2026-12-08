@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 let quieted = false;
 /**
@@ -118,3 +118,28 @@ export const loadConfig = async (opts: {file?: string; cwd?: string} = {}): Prom
 
 /** Resolves a path from the config against the config's directory. */
 export const resolveFrom = (root: string, p: string | undefined) => (p ? path.resolve(root, p) : root);
+
+/**
+ * The config as it loads in `env` instead of this process's environment: read in a worker thread whose process.env
+ * is `env`, so the daemon reads what a caller's environment chooses (a build variant, its flags) without touching its
+ * own environment, which other sessions' calls read meanwhile.
+ */
+export const loadConfigIn = async (file: string, env: Record<string, string | undefined>): Promise<LoadedConfig> => {
+  const {Worker} = await import('node:worker_threads');
+  const here = fileURLToPath(import.meta.url);
+  const entry = path.join(path.dirname(here), `loadWorker${path.extname(here)}`);
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (typeof v === 'string') clean[k] = v;
+  const worker = new Worker(entry, {workerData: {file}, env: clean});
+  try {
+    const msg = await new Promise<{loaded?: LoadedConfig; error?: string}>((resolve, reject) => {
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', code => reject(new Error(`the config loader stopped (exit ${code}) before it read ${file}`)));
+    });
+    if (msg.error !== undefined) throw new Error(msg.error);
+    return msg.loaded!;
+  } finally {
+    void worker.terminate();
+  }
+};

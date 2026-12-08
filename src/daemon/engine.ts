@@ -11,7 +11,7 @@ import QRCode from 'qrcode';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {loadConfig, resolveFrom, type LoadedConfig} from '../config/load.ts';
+import {loadConfig, loadConfigIn, resolveFrom, type LoadedConfig} from '../config/load.ts';
 import {APP_ID, DEVICE_PLACEHOLDERS, exposedPorts, type DevicePlaceholder, type ServiceConfig} from '../config/schema.ts';
 import {DEVSERVER, DevServer} from '../devserver/devserver.ts';
 import {HOT_REGISTER_MS, HOT_ROUND_MS, hotSettleWait} from '../devserver/proxy.ts';
@@ -3007,19 +3007,23 @@ export class Engine {
     // A native build for the current native inputs: from the cache (any checkout, any session), or built now, one
     // build per fingerprint on the machine; then installed on the session's device unless install=false.
     build: async (p: Params) => {
-      const platform = (str(p, 'platform') ?? (this.config.app?.build?.android ? 'android' : 'ios')) as NativePlatform;
-      if (platform !== 'android' && platform !== 'ios') throw new Error('build platform=android|ios');
-      const spec = this.config.app?.build?.[platform];
-      if (!spec) throw new Error(`no ${platform} build: set app.build.${platform} = {command, output} in the config`);
-      const root = this.#loaded.root;
-      const app = (platform === 'android' ? this.config.app?.android : this.config.app?.apple) ?? path.basename(root);
-      const toolchain = platform === 'ios' ? await this.#xcodeVersion() : '';
-      // The caller's environment (the CLI's or the MCP server's) gives the declared variables their values; the
-      // daemon's own environment is that of whichever session started it.
+      // The caller's environment (the CLI's or the MCP server's) is what the build is made in: the config, which is code
+      // reading the environment when it loads (which build, which variant), is read in it, and it gives the declared
+      // variables their values. The daemon's own environment is that of whichever session started it.
       const callerEnv = p.env && typeof p.env === 'object' ? (p.env as Record<string, string>) : undefined;
-      const r = await ensureBuild({root, app, platform, spec, inputs: buildInputs(spec, platform, !!this.config.devserver), toolchain, ...(callerEnv ? {callerEnv} : {}), ...(this.config.shell ? {shell: this.config.shell} : {})});
+      const config = callerEnv ? (await loadConfigIn(this.#loaded.file, callerEnv)).config : this.config;
+      const platform = (str(p, 'platform') ?? (config.app?.build?.android ? 'android' : 'ios')) as NativePlatform;
+      if (platform !== 'android' && platform !== 'ios') throw new Error('build platform=android|ios');
+      const spec = config.app?.build?.[platform];
+      if (!spec) throw new Error(`no ${platform} build: set app.build.${platform} = {command, output} in the config${callerEnv ? " (read in the caller's environment)" : ''}`);
+      const root = this.#loaded.root;
+      const app = (platform === 'android' ? config.app?.android : config.app?.apple) ?? path.basename(root);
+      const toolchain = platform === 'ios' ? await this.#xcodeVersion() : '';
+      const r = await ensureBuild({root, app, platform, spec, inputs: buildInputs(spec, platform, !!config.devserver), toolchain, ...(callerEnv ? {callerEnv} : {}), ...(config.shell ? {shell: config.shell} : {})});
       if (bool(p, 'install') === false) return r;
-      const installed = (await this.methods.install({apk: r.artifact, device: str(p, 'device'), replace: bool(p, 'replace')})) as {ms: number; serial?: string; udid?: string};
+      // The package the caller's config names (a variant's own id) is the one an install replaces.
+      const pkg = callerEnv && platform === 'android' ? config.app?.android : undefined;
+      const installed = (await this.methods.install({apk: r.artifact, device: str(p, 'device'), replace: bool(p, 'replace'), ...(pkg ? {pkg} : {})})) as {ms: number; serial?: string; udid?: string};
       return {...r, installed: {on: installed.serial ?? installed.udid, ms: installed.ms}};
     },
 

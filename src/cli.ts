@@ -32,7 +32,7 @@ android
   shutdown [--device d] [--force]   only a device this session holds; --force shuts down another's and names its holder
   device lease [--device d] [--purpose text] · device release [--device d] [--keep]   hold a device for this session · give it back (one pitbox booted shuts down unless --keep)
   install <apk|app> [--replace] --replace uninstalls an app signed with another key first
-  build [android|ios] [--no-install] [--replace]   the app's native build (app.build) for its current native inputs: from the cache every checkout and session shares, or built now (one build per fingerprint, one native build at a time on the machine); then installed on the session's device
+  build [android|ios] [--no-install] [--replace]   the app's native build (app.build) for its current native inputs: from the cache every checkout and session shares, or built now (one build per fingerprint, one native build at a time on the machine); then installed on the session's device · made in this shell's environment: the config is read in it (a build it chooses from a variable) and its declared env variables take their values from it, never from the daemon's
   open [package|url] [--relaunch] [--fresh]   web: --relaunch keeps cookies and storage, --fresh starts from a clean profile
   stop-app | clear-app | uninstall [--pkg p]
   apps [filter]
@@ -222,7 +222,8 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
       throw new Error('device boot|list|clean|shutdown|info … | device lease [--device d] [--purpose text] | device release [--device d] [--keep] | device pair watch [<watch name|avd>] [--device phone] | device unpair watch');
     }
     case 'build':
-      // The build's declared variables take their values from this shell, not from the daemon's environment.
+      // The build is made in this shell's environment: the config is read in it and its declared variables take their
+      // values from it, not from the daemon's environment.
       return {method: 'build', params: {...common, platform: rest[0], replace: flags.replace, env: {...process.env}, ...(flags['no-install'] ? {install: false} : {})}};
     case 'install':
       // A file named from the shell's folder, which the daemon (in the project's root) would not find.
