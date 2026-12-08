@@ -6,12 +6,13 @@
 //   pitbox lease list            (ends the leases nobody released first: reap.ts)
 //
 // A shell lease has no process behind it unless --pid names one: it lives for its ttl, and acquiring again renews
-// it. Taken inside a project, it counts as that project's daemon's own, so the skill and pitbox share the device —
-// and the other way round: a device that project's live daemon holds is shared with the shell, not refused.
+// it. Taken inside a project under the session's own name (the same `--as` / `PITBOX_SESSION` as the project's daemon,
+// or neither set), it counts as that daemon's own, so the skill and pitbox share the device — and the other way round:
+// a device that daemon holds is shared with the shell, not refused. Another session of the project is another holder.
 
 import path from 'node:path';
 import {findConfig} from '../config/load.ts';
-import {acquire, describeHolder, listLeases, parseDuration, processStart, readLease, release, staleReason, type Holder, type Lease, type Platform} from './lease.ts';
+import {acquire, describeHolder, listLeases, parseDuration, processStart, readLease, release, sameSession, staleReason, type Holder, type Lease, type Platform} from './lease.ts';
 import {describeReaped, leaseWarnings, reapLeases, type Reaped, type Running} from './reap.ts';
 
 export type LeaseFlags = Record<string, string | boolean | string[]>;
@@ -90,8 +91,11 @@ const shellHolder = (flags: LeaseFlags, cwd: string): Holder => {
   return {owner: `as:${label}@${root}`, label, root, ...(session ? {session} : {}), ...(pid ? {pid, pidStart: processStart(pid)} : {})};
 };
 
-/** A lease of the pitbox daemon of the shell's project, still live: the device is shared with it, never taken over. */
-const projectDaemon = (l: Lease, holder: Holder, instance?: string) => !!holder.root && l.owner === `daemon:${holder.root}` && !staleReason(l, Date.now(), instance);
+/**
+ * A lease of the pitbox daemon of the shell's project and session, still live: the device is shared with it, never
+ * taken over. The daemon of another session of the project (its `PITBOX_SESSION` another name) is another holder.
+ */
+const projectDaemon = (l: Lease, holder: Holder, instance?: string) => !!holder.root && l.owner === `daemon:${holder.root}` && sameSession(l, holder) && !staleReason(l, Date.now(), instance);
 
 /** Runs a lease subcommand; returns the text to print and whether it failed. */
 export const leaseCommand = async (rest: string[], flags: LeaseFlags, cwd = process.cwd()): Promise<{text: string; failed: boolean}> => {
@@ -124,7 +128,10 @@ export const leaseCommand = async (rest: string[], flags: LeaseFlags, cwd = proc
         const took = r.replaced ? `\nnote: took over a stale lease of "${r.replaced.lease.label}" (${r.replaced.why})${r.replaced.adopted ? ': the same session, so pitbox still shuts the device down when this lease ends' : ''}` : '';
         return {text: `${r.renewed ? 'renewed' : 'acquired'} ${what} as "${holder.label}" until ${until}${holder.pid ? ` or until pid ${holder.pid} ends` : ''}; acquire again to renew${took}`, failed: false};
       }
-      if (Date.now() >= deadline) return {text: `${what} is held by ${describeHolder(r.lease)}\nhint: use another device (pitbox boot gives a session its own), or --wait 5m`, failed: true};
+      if (Date.now() >= deadline) {
+        const sibling = r.lease.root === holder.root ? `\nnote: another session of this project holds it; a lease is shared with the project's pitbox only under the same session name (\`--as\` = its PITBOX_SESSION, or neither set)` : '';
+        return {text: `${what} is held by ${describeHolder(r.lease)}${sibling}\nhint: use another device (pitbox boot --twin gives a session one of its own), or --wait 5m`, failed: true};
+      }
       await new Promise(res => setTimeout(res, 2000));
     }
   }
@@ -133,7 +140,7 @@ export const leaseCommand = async (rest: string[], flags: LeaseFlags, cwd = proc
     const daemons = readLease(device.platform, device.id);
     if (daemons && !flags.force && projectDaemon(daemons, holder, device.instance)) return {text: `${what} stays with this project's pitbox daemon ${describeHolder(daemons)}`, failed: false};
     try {
-      const mine = (l: Lease) => l.owner === holder.owner || (!!l.root && l.root === holder.root && !l.owner.startsWith('daemon:'));
+      const mine = (l: Lease) => l.owner === holder.owner || (l.owner.startsWith('as:') && sameSession(l, holder));
       const r = release(device.platform, device.id, mine, {force: !!flags.force, instance: device.instance});
       if (!r.released) return {text: `${what} had no lease`, failed: false};
       const theirs = r.lease && r.lease.owner !== holder.owner ? ` (it was ${describeHolder(r.lease)})` : '';

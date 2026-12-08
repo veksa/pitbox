@@ -2,7 +2,7 @@
 // and giving everything back when it stops. The lease files themselves are in lease.ts.
 
 import path from 'node:path';
-import {acquire, DAEMON_TTL_MS, describeHolder, heartbeat, listLeases, markBoot, processStart, readLease, refusal, release, staleReason, type Holder, type Lease, type Platform} from './lease.ts';
+import {acquire, DAEMON_TTL_MS, describeHolder, heartbeat, listLeases, markBoot, processStart, readLease, refusal, release, sameSession, staleReason, type Holder, type Lease, type Platform} from './lease.ts';
 
 /** A device online now. `instance` is its current boot (Android), to tell a reused serial from the leased device. */
 export type Candidate = {platform: Platform; id: string; name?: string; instance?: string; offline?: boolean};
@@ -16,6 +16,13 @@ export const sessionLabel = (root: string, env: NodeJS.ProcessEnv = process.env)
   const session = env.PITBOX_SESSION?.trim();
   return session ? `${path.basename(root)} · ${session}` : path.basename(root);
 };
+
+/**
+ * Said when a shell lease of this project, but of another session, keeps a device from this daemon: how a script
+ * shares its device with the session's own pitbox, if that is what was meant.
+ */
+const sameProjectHint = (h: Holder) =>
+  `\nnote: a shell lease of this project is shared with its pitbox only under the session's own name: ${h.session ? `\`--as "${h.session}"\`` : 'no `--as` and no `PITBOX_SESSION`'} (this daemon's session)`;
 
 /** What a running device nobody leased is to every session: someone's (another tool, an older pitbox), until named. */
 export const UNLEASED = 'running, unleased';
@@ -34,8 +41,13 @@ export class DeviceLeases {
     this.#keepBooted = keepBooted;
   }
 
-  /** A lease of this daemon, or of a shell lease taken in the same project (`pitbox lease acquire` there). */
-  isMine = (l: Lease) => l.owner === this.holder.owner || (!!l.root && l.root === this.holder.root);
+  /**
+   * A lease of this daemon, or a shell lease (`pitbox lease acquire`) of the same session: the same project folder and
+   * the same session name (`--as` / `PITBOX_SESSION`, the daemon's `PITBOX_SESSION`; neither set is the same). A shell
+   * lease of another session of the project — another agent holding a device so that nobody installs on it — is that
+   * session's, never this daemon's to drive, boot again or answer as its own.
+   */
+  isMine = (l: Lease) => l.owner === this.holder.owner || (l.owner.startsWith('as:') && sameSession(l, this.holder));
 
   /** Who holds a device: undefined when nobody does (no lease, a stale one, or one taken on an earlier boot). */
   holderOf(platform: Platform, id: string, instance?: string): {mine: boolean; lease: Lease} | undefined {
@@ -56,7 +68,7 @@ export class DeviceLeases {
   /** Takes the device or renews the hold; throws the refusal naming its holder when someone else has it. */
   claim(platform: Platform, id: string, opts: {name?: string; purpose?: string; booted?: boolean; created?: boolean; instance?: string; boot?: string; pairedWith?: string} = {}): Lease {
     const r = acquire(platform, id, this.holder, {...opts, ...(opts.booted && this.#keepBooted() ? {keep: true} : {}), ttlMs: DAEMON_TTL_MS}, this.isMine);
-    if (!r.ok) throw new Error(refusal(r.lease, opts.name ?? r.lease.name ?? id));
+    if (!r.ok) throw new Error(refusal(r.lease, opts.name ?? r.lease.name ?? id) + (r.lease.owner.startsWith('as:') && r.lease.root === this.holder.root ? sameProjectHint(this.holder) : ''));
     const was = this.#held.get(key(platform, id));
     this.#held.set(key(platform, id), {
       platform,

@@ -393,16 +393,40 @@ describe('shell leases', () => {
     expect((await leaseCommand(['release', 'apple:U1'], {as: 'device-pass'}, one)).text).toBe('released U1');
   });
 
-  it("counts as its project's daemon's own", async () => {
+  it("counts as its project's daemon's own under the daemon's session name", async () => {
     const one = project();
     await leaseCommand(['acquire', 'apple:U1'], {as: 'pass'}, one);
-    const d = new DeviceLeases(one, {label: 'daemon'});
+    const d = new DeviceLeases(one, {label: 'daemon', session: 'pass'});
     expect(d.holds('apple', 'U1')).toBe(true);
+  });
+
+  it('counts as its own when neither the shell nor the daemon names a session', async () => {
+    const one = project();
+    const saved = process.env.PITBOX_SESSION;
+    delete process.env.PITBOX_SESSION;
+    try {
+      await leaseCommand(['acquire', 'apple:U1'], {}, one);
+      expect(new DeviceLeases(one).holds('apple', 'U1')).toBe(true);
+    } finally {
+      if (saved !== undefined) process.env.PITBOX_SESSION = saved;
+    }
+  });
+
+  it("is another session's to its project's daemon under another name: never driven, chosen or taken over", async () => {
+    const one = project();
+    await leaseCommand(['acquire', 'apple:U1'], {as: 'hold base'}, one);
+    const d = new DeviceLeases(one, {label: 'daemon', session: 'lane'});
+    expect(d.holds('apple', 'U1')).toBe(false);
+    expect(d.holderOf('apple', 'U1')).toMatchObject({mine: false, lease: {label: 'hold base'}});
+    expect(() => d.choose([{platform: 'apple', id: 'U1'}])).toThrow(/no device of this session is online/);
+    expect(() => d.claim('apple', 'U1', {name: 'Phone'})).toThrow(/^Phone is held by "hold base"[\s\S]*only under the session's own name: `--as "lane"`/);
+    expect(() => d.release('apple', 'U1')).toThrow(/held by "hold base"/);
+    expect(readLease('apple', 'U1')?.owner).toBe(`as:hold base@${one}`);
   });
 
   it("shares a device its own project's daemon holds, and leaves it with the daemon on release", async () => {
     const one = project();
-    const d = new DeviceLeases(one, {label: 'one'});
+    const d = new DeviceLeases(one, {label: 'one', session: 'script'});
     d.claim('apple', 'U1', {name: 'iPhone 17', purpose: 'pass'});
     const before = readLease('apple', 'U1')!;
     const r = await leaseCommand(['acquire', 'apple:U1'], {as: 'script', purpose: 'other'}, one);
@@ -416,6 +440,23 @@ describe('shell leases', () => {
     expect(rel).toEqual({text: expect.stringMatching(/^U1 stays with this project's pitbox daemon "one"/), failed: false});
     expect(readLease('apple', 'U1')?.owner).toBe(`daemon:${one}`);
     expect(d.holds('apple', 'U1')).toBe(true);
+  });
+
+  it("refuses a device its project's daemon of another session holds, and never releases it", async () => {
+    const one = project();
+    new DeviceLeases(one, {label: 'one', session: 'lane'}).claim('apple', 'U1');
+    const r = await leaseCommand(['acquire', 'apple:U1'], {as: 'script'}, one);
+    expect(r.failed).toBe(true);
+    expect(r.text).toMatch(/^U1 is held by "one".*\nnote: another session of this project holds it/s);
+    expect((await leaseCommand(['release', 'apple:U1'], {as: 'script'}, one)).failed).toBe(true);
+    expect(readLease('apple', 'U1')?.owner).toBe(`daemon:${one}`);
+  });
+
+  it('never releases a shell lease of another session of its project', async () => {
+    const one = project();
+    await leaseCommand(['acquire', 'apple:U1'], {as: 'first'}, one);
+    expect((await leaseCommand(['release', 'apple:U1'], {as: 'second'}, one)).failed).toBe(true);
+    expect(readLease('apple', 'U1')?.owner).toBe(`as:first@${one}`);
   });
 
   it("still refuses a device another project's daemon or another shell holder of its project holds", async () => {
@@ -433,7 +474,7 @@ describe('shell leases', () => {
 
   it("does not keep a gone daemon's lease alive: shared within its grace untouched, taken over after", async () => {
     const one = project();
-    acquire('apple', 'U1', {owner: `daemon:${one}`, label: 'one', pid: DEAD_PID, root: one}, {now: Date.now() - DEAD_GRACE_MS / 2});
+    acquire('apple', 'U1', {owner: `daemon:${one}`, label: 'one', pid: DEAD_PID, root: one, session: 'script'}, {now: Date.now() - DEAD_GRACE_MS / 2});
     const before = readLease('apple', 'U1')!;
     expect((await leaseCommand(['acquire', 'apple:U1'], {as: 'script'}, one)).text).toMatch(/shared with it/);
     expect(readLease('apple', 'U1')!.heartbeat).toBe(before.heartbeat);
@@ -445,10 +486,10 @@ describe('shell leases', () => {
 
   it("shares with its project's daemon from many shell processes at once, and never takes the device", async () => {
     const one = project();
-    new DeviceLeases(one, {label: 'one'}).claim('apple', 'RACE');
+    new DeviceLeases(one, {label: 'one', session: 'race'}).claim('apple', 'RACE');
     const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), 'lease', 'cli.ts');
     const script = `import {leaseCommand} from ${JSON.stringify(pathToFileURL(cli).href)};
-      const r = await leaseCommand(['acquire', 'apple:RACE'], {as: 's' + process.pid}, ${JSON.stringify(one)});
+      const r = await leaseCommand(['acquire', 'apple:RACE'], {as: 'race', pid: String(process.pid)}, ${JSON.stringify(one)});
       process.stdout.write(r.failed ? 'refused: ' + r.text : 'shared');`;
     const runs = Array.from({length: 6}, () =>
       new Promise<string>((resolve, reject) => {
@@ -589,9 +630,9 @@ describe("a daemon's leases", () => {
     expect(a.beat([], new Set(), t0 + 5 * 60_000 + 1).map(h => h.id)).toEqual(['emulator-5554']);
   });
 
-  it('treats a shell lease taken in the same project as its own, and leaves it on release', async () => {
-    acquire('apple', 'U1', {owner: 'as:pass@/work/shop', label: 'shop pass', root: '/work/shop'}, {ttlMs: 600_000});
-    const d = new DeviceLeases('/work/shop', {label: 'shop'});
+  it('treats a shell lease of its own session as its own, and leaves it on release', async () => {
+    acquire('apple', 'U1', {owner: 'as:pass@/work/shop', label: 'shop pass', root: '/work/shop', session: 'pass'}, {ttlMs: 600_000});
+    const d = new DeviceLeases('/work/shop', {label: 'shop · pass', session: 'pass'});
     expect(d.choose([{platform: 'apple', id: 'U1'}]).id).toBe('U1');
     d.claim('apple', 'U1');
     await d.releaseAll(async () => undefined);
