@@ -100,6 +100,8 @@ export const num = (p: Params, k: string): number | undefined => {
   if (Number.isNaN(v)) throw new Error(`parameter ${k} must be a number, got ${JSON.stringify(p[k])}`);
   return v;
 };
+/** How a twin of a free device is asked for: said in a boot's answer, so the agent knows why it got a copy. */
+const TWIN_HOW = 'twin, devices.twin: always or PITBOX_TWIN';
 const bool = (p: Params, k: string): boolean | undefined => (p[k] === undefined ? undefined : p[k] === true || p[k] === 'true' || p[k] === '1');
 const list = (p: Params, k: string): string[] => {
   const v = p[k];
@@ -1145,9 +1147,10 @@ export class Engine {
    * Boots a simulator for this session: the named one when it is shut down and nobody holds it, or already this
    * session's. When another session holds it, or it runs with no lease (another tool or an older pitbox may drive
    * it): a shut-down simulator of the same model and runtime that nobody holds, or a new one (`<name> (pitbox N)`,
-   * deleted again when the session gives it back).
+   * deleted again when the session gives it back). Asked for a twin (`twin`: `boot --twin`, `devices.twin: always`), the
+   * named simulator itself is never taken, free or this session's: a twin of it is, as when another session holds it.
    */
-  async #bootSimulator(s: AppleDriver, name: string, opts: {wipe?: boolean; headless?: boolean; slim?: boolean}) {
+  async #bootSimulator(s: AppleDriver, name: string, opts: {wipe?: boolean; headless?: boolean; slim?: boolean; twin?: boolean}) {
     const sims = await s.simulators();
     const want = pickSimulator(sims, name);
     if (!want) return {...(await s.boot(name, opts)), platform: 'apple'};
@@ -1164,10 +1167,10 @@ export class Engine {
     const idle = (x: Simulator) => x.state === 'Shutdown' && !this.#leases.holderOf('apple', x.udid);
     let why: string | undefined;
     const order: Simulator[] = [];
-    if (owned(want) || idle(want)) order.push(want);
+    if (!opts.twin && (owned(want) || idle(want))) order.push(want);
     else {
       const h = this.#leases.holderOf('apple', want.udid);
-      why = h ? `${want.name} is held by ${describeHolder(h.lease)}` : `${want.name} runs without a lease (another tool or an older pitbox may drive it): left alone`;
+      why = opts.twin ? `a twin of ${want.name} asked for (${TWIN_HOW})` : h ? `${want.name} is held by ${describeHolder(h.lease)}` : `${want.name} runs without a lease (another tool or an older pitbox may drive it): left alone`;
       const twins = sims.filter(x => x.udid !== want.udid && x.deviceType === want.deviceType && x.runtime === want.runtime && !isTemplate(x.udid));
       order.push(...twins.filter(owned), ...twins.filter(idle));
     }
@@ -1644,14 +1647,15 @@ export class Engine {
 
   /**
    * Boots an emulator for this session: the instance of the AVD it holds, or a new one. When an instance of the AVD
-   * runs for another session or with no lease, the new one starts beside it `-read-only`.
+   * runs for another session or with no lease, the new one starts beside it `-read-only`. Asked for a twin (`twin`),
+   * the AVD itself is never booted or answered, free or this session's: a copy of it is (`<avd>_pitbox_N`).
    */
-  async #bootEmulator(a: AndroidDriver, avd: string, opts: {wipe?: boolean; headless?: boolean; coldBoot?: boolean; audio?: boolean; camera?: string; slim?: boolean; gpu?: string}) {
+  async #bootEmulator(a: AndroidDriver, avd: string, opts: {twin?: boolean; wipe?: boolean; headless?: boolean; coldBoot?: boolean; audio?: boolean; camera?: string; slim?: boolean; gpu?: string}) {
     // This session's own: an instance of the AVD, or a copy pitbox made of it for this session (`boot` runs at the
     // start of every pass: it must not make a copy each time).
     // Found by this session's leases, in any state: a copy offline for a moment is still this session's.
     const copyOf = (name?: string) => (name ? createdEntry(`android:${name}`)?.like : undefined);
-    const ownLease = this.#leases.held().find(h => h.platform === 'android' && (h.name === avd || copyOf(h.name) === avd));
+    const ownLease = this.#leases.held().find(h => h.platform === 'android' && ((!opts.twin && h.name === avd) || copyOf(h.name) === avd));
     // The leased emulator itself — its serial with its process (or, while the process is unknown, its AVD): never
     // another emulator that took the serial since. In adb in any state, or only in the emulators' discovery files
     // (adb restarting lists nothing for a moment).
@@ -1693,17 +1697,17 @@ export class Engine {
           .map(e => ({serial: e.serial, state: 'starting', avd: e.avd, emulator: true, instance: e.instance}) as AndroidDevice);
         const running = [...listed, ...starting];
         // This session's own after all (seen only now, or only in a discovery file): answered, never copied.
-        mineAlready = running.find(d => this.#leases.holderOf('android', d.serial, d.instance)?.mine);
+        mineAlready = opts.twin ? undefined : running.find(d => this.#leases.holderOf('android', d.serial, d.instance)?.mine);
         if (mineAlready) return;
         const first = running[0];
         const h = first ? this.#leases.holderOf('android', first.serial, first.instance) : undefined;
         const locker = a.lockedBy(avd);
-        const newInstance = running.length > 0 || !!locker;
-        why = h ? `${avd} runs for ${describeHolder(h.lease)}` : first ? `${avd} runs without a lease (still starting for another session, or another tool or an older pitbox drives it): left alone` : newInstance ? `${avd} is starting for another session` : undefined;
+        const newInstance = running.length > 0 || !!locker || !!opts.twin;
+        why = opts.twin ? `a twin of ${avd} asked for (${TWIN_HOW})` : h ? `${avd} runs for ${describeHolder(h.lease)}` : first ? `${avd} runs without a lease (still starting for another session, or another tool or an older pitbox drives it): left alone` : newInstance ? `${avd} is starting for another session` : undefined;
         // The emulator runs a second instance of an AVD only when every instance runs -read-only. Beside a writable
         // one (a normal boot, or one still starting) the session gets an AVD of its own: a copy of this one's config
         // with no data, deleted again when the session gives it back.
-        const shareable = running.length > 0 && running.every(d => a.readOnly(d.instance)) && (!locker || a.readOnly(locker));
+        const shareable = !opts.twin && running.length > 0 && running.every(d => a.readOnly(d.instance)) && (!locker || a.readOnly(locker));
         const made = newInstance && !shareable ? this.#createAvd(a, avd, bootMode(opts)) : undefined;
         twin = made?.name;
         cloned = !!made?.cloned;
@@ -2829,16 +2833,19 @@ export class Engine {
     boot: async (p: Params) => {
       const name = str(p, 'avd') ?? this.config.android?.avd ?? this.config.apple?.simulator;
       if (!name) throw new Error('no device: pass an AVD or simulator name, or set android.avd / apple.simulator in the config');
+      // A twin even of a free device: asked for this boot (`--twin`, `twin=true`, the caller's PITBOX_TWIN), else the config's.
+      const twin = bool(p, 'twin') ?? this.config.devices?.twin === 'always';
       const a = this.android;
       const s = this.apple;
       // Without an Android SDK an unknown name is a simulator's, so the answer lists the simulators there are.
       if (s && !(a?.avds().some(x => x.name === name)) && (!a || pickSimulator(await s.simulators(), name))) {
-        if (this.#isLocalApple(s)) return this.#bootSimulator(s, name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), slim: bool(p, 'slim')});
+        if (this.#isLocalApple(s)) return this.#bootSimulator(s, name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), slim: bool(p, 'slim'), twin});
         const r = await s.boot(name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless')});
         return {...r, platform: 'apple'};
       }
       const camera = str(p, 'camera') ?? this.config.android?.camera;
       return this.#bootEmulator(this.#needAndroid(), name, {
+        twin,
         wipe: bool(p, 'wipe'),
         headless: bool(p, 'headless'),
         coldBoot: bool(p, 'coldBoot'),

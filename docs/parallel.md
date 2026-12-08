@@ -56,7 +56,12 @@ left to each agent's discipline.
   the session: `<avd>_pitbox_N`, a copy of the AVD's config with no data (a first boot, as after a wipe; up to
   10 min) that never points into the original AVD's folder and boots `-no-snapshot`. Beside instances that all run
   `-read-only` it starts another `-read-only` one (its changes go when it shuts down); whether an instance runs
-  `-read-only` comes from its discovery file (on every system) or its command line. Boots of emulators take one
+  `-read-only` comes from its discovery file (on every system) or its command line. **A twin on request:** `boot
+  --twin` (`device action=boot twin=true`, `PITBOX_TWIN=always` in the caller's environment, `devices.twin: 'always'`
+  in the config) never takes the named device, even when it is free or already the session's: a free twin of it, or a
+  new one (`<name> (pitbox N)`, `<avd>_pitbox_N`), as when another session holds it. For a session that must not
+  install on a shared base device (another build is on it); a script that starts its own pitbox processes passes the
+  wish on through the environment. Boots of emulators take one
   machine-wide lock from the decision until the new emulator writes its discovery file or takes its AVD's lock —
   a second or two — so two sessions booting one AVD at once never take each other's emulator, and boots of other
   AVDs queue for those seconds instead of being refused. pitbox launches each emulator with a marker
@@ -185,7 +190,7 @@ left to each agent's discipline.
 |---|---|
 | `device action=list` · `pitbox devices` | every device with `[yours]`, `[held by "…" (pid, folder, for N min)]` or `[running, unleased]` |
 | `device action=clean` · `pitbox devices clean` | delete the shut-down simulators and AVD copies pitbox created for this project's sessions that nobody holds (an AVD copy only 15 min after it was made); never another project's; `--all` / `force=true` also those an older pitbox recorded without a project |
-| `device action=boot` · `pitbox boot [name]` | your own device: the named one, or a free twin / new instance |
+| `device action=boot [twin=true]` · `pitbox boot [name] [--twin]` | your own device: the named one, or a free twin / new instance; with `twin` always a twin |
 | `device action=lease value=<purpose>` · `pitbox device lease [--device d] [--purpose text]` | hold a device now (it is taken on first use anyway) |
 | `device action=release [keep=true]` · `pitbox device release [--keep]` | give it back; one pitbox booted shuts down unless `keep` |
 | `device action=shutdown [force=true]` · `pitbox shutdown [--force]` | only your device; `force` (with the device named) names whose it was |
@@ -196,10 +201,12 @@ left to each agent's discipline.
 
 A shell lease (`pitbox lease acquire`) lives for its `--ttl` (default 30 min) or as long as `--pid` runs; acquiring
 again renews it. Its holder is the label together with the project (the nearest pitbox config's folder, else the
-working folder): the same `--as` in two worktrees is two holders. Taken inside a project, the project's daemon treats it as its own, so a script and pitbox can
-share the device; the other way round, `lease acquire` on a device that project's running daemon holds succeeds and
-shares it (exit 0), and `lease release` leaves it with the daemon. Another project's or another label's lease is
-still refused, and a lease of a daemon that is gone is taken over once its grace ends. The device is a udid, serial, simulator name or AVD, or `apple:<udid>` / `android:<serial>`.
+working folder): the same `--as` in two worktrees is two holders. Taken inside a project **by the same session** — the same `--as` as the daemon's `PITBOX_SESSION`, or
+neither named — the project's daemon treats it as its own, so a script and pitbox can share the device; the other way
+round, `lease acquire` on a device that session's running daemon holds succeeds and shares it (exit 0), and `lease
+release` leaves it with the daemon. A lease of another session of the same project is that session's: the daemon
+never drives it, never answers it to `boot` (it boots a twin), and never releases it, and a shell lease is refused on
+a device the daemon of another session holds. Another project's or another label's lease is still refused, and a lease of a daemon that is gone is taken over once its grace ends. The device is a udid, serial, simulator name or AVD, or `apple:<udid>` / `android:<serial>`.
 
 ## What an agent does
 

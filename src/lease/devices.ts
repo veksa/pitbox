@@ -24,6 +24,18 @@ export const sessionLabel = (root: string, env: NodeJS.ProcessEnv = process.env)
 const sameProjectHint = (h: Holder) =>
   `\nnote: a shell lease of this project is shared with its pitbox only under the session's own name: ${h.session ? `\`--as "${h.session}"\`` : 'no `--as` and no `PITBOX_SESSION`'} (this daemon's session)`;
 
+/**
+ * `PITBOX_TWIN` in a caller's environment: `always` (or 1, true) asks every boot for a twin of the device, even a free
+ * one; `busy` (or 0, false) asks for the default. Undefined when unset or unreadable: the config decides. Read by the
+ * caller (the CLI, the MCP server), never by the daemon, which serves every session of the project.
+ */
+export const twinFromEnv = (env: NodeJS.ProcessEnv = process.env): boolean | undefined => {
+  const v = env.PITBOX_TWIN?.trim().toLowerCase();
+  if (v === 'always' || v === '1' || v === 'true') return true;
+  if (v === 'busy' || v === '0' || v === 'false') return false;
+  return undefined;
+};
+
 /** What a running device nobody leased is to every session: someone's (another tool, an older pitbox), until named. */
 export const UNLEASED = 'running, unleased';
 

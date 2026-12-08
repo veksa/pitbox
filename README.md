@@ -25,7 +25,8 @@ extra reach inside the app.
 - **Media** — sound into the microphone, what the app plays captured and checked, screen recordings around a
   flow, the camera fed a picture or a clip, the gallery, phone calls and permissions.
 - **Parallel sessions** — every device is leased to the session that drives it: another session's simulator is
-  never shut down or driven, and `boot` gives each session a device of its own.
+  never shut down or driven, and `boot` gives each session a device of its own (`boot --twin`: a twin even of a
+  free device).
 - **Inside a React Native app with no app code** — fresh code or stale, the network log and rules, the
   console, `eval` and logpoints, hot updates, React renders.
 

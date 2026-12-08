@@ -321,6 +321,14 @@ export const configSchema = z.object({
       shutdownOnRelease: z.boolean().optional(),
       /** Delete the simulators pitbox created for this session (`<name> (pitbox N)`) when it gives them back. Default true. */
       deleteCreated: z.boolean().optional(),
+      /**
+       * When `boot` makes a twin (`<name> (pitbox N)`, `<avd>_pitbox_N`) of the device it is asked for: `busy` (the
+       * default) only when another session holds the device or it runs with no lease; `always` also when it is free,
+       * so this project never boots, installs on or changes the device itself (a shared base someone else installed
+       * a build on). `boot --twin`, `device action=boot twin=true` or `PITBOX_TWIN=always` in the caller's environment
+       * ask for one boot.
+       */
+      twin: z.enum(['busy', 'always']).optional(),
     })
     .optional(),
   /**

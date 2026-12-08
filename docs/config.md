@@ -204,6 +204,7 @@ dev server by the address the Mac sees it at, so the dev server must listen beyo
 |---|---|
 | `shutdownOnRelease` | shut down the devices this daemon booted when it gives them back (`device release`, `down`, `pitbox daemon stop`; never on a restart); default `true` |
 | `deleteCreated` | delete the simulators (`<name> (pitbox N)`) and AVD copies (`<avd>_pitbox_N`) pitbox created for this session when it gives them back (a copy whose emulator is slow to let go is deleted by a later sweep); `false` keeps them for this project's `devices clean` (another project's clean leaves them); default `true` |
+| `twin` | when `boot` makes a twin of the device it is asked for: `busy` (default) only when another session holds it or it runs with no lease; `always` also when it is free, so the project never boots, installs on or changes the device itself (a shared base device with someone else's build on it). For one boot: `pitbox boot <name> --twin`, `device action=boot twin=true`, or `PITBOX_TWIN=always` in the caller's environment (`busy` asks for the default); the call wins over the environment, the environment over the config |
 
 Every device the daemon drives is leased to it; see [Working in parallel](parallel.md).
 

@@ -327,6 +327,27 @@ describe('simulators', () => {
     expect(readLease('apple', 'U1')).toBeUndefined();
   });
 
+  it('boots a twin of a free simulator when asked, never the simulator itself, and answers that twin again', async () => {
+    const apple = new FakeApple([{}]);
+    const a = await session('alice', {apple});
+    const r = (await a.methods.boot({avd: 'iPhone 17', twin: true})) as {udid: string; instead: string};
+    expect(r.udid).toBe('NEW2');
+    expect(r.instead).toMatch(/^a twin of iPhone 17 asked for .*; created iPhone 17 \(pitbox 2\) instead/);
+    expect(apple.sims.find(s => s.udid === 'U1')?.state).toBe('Shutdown');
+    expect(readLease('apple', 'U1')).toBeUndefined();
+    expect(await a.methods.boot({avd: 'iPhone 17', twin: true})).toMatchObject({udid: 'NEW2', already: true});
+    expect(await a.methods.release({})).toMatchObject({released: 'iPhone 17 (pitbox 2)', gone: true});
+    expect(apple.deleted).toEqual(['NEW2']);
+  });
+
+  it('makes every boot a twin with devices.twin: always, and boots the simulator itself when a boot says twin=false', async () => {
+    const apple = new FakeApple([{}]);
+    const a = await session('alice', {apple}, {devices: {twin: 'always'}});
+    expect(await a.methods.boot({avd: 'iPhone 17'})).toMatchObject({udid: 'NEW2'});
+    await a.methods.release({});
+    expect(await a.methods.boot({avd: 'iPhone 17', twin: false})).toMatchObject({udid: 'U1', already: false});
+  });
+
   it('boots a twin beside a simulator a shell lease of another session of the project holds, and never drives it', async () => {
     const apple = new FakeApple([{state: 'Booted'}]);
     const a = await session('alice', {apple});
@@ -683,6 +704,27 @@ describe('emulators', () => {
     expect(r.instead).toMatch(/runs without a lease .*: left alone; started another instance/);
     expect(r.note).toMatch(/-read-only/);
     expect(android.avdNames).toEqual(['Test_Phone_Lease']);
+  });
+
+  it('boots a copy of a free AVD when asked for a twin, never the AVD itself, and answers that copy again', async () => {
+    const android = new FakeAndroid();
+    const a = await session('alice', {android});
+    const r = (await a.methods.boot({avd: 'Test_Phone_Lease', twin: true})) as {serial: string; avd: string; instead: string};
+    expect(r).toMatchObject({serial: 'emulator-5554', avd: 'Test_Phone_Lease_pitbox_2'});
+    expect(r.instead).toMatch(/^a twin of Test_Phone_Lease asked for .*; created Test_Phone_Lease_pitbox_2 instead/);
+    expect(android.bootOpts.map(o => o.newInstance)).toEqual([false]);
+    expect(android.devs.map(d => d.avd)).toEqual(['Test_Phone_Lease_pitbox_2']);
+    expect(await a.methods.boot({avd: 'Test_Phone_Lease', twin: true})).toMatchObject({serial: 'emulator-5554', already: true, avd: 'Test_Phone_Lease_pitbox_2'});
+    expect(await a.methods.release({})).toMatchObject({released: 'Test_Phone_Lease_pitbox_2', gone: true});
+    expect(android.deletedAvds).toEqual(['Test_Phone_Lease_pitbox_2']);
+  });
+
+  it('boots a copy beside its own session\'s instance of the AVD when asked for a twin, and leaves that instance alone', async () => {
+    const android = new FakeAndroid();
+    const a = await session('alice', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    expect(await a.methods.boot({avd: 'Test_Phone_Lease', twin: true})).toMatchObject({serial: 'emulator-5556', avd: 'Test_Phone_Lease_pitbox_2'});
+    expect(android.devs.map(d => d.avd)).toEqual(['Test_Phone_Lease', 'Test_Phone_Lease_pitbox_2']);
   });
 
   it('boots a copy beside an emulator a shell lease of another session of the project holds, and installs nothing on it', async () => {

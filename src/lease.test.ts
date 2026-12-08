@@ -8,7 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {DeviceLeases, sessionLabel, UNLEASED} from './lease/devices.ts';
+import {parseArgs, toCall} from './cli.ts';
+import {DeviceLeases, sessionLabel, twinFromEnv, UNLEASED} from './lease/devices.ts';
 import {leaseCommand} from './lease/cli.ts';
 import {forgetCreated, isCreated, recordCreated} from './lease/created.ts';
 import {acquire, DEAD_GRACE_MS, heartbeat, leaseDir, listLeases, parseDuration, parseElapsed, parseStartDate, pitboxHome, probe, processStart, readLease, refusal, release, staleReason, withLock, type Holder, type Lease} from './lease/lease.ts';
@@ -503,6 +504,33 @@ describe('shell leases', () => {
     );
     expect(await Promise.all(runs)).toEqual(Array(6).fill('shared'));
     expect(readLease('apple', 'RACE')?.owner).toBe(`daemon:${one}`);
+  });
+});
+
+describe('asking for a twin', () => {
+  it('reads PITBOX_TWIN: always asks for one, busy for the default, anything else leaves it to the config', () => {
+    expect(twinFromEnv({PITBOX_TWIN: 'always'})).toBe(true);
+    expect(twinFromEnv({PITBOX_TWIN: '1'})).toBe(true);
+    expect(twinFromEnv({PITBOX_TWIN: 'busy'})).toBe(false);
+    expect(twinFromEnv({PITBOX_TWIN: 'maybe'})).toBeUndefined();
+    expect(twinFromEnv({})).toBeUndefined();
+  });
+
+  it('passes --twin, else the caller\'s PITBOX_TWIN, with a boot, and nothing when neither says', () => {
+    const saved = process.env.PITBOX_TWIN;
+    try {
+      delete process.env.PITBOX_TWIN;
+      expect(toCall(parseArgs(['boot', 'Pixel'])).params).not.toHaveProperty('twin');
+      expect(toCall(parseArgs(['boot', 'Pixel', '--twin'])).params).toMatchObject({avd: 'Pixel', twin: true});
+      expect(toCall(parseArgs(['boot', '--twin', 'Pixel'])).params).toMatchObject({avd: 'Pixel', twin: true});
+      process.env.PITBOX_TWIN = 'always';
+      expect(toCall(parseArgs(['device', 'boot', 'Pixel'])).params).toMatchObject({avd: 'Pixel', twin: true});
+      process.env.PITBOX_TWIN = 'busy';
+      expect(toCall(parseArgs(['boot', 'Pixel'])).params).toMatchObject({twin: false});
+    } finally {
+      if (saved === undefined) delete process.env.PITBOX_TWIN;
+      else process.env.PITBOX_TWIN = saved;
+    }
   });
 });
 
