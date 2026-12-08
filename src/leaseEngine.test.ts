@@ -16,7 +16,7 @@ import type {Simulator} from './drivers/apple/driver.ts';
 import {forgetTemplate, recordTemplate, templateOf} from './drivers/apple/templates.ts';
 import {avdTemplateOf, bootMode, recordAvdTemplate} from './drivers/android/templates.ts';
 import {isCreated, listCreated, recordCreated} from './lease/created.ts';
-import {leaseDir, readLease} from './lease/lease.ts';
+import {acquire, leaseDir, readLease} from './lease/lease.ts';
 import {PushCenter} from './push/push.ts';
 
 type Sim = Simulator;
@@ -325,6 +325,19 @@ describe('simulators', () => {
     expect(r.udid).toBe('U2');
     expect(r.instead).toMatch(/runs without a lease .*: left alone; took iPhone 17 instead/);
     expect(readLease('apple', 'U1')).toBeUndefined();
+  });
+
+  it('boots a twin beside a simulator a shell lease of another session of the project holds, and never drives it', async () => {
+    const apple = new FakeApple([{state: 'Booted'}]);
+    const a = await session('alice', {apple});
+    const {root} = (await a.methods.ping({})) as {root: string};
+    acquire('apple', 'U1', {owner: `as:hold base@${root}`, label: 'hold base', root, session: 'hold base'}, {ttlMs: 600_000});
+    const r = (await a.methods.boot({avd: 'iPhone 17'})) as {udid: string; instead: string};
+    expect(r.udid).toBe('NEW2');
+    expect(r.instead).toMatch(/^iPhone 17 is held by "hold base"/);
+    await expect(a.methods.stopApp({device: 'U1'})).rejects.toThrow(/held by "hold base"/);
+    expect(await a.methods.stopApp({})).toEqual({udid: 'NEW2'});
+    expect(readLease('apple', 'U1')?.owner).toBe(`as:hold base@${root}`);
   });
 
   it('takes, looks and refuses by method', async () => {
@@ -670,6 +683,20 @@ describe('emulators', () => {
     expect(r.instead).toMatch(/runs without a lease .*: left alone; started another instance/);
     expect(r.note).toMatch(/-read-only/);
     expect(android.avdNames).toEqual(['Test_Phone_Lease']);
+  });
+
+  it('boots a copy beside an emulator a shell lease of another session of the project holds, and installs nothing on it', async () => {
+    const android = new FakeAndroid();
+    android.devs.push({serial: 'emulator-5554', state: 'device', avd: 'Test_Phone_Lease', emulator: true, instance: 'pid:base'});
+    const a = await session('alice', {android});
+    const {root} = (await a.methods.ping({})) as {root: string};
+    acquire('android', 'emulator-5554', {owner: `as:hold base@${root}`, label: 'hold base', root, session: 'hold base'}, {name: 'Test_Phone_Lease', instance: 'pid:base', ttlMs: 600_000});
+    const r = (await a.methods.boot({avd: 'Test_Phone_Lease'})) as {serial: string; avd: string; instead: string};
+    expect(r).toMatchObject({serial: 'emulator-5556', avd: 'Test_Phone_Lease_pitbox_2'});
+    expect(r.instead).toMatch(/^Test_Phone_Lease runs for "hold base"/);
+    await expect(a.methods.stopApp({device: 'emulator-5554'})).rejects.toThrow(/held by "hold base"/);
+    expect(await a.methods.stopApp({})).toEqual({serial: 'emulator-5556'});
+    expect(readLease('android', 'emulator-5554')?.owner).toBe(`as:hold base@${root}`);
   });
 
   it('does not let a lease follow a serial to the next emulator', async () => {
