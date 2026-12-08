@@ -434,14 +434,20 @@ describe("the build made in the caller's environment", () => {
       ].join('\n'),
     );
   let home: string | undefined;
+  let profile: string | undefined;
   beforeEach(() => {
-    // The engine keeps builds under the home folder's cache: a temporary one here.
+    // The engine keeps builds under the home folder's cache: a temporary one here. os.homedir() reads HOME on
+    // POSIX and USERPROFILE on Windows.
     home = process.env.HOME;
+    profile = process.env.USERPROFILE;
     process.env.HOME = cache;
+    process.env.USERPROFILE = cache;
     delete process.env.APP_VARIANT;
   });
   afterEach(() => {
     process.env.HOME = home;
+    if (profile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = profile;
   });
   const engine = () => Engine.create(path.join(root, 'pitbox.config.mjs'), undefined, {android: null, apple: null});
 
