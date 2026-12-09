@@ -715,5 +715,5 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
 }
 
 object BuildInfo {
-  const val VERSION = 27
+  const val VERSION = 28
 }

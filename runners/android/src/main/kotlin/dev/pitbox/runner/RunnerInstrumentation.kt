@@ -41,8 +41,11 @@ class RunnerInstrumentation : Instrumentation() {
     val commands = Commands(this, automation)
     commands.configure()
     try {
-      LocalServerSocket(SOCKET).use { server ->
-        this.server = server
+      // Closed by hand, not with `use`: a LocalServerSocket is Closeable only from Android 9 (API 28), and before
+      // it the cast `use` makes throws, so the runner ended before it was ready.
+      val server = LocalServerSocket(SOCKET)
+      this.server = server
+      try {
         Log.i(TAG, "listening on @$SOCKET")
         // The host waits for this line on the instrumentation's output before it connects.
         sendStatus(0, Bundle().apply { putString("pitbox", "ready @$SOCKET") })
@@ -56,6 +59,8 @@ class RunnerInstrumentation : Instrumentation() {
           }
           thread(name = "pitbox-client", isDaemon = true) { serve(socket, commands) }
         }
+      } finally {
+        runCatching { server.close() }
       }
     } catch (e: Exception) {
       Log.e(TAG, "runner stopped", e)
