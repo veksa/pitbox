@@ -3634,6 +3634,28 @@ describe('a runner that settles by comparing trees', () => {
     expect(taps[0]).toMatchObject({animations: false});
   });
 
+  it('with the probe in the app: typing asks the runner to wait for the event loop only too, so a fill beside a playing video does not time out', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const app: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const field: UiNode = {p: -1, w: 0, c: 'EditText', b: [100, 100, 900, 200], id: 'name', f: 'ce'};
+    const texts: Record<string, unknown>[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'tree') return {windows: app, nodes: [field]};
+        if (cmd === 'info') return {width: 1080, height: 2400};
+        if (cmd === 'text') {
+          texts.push(args);
+          return {set: true};
+        }
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never, {appQuiet: async () => ({idle: false, busy: true})}).fill('id=name', 'Ada');
+    expect(texts.length).toBeGreaterThan(0);
+    for (const t of texts) expect(t).toMatchObject({animations: false});
+  });
+
   it('without an answer from the probe the tap keeps the runner’s wait for animations, which a control animating in needs', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const runner = navigating(100);

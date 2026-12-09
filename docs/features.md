@@ -127,7 +127,7 @@ compact text.
 - **Fast on busy screens** — taps on a screen with a playing video take milliseconds (the platform's
   wait-for-animations is skipped). On iOS the runner skips XCUITest's wait for the app around every event and
   query (pitbox settles by comparing trees instead), taps as one synthesized touch (about 250 ms instead of 400),
-  and keeps XCUITest's waits only between the keys it types and before a touch, where an app still animating
+  and keeps XCUITest's waits only between the keys it types and before a touch or typing, where an app still animating
   would drop it (for its animations too only in an app without the probe below, which says itself when the target
   stands still: an animation that never ends, a playing video, would hold the touch until XCUITest gave up). An app pitbox launches on an iOS or visionOS simulator gets a small probe (`runners/apple/Probe`, loaded
   through `DYLD_INSERT_LIBRARIES`) that says from the app's main thread whether anything still moves — an

@@ -97,12 +97,13 @@ const READS_KEPT = 12;
 /** Runner commands that only look: any other one is input, after which a screen seen standing still may move. */
 const LOOKS = new Set(['tree', 'idle', 'inflight', 'info', 'screenshot', 'fingerprint', 'frames', 'focus', 'settle', 'node-actions']);
 /**
- * The calls that touch the screen. Before one the iOS runner waits for the app as XCUITest would, its animations
- * done too, so a control still animating in does not drop the touch; an app with pitbox's probe has said by then
- * that the target stands still, and a touch tells the runner to wait for the event loop only: an animation that
- * never ends (a playing video, a spinner) never lets XCUITest's animation wait return, and the touch timed out.
+ * The calls that touch the screen or type into it. Before one the iOS runner waits for the app as XCUITest would,
+ * its animations done too, so a control still animating in does not drop the touch; an app with pitbox's probe has
+ * said by then that the target stands still, and the call tells the runner to wait for the event loop only: an
+ * animation that never ends (a playing video, a spinner) never lets XCUITest's animation wait return, and the touch
+ * or the typing timed out.
  */
-const TOUCHES = new Set(['tap', 'doubletap', 'longpress', 'swipe']);
+const TOUCHES = new Set(['tap', 'doubletap', 'longpress', 'swipe', 'text']);
 
 /** The same lines, each with its node where it was: a screen that has stopped moving. */
 const sameScreen = (a: Snapshot, b: Snapshot) =>

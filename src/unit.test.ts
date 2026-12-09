@@ -383,6 +383,8 @@ describe('the apple runner before a touch', () => {
     expect(quiet).toMatch(/\(process, long, animations, false, true\)/);
     expect(swift).toMatch(/Quiescence\.beforeEvent\(target, animations: req\["animations"\] as\? Bool \?\? true\)/);
     expect(swift).toMatch(/Quiescence\.beforeEvent\(front\(req\)\.0, animations: req\["animations"\] as\? Bool \?\? true\)/);
+    // Typing waits for the app first too: the same word from the host.
+    expect(swift).toMatch(/Quiescence\.beforeEvent\(a, animations: req\["animations"\] as\? Bool \?\? true\)/);
   });
 });
 

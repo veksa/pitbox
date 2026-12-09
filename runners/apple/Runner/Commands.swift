@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 21
+let runnerVersion = 22
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -796,8 +796,9 @@ final class Commands {
     #if os(iOS)
     // XCUITest no longer waits for the app before it types (`Quiescence`), so the runner does: a screen still being
     // built (a JS reload) takes the focus from a field typed into meanwhile. The host types right after its tap
-    // (`waitsForFocus`): the field can take the focus a moment later.
-    Quiescence.beforeEvent(a)
+    // (`waitsForFocus`): the field can take the focus a moment later. Its animations too only when the host says so:
+    // a playing video never lets that wait return.
+    Quiescence.beforeEvent(a, animations: req["animations"] as? Bool ?? true)
     if !field.exists { _ = field.waitForExistence(timeout: 1.5) }
     #endif
     // visionOS does not report keyboard focus: the field the host aimed at, by its bounds. Typing into the
