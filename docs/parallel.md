@@ -98,8 +98,8 @@ left to each agent's discipline.
   adopts them, and an agent in the middle of a run does not lose its simulator to someone else's restart.
 - **Stale leases.** A lease lives as long as its holder process: the same pid with the same start time, so a pid
   the system reused for another program does not count, and a machine that slept does not lose its leases. Once the
-  process is gone (after a minute's grace, in which a restarted daemon picks its devices up) the next session that
-  needs the device takes it over. The start time is kept as seconds since the epoch, so it reads the same whatever
+  process is gone the device is nobody's at once: no session sees it held, and the next one that needs it takes it
+  over without force (a restarted daemon of the project still picks up its own leases nobody took). The start time is kept as seconds since the epoch, so it reads the same whatever
   the time zone or language of the session reading it (on Windows only the pid is checked). Only a shell lease with
   no `--pid` expires by time. A daemon renews its leases every 30 s on a timer of its own and gives back the
   devices that went away — only after three beats and 90 s missing from the device list (5 min when the whole list
@@ -110,8 +110,8 @@ left to each agent's discipline.
   a shell lease that runs out leaves a lease nobody gives back, and a running device with no live lease is someone
   else's to every other session — so the device would run unowned while sessions boot twins beside it. Every
   daemon sweeps the lease folder (on start and every 30 s, whichever project's leases they are: the daemon that
-  took one may be the one that died), and so does `pitbox lease list`. A lease counts as ended 1 min after its
-  holder process is gone, or once its ttl is out; 10 min after that:
+  took one may be the one that died), and so does `pitbox lease list`. A lease counts as ended once its holder
+  process is gone, or once its ttl is out; 10 min after that:
   - a device **pitbox booted** for the lease is shut down — only while it still runs the very boot pitbox made, which
     the lease records (`boot`): for a simulator its `launchd_sim` process (pid and start time, read from the process
     list), for an emulator its process — never by a bare udid or serial, so a simulator booted again later by hand,
@@ -128,7 +128,9 @@ left to each agent's discipline.
   (the project's daemon is the holder). A shell holder of **the same session** — the same project folder and the
   same session name (`--as`, else `PITBOX_SESSION`; a daemon's is its `PITBOX_SESSION`) — that takes the device
   (`pitbox lease acquire`) keeps it marked as booted by pitbox, so it still goes down when that lease ends; another
-  session, or another project, that takes an ended lease over gets the device as one it found running. `lease
+  session, or another project, that takes an ended lease over gets the device as one it found running. Within the
+  10 min any session may also `device shutdown` such a device without force, while it still runs the boot pitbox
+  made (the reaper would shut it down anyway); a device pitbox did not boot still needs `force`. `lease
   list` and `doctor` (`device-leases`) show a device waiting out its 10 min, and warn when one holder has several
   devices of one platform (a session that booted a second instead of using its first). A platform whose device list
   could not be read is not swept.
@@ -212,7 +214,7 @@ neither named — the project's daemon treats it as its own, so a script and pit
 round, `lease acquire` on a device that session's running daemon holds succeeds and shares it (exit 0), and `lease
 release` leaves it with the daemon. A lease of another session of the same project is that session's: the daemon
 never drives it, never answers it to `boot` (it boots a twin), and never releases it, and a shell lease is refused on
-a device the daemon of another session holds. Another project's or another label's lease is still refused, and a lease of a daemon that is gone is taken over once its grace ends. The device is a udid, serial, simulator name or AVD, or `apple:<udid>` / `android:<serial>`.
+a device the daemon of another session holds. Another project's or another label's lease is still refused, and a lease of a daemon that is gone is taken over at once. The device is a udid, serial, simulator name or AVD, or `apple:<udid>` / `android:<serial>`.
 
 ## What an agent does
 

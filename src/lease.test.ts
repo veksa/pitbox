@@ -12,7 +12,7 @@ import {parseArgs, toCall} from './cli.ts';
 import {DeviceLeases, sessionLabel, twinFromEnv, UNLEASED} from './lease/devices.ts';
 import {leaseCommand} from './lease/cli.ts';
 import {forgetCreated, isCreated, recordCreated} from './lease/created.ts';
-import {acquire, DEAD_GRACE_MS, heartbeat, leaseDir, listLeases, parseDuration, parseElapsed, parseStartDate, pitboxHome, probe, processStart, readLease, refusal, release, staleReason, withLock, type Holder, type Lease} from './lease/lease.ts';
+import {acquire, heartbeat, leaseDir, listLeases, parseDuration, parseElapsed, parseStartDate, pitboxHome, probe, processStart, readLease, refusal, release, staleReason, withLock, type Holder, type Lease} from './lease/lease.ts';
 import {availableFromMeminfo, availableFromVmStat, bootWarning} from './lease/resources.ts';
 
 const realProbe = {...probe};
@@ -58,19 +58,17 @@ describe('leases', () => {
     expect(staleReason(l, Date.now())).toBeUndefined();
   });
 
-  it('counts a holder whose pid now runs another program as gone (pid reuse)', () => {
+  it('counts a holder whose pid now runs another program as gone at once (pid reuse)', () => {
     const now = Date.now();
     const l: Lease = {...alice, pidStart: 1_800_000_000, platform: 'apple', device: 'X', since: now, heartbeat: now, ttlMs: 600_000};
     probe.start = () => 1_800_003_600;
-    expect(staleReason(l, now + 1000)).toBeUndefined(); // the grace a restarted daemon has
-    expect(staleReason(l, now + DEAD_GRACE_MS + 1000)).toMatch(/pid .* is gone/);
+    expect(staleReason(l, now)).toMatch(/pid .* is gone/);
   });
 
-  it('keeps a gone holder\'s devices for a grace, then lets them go', () => {
+  it("frees a gone holder's devices at once: no grace keeps them from the next session", () => {
     const now = Date.now();
     const l: Lease = {...alice, pid: DEAD_PID, platform: 'apple', device: 'X', since: now, heartbeat: now, ttlMs: 600_000};
-    expect(staleReason(l, now + 1000)).toBeUndefined();
-    expect(staleReason(l, now + DEAD_GRACE_MS + 1000)).toMatch(/pid .* is gone/);
+    expect(staleReason(l, now)).toMatch(/pid .* is gone/);
   });
 
   it('expires only a lease with no holder process by time', () => {
@@ -139,7 +137,7 @@ describe('leases', () => {
   });
 
   it('takes over a stale lease and says whose it was', () => {
-    acquire('apple', 'UDID-1', {...alice, pid: DEAD_PID}, {now: Date.now() - 2 * DEAD_GRACE_MS});
+    acquire('apple', 'UDID-1', {...alice, pid: DEAD_PID}, {});
     const b = acquire('apple', 'UDID-1', bob);
     expect(b.ok).toBe(true);
     if (!b.ok) return;
@@ -341,10 +339,11 @@ describe('leases', () => {
   });
 
   it('gives a device to exactly one of many processes racing for it, also over a stale lease', async () => {
-    acquire('apple', 'RACE', {...alice, pid: DEAD_PID}, {now: Date.now() - 2 * DEAD_GRACE_MS});
+    acquire('apple', 'RACE', {...alice, pid: DEAD_PID}, {});
     const lease = path.join(path.dirname(fileURLToPath(import.meta.url)), 'lease', 'lease.ts');
     const script = `import {acquire} from ${JSON.stringify(pathToFileURL(lease).href)};
-      const r = acquire('apple', 'RACE', {owner: 'p:' + process.pid, label: 'p' + process.pid, pid: process.pid});
+      // No holder process: a racer exits before the others try, and a lease of a gone process is free at once.
+      const r = acquire('apple', 'RACE', {owner: 'p:' + process.pid, label: 'p' + process.pid});
       process.stdout.write(r.ok ? 'won' : 'lost');`;
     const runs = Array.from({length: 8}, () =>
       new Promise<string>((resolve, reject) => {
@@ -473,16 +472,12 @@ describe('shell leases', () => {
     expect((await leaseCommand(['acquire', 'apple:U2'], {as: 'second'}, one)).failed).toBe(true);
   });
 
-  it("does not keep a gone daemon's lease alive: shared within its grace untouched, taken over after", async () => {
+  it("does not share with a gone daemon of its session: takes its lease over at once", async () => {
     const one = project();
-    acquire('apple', 'U1', {owner: `daemon:${one}`, label: 'one', pid: DEAD_PID, root: one, session: 'script'}, {now: Date.now() - DEAD_GRACE_MS / 2});
-    const before = readLease('apple', 'U1')!;
-    expect((await leaseCommand(['acquire', 'apple:U1'], {as: 'script'}, one)).text).toMatch(/shared with it/);
-    expect(readLease('apple', 'U1')!.heartbeat).toBe(before.heartbeat);
-    acquire('apple', 'U2', {owner: `daemon:${one}`, label: 'one', pid: DEAD_PID, root: one}, {now: Date.now() - 2 * DEAD_GRACE_MS});
-    const r = await leaseCommand(['acquire', 'apple:U2'], {as: 'script'}, one);
-    expect(r.text).toMatch(/^acquired U2 as "script".*took over a stale lease of "one"/s);
-    expect(readLease('apple', 'U2')?.owner).toBe(`as:script@${one}`);
+    acquire('apple', 'U1', {owner: `daemon:${one}`, label: 'one', pid: DEAD_PID, root: one, session: 'script'});
+    const r = await leaseCommand(['acquire', 'apple:U1'], {as: 'script'}, one);
+    expect(r.text).toMatch(/^acquired U1 as "script".*took over a stale lease of "one"/s);
+    expect(readLease('apple', 'U1')?.owner).toBe(`as:script@${one}`);
   });
 
   it("shares with its project's daemon from many shell processes at once, and never takes the device", async () => {

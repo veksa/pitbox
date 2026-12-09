@@ -2901,8 +2901,14 @@ export class Engine {
       const local = t.platform === 'android' || this.#isLocalApple(t.s);
       const instance = await this.#instance(t.platform, t.id);
       const h = local ? this.#leases.holderOf(t.platform, t.id, instance) : undefined;
+      // A device pitbox booted for a session whose lease ended (its holder gone) is nobody's: whoever finds it shuts it
+      // down as its own, as the reaper would later — while it still runs the boot pitbox made, never one made since.
+      const ended = local && !h ? this.#leases.ended(t.platform, t.id, instance) : undefined;
+      const boot = ended?.lease.booted && t.platform === 'apple' ? (await this.#bootMarks())?.get(t.id) : undefined;
+      const orphan = ended?.lease.booted && stillBootedByPitbox(ended.lease, {platform: t.platform, id: t.id, instance, boot}) ? ended : undefined;
       let note: string | undefined;
-      if (local && !h?.mine) {
+      if (orphan) note = `pitbox booted it for ${describeHolder(orphan.lease)}, whose lease ended (${orphan.why})`;
+      else if (local && !h?.mine) {
         if (!force) {
           if (h) throw new Error(refusal(h.lease));
           throw new Error(`${t.id} is not this session's: pitbox neither booted nor leased it here, so it stays up\nhint: \`device lease\` with the device named takes it when nobody else drives it, or force=true shuts it down anyway`);

@@ -70,6 +70,17 @@ export class DeviceLeases {
     return staleReason(l) ? undefined : {mine: false, lease: l};
   }
 
+  /**
+   * Another holder's lease of this boot of the device that no longer counts (its holder process gone, its ttl out),
+   * with why: the device is nobody's, though the lease still says what pitbox did with it (Lease.booted, Lease.boot).
+   */
+  ended(platform: Platform, id: string, instance?: string): {lease: Lease; why: string} | undefined {
+    const l = readLease(platform, id);
+    if (!l || this.isMine(l) || (instance && l.instance && instance !== l.instance)) return undefined;
+    const why = staleReason(l, Date.now(), instance);
+    return why ? {lease: l, why} : undefined;
+  }
+
   /** A short tag for device lists: `yours`, `held by "label" (pid …)`, or `running, unleased`. */
   tag(platform: Platform, id: string, instance?: string, running = true): string | undefined {
     const h = this.holderOf(platform, id, instance);

@@ -9,7 +9,7 @@ import path from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {leaseCli, leaseCommand} from './lease/cli.ts';
 import {DeviceLeases} from './lease/devices.ts';
-import {acquire, DEAD_GRACE_MS, leaseDir, ORPHAN_GRACE_MS, readLease, sameBoot, type Holder, type Platform} from './lease/lease.ts';
+import {acquire, leaseDir, ORPHAN_GRACE_MS, readLease, sameBoot, type Holder, type Platform} from './lease/lease.ts';
 import {describeReaped, leaseWarnings, reapLeases, REAPER_TTL_MS, type Running} from './lease/reap.ts';
 
 /** A pid that runs nothing: far above any real one. */
@@ -23,7 +23,7 @@ afterEach(() => (leaseCli.reap = realReap));
 const deadDaemon = (platform: Platform, device: string, agoMs: number, extra: {booted?: boolean; created?: boolean; instance?: string; name?: string; boot?: string} = {}, root = '/work/shop', session = 'pass') =>
   acquire(platform, device, {owner: `daemon:${root}`, label: `${path.basename(root)} · ${session}`, pid: DEAD_PID, root, session}, {...extra, now: Date.now() - agoMs});
 
-const LONG_AGO = DEAD_GRACE_MS + ORPHAN_GRACE_MS + 60_000;
+const LONG_AGO = ORPHAN_GRACE_MS + 60_000;
 
 /** The boot pitbox recorded when it booted simulator U1, and U1 running that boot. */
 const BOOT = 'launchd_sim:501@1700000000';
@@ -38,7 +38,7 @@ const driver = () => {
 };
 
 describe('reaping leases that ended', () => {
-  it('shuts down a simulator pitbox booted once its holder has been gone past the grace, and clears the lease', async () => {
+  it('shuts down a simulator pitbox booted once its holder has been gone past the orphan grace, and clears the lease', async () => {
     deadDaemon('apple', 'U1', LONG_AGO, {booted: true, name: 'iPhone 17 (pitbox 2)', boot: BOOT});
     const d = driver();
     const r = await reapLeases({running: [U1], shutdown: d.shutdown});
@@ -48,7 +48,7 @@ describe('reaping leases that ended', () => {
   });
 
   it('leaves it running within the grace, and says when it goes', async () => {
-    deadDaemon('apple', 'U1', DEAD_GRACE_MS + 60_000, {booted: true, boot: BOOT});
+    deadDaemon('apple', 'U1', 60_000, {booted: true, boot: BOOT});
     const d = driver();
     const r = await reapLeases({running: [U1], shutdown: d.shutdown});
     expect(d.down).toEqual([]);
@@ -114,7 +114,7 @@ describe('reaping leases that ended', () => {
   });
 
   it('clears at once a lease whose serial another emulator took, even within the grace', async () => {
-    deadDaemon('android', 'emulator-5554', DEAD_GRACE_MS + 1000, {booted: true, instance: 'pid:100'});
+    deadDaemon('android', 'emulator-5554', 1000, {booted: true, instance: 'pid:100'});
     const d = driver();
     const r = await reapLeases({running: [{platform: 'android', id: 'emulator-5554', instance: 'pid:999'}], shutdown: d.shutdown});
     expect(d.down).toEqual([]);
@@ -195,7 +195,7 @@ describe('a session that comes back', () => {
 
   it('takes its device back by its session name, still booted by pitbox, so the reaper leaves it', async () => {
     const root = project();
-    deadDaemon('apple', 'U1', DEAD_GRACE_MS + 60_000, {booted: true, created: true}, root, 'pass');
+    deadDaemon('apple', 'U1', 60_000, {booted: true, created: true}, root, 'pass');
     const r = await leaseCommand(['acquire', 'apple:U1'], {as: 'pass'}, root);
     expect(r.text).toMatch(/took over a stale lease of ".* · pass".*the same session, so pitbox still shuts the device down when this lease ends/s);
     expect(readLease('apple', 'U1')).toMatchObject({owner: `as:pass@${root}`, booted: true, created: true});
@@ -213,8 +213,8 @@ describe('a session that comes back', () => {
   it('does not hand the booted mark to another session of the project, nor to another project', async () => {
     const root = project();
     const other = project();
-    deadDaemon('apple', 'U1', DEAD_GRACE_MS + 60_000, {booted: true}, root, 'pass');
-    deadDaemon('apple', 'U2', DEAD_GRACE_MS + 60_000, {booted: true}, root, 'pass');
+    deadDaemon('apple', 'U1', 60_000, {booted: true}, root, 'pass');
+    deadDaemon('apple', 'U2', 60_000, {booted: true}, root, 'pass');
     expect((await leaseCommand(['acquire', 'apple:U1'], {as: 'review'}, root)).text).not.toMatch(/same session/);
     expect(readLease('apple', 'U1')?.booted).toBeUndefined();
     await leaseCommand(['acquire', 'apple:U2'], {as: 'pass'}, other);
@@ -238,7 +238,7 @@ describe('lease warnings', () => {
   });
 
   it('are printed by lease list after it reaps', async () => {
-    deadDaemon('apple', 'U1', DEAD_GRACE_MS + 60_000, {booted: true, boot: BOOT});
+    deadDaemon('apple', 'U1', 60_000, {booted: true, boot: BOOT});
     let reaped = false;
     leaseCli.reap = async () => ((reaped = true), {shutDown: [], swept: [], failed: []});
     const r = await leaseCommand(['list'], {});

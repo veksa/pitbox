@@ -6,8 +6,9 @@
 // whole (written aside, renamed in), so a reader never sees half of it.
 //
 // A lease with a holder process lives as long as that process: the same pid *and* the same start time (a pid the
-// system reused for another program does not count). It is stale once the process is gone, after a short grace in
-// which a restarted daemon picks its devices up. Only a lease with no process (a shell lease) expires by time.
+// system reused for another program does not count). It is stale as soon as the process is gone: the device is free
+// to every session at once (a restarted daemon of the project still picks up its own leases, which nobody took).
+// Only a lease with no process (a shell lease) expires by time.
 // An Android serial is reused by the next emulator on that port, so an Android lease also names the boot it was
 // taken on (`instance`): a device booted again is a different device. A stale lease is ended by reap.ts: the device
 // pitbox booted for it is shut down after a grace in which the same session may take it again.
@@ -59,8 +60,6 @@ export type Lease = Holder & {
 
 /** A daemon's lease does not expire while it runs; this is only what it says about itself. */
 export const DAEMON_TTL_MS = 10 * 60_000;
-/** A holder whose process ended keeps its devices this long: a daemon restarted after an upgrade picks them up. */
-export const DEAD_GRACE_MS = 60_000;
 /**
  * A device pitbox booted for a holder whose lease ended (its process gone, its ttl out) keeps running this long
  * before any pitbox shuts it down: the session, restarted, takes it again instead of booting a twin (reap.ts).
@@ -178,16 +177,18 @@ const holderRuns = (l: Lease): boolean => {
  */
 export const staleReason = (l: Lease, now = Date.now(), instance?: string): string | undefined => {
   if (instance && l.instance && instance !== l.instance) return 'taken on an earlier boot of a device that now has its serial';
+  // A holder process that ended (or whose pid now runs another program) holds nothing, at once: the next session
+  // takes the device without force.
+  if (l.pid) return holderRuns(l) ? undefined : `its holder (pid ${l.pid}) is gone`;
   const quiet = now - l.heartbeat;
-  if (l.pid) {
-    if (holderRuns(l)) return undefined;
-    return quiet > DEAD_GRACE_MS ? `its holder (pid ${l.pid}) is gone` : undefined;
-  }
   return quiet > l.ttlMs ? `not renewed for ${Math.round(quiet / 60_000)} min` : undefined;
 };
 
-/** When a stale lease stopped counting: its last heartbeat plus the grace (a holder process) or the ttl (none). */
-export const staleSince = (l: Lease): number => l.heartbeat + (l.pid ? DEAD_GRACE_MS : l.ttlMs);
+/**
+ * When a stale lease stopped counting: its last heartbeat (a holder process: it died within a beat of it) or that plus
+ * its ttl (none).
+ */
+export const staleSince = (l: Lease): number => l.heartbeat + (l.pid ? 0 : l.ttlMs);
 
 /** The session a lease or holder is of: its own name when it carries one, else its label. */
 const sessionOf = (h: Holder) => h.session ?? h.label;

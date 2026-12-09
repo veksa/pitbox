@@ -16,7 +16,7 @@ import type {Simulator} from './drivers/apple/driver.ts';
 import {forgetTemplate, recordTemplate, templateOf} from './drivers/apple/templates.ts';
 import {avdTemplateOf, bootMode, recordAvdTemplate} from './drivers/android/templates.ts';
 import {isCreated, listCreated, recordCreated} from './lease/created.ts';
-import {acquire, leaseDir, readLease} from './lease/lease.ts';
+import {acquire, leaseDir, leaseKey, readLease, type Lease} from './lease/lease.ts';
 import {PushCenter} from './push/push.ts';
 
 type Sim = Simulator;
@@ -859,6 +859,69 @@ describe('emulators', () => {
     android.devs.push({serial: 'emulator-5580', state: 'device', avd: 'Other', emulator: true, instance: 'pid:x'});
     const r = (await b.methods.devices({})) as {devices: {serial: string; holder?: string}[]};
     expect(r.devices.map(d => `${d.serial} ${d.holder}`)).toEqual([expect.stringMatching(/^emulator-5554 held by "pitbox-alice-/), 'emulator-5580 running, unleased']);
+  });
+});
+
+describe('a lease whose holder is gone', () => {
+  /** A pid that runs nothing: far above any real one. */
+  const DEAD_PID = 2 ** 22 - 3;
+  /** Rewrites the holder process of a lease, as if the daemon that took it ended (or its pid went to another program). */
+  const holderNow = (serial: string, patch: Partial<Lease>) => {
+    const file = path.join(leaseDir(), `${leaseKey('android', serial)}.json`);
+    fs.writeFileSync(file, JSON.stringify({...readLease('android', serial), ...patch}));
+  };
+  const held = async (s: Engine) => ((await s.methods.devices({})) as {devices: {serial: string; holder?: string}[]}).devices.find(d => d.serial === 'emulator-5554')?.holder;
+
+  it('frees the device at once: shown free, leased, released and shut down by the next session without force', async () => {
+    const android = new FakeAndroid();
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    holderNow('emulator-5554', {pid: DEAD_PID});
+    expect(await held(b)).toBe('running, unleased');
+    // Given back by nobody: the lease stays for the reaper, which knows pitbox booted the device.
+    expect(await b.methods.release({device: 'emulator-5554'})).toMatchObject({note: 'nobody held it'});
+    const r = (await b.methods.shutdown({device: 'emulator-5554'})) as {note: string};
+    expect(r.note).toMatch(/^pitbox booted it for "pitbox-alice-.*whose lease ended \(its holder \(pid \d+\) is gone\)/);
+    expect(android.devs).toEqual([]);
+    expect(readLease('android', 'emulator-5554')).toBeUndefined();
+  });
+
+  it('lets the next session take the device over and shut it down as its own', async () => {
+    const android = new FakeAndroid();
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    holderNow('emulator-5554', {pid: DEAD_PID});
+    expect(await b.methods.lease({device: 'emulator-5554'})).toMatchObject({id: 'emulator-5554', label: expect.stringMatching(/^pitbox-bob-/)});
+    expect(await held(b)).toBe('yours');
+    expect(await b.methods.shutdown({})).toMatchObject({serial: 'emulator-5554'});
+    expect(android.devs).toEqual([]);
+  });
+
+  it('counts a pid now running another program as gone (its start time differs)', async () => {
+    const android = new FakeAndroid();
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    // This very process runs under the pid, but it started long after the one the lease was taken by.
+    holderNow('emulator-5554', {pid: process.pid, pidStart: 1_000_000_000});
+    expect(await held(b)).toBe('running, unleased');
+    await b.methods.shutdown({device: 'emulator-5554'});
+    expect(android.devs).toEqual([]);
+  });
+
+  it('still protects the device of a holder that runs', async () => {
+    const android = new FakeAndroid();
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    expect(await held(b)).toMatch(/^held by "pitbox-alice-/);
+    await expect(b.methods.lease({device: 'emulator-5554'})).rejects.toThrow(/held by "pitbox-alice-/);
+    await expect(b.methods.release({device: 'emulator-5554'})).rejects.toThrow(/pitbox does not touch another session's device/);
+    await expect(b.methods.shutdown({device: 'emulator-5554'})).rejects.toThrow(/held by "pitbox-alice-/);
+    expect(android.devs.map(d => d.serial)).toEqual(['emulator-5554']);
+    expect(readLease('android', 'emulator-5554')?.root).toMatch(/pitbox-alice-/);
   });
 });
 
