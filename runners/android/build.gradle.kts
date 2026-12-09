@@ -29,6 +29,12 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
+
+  // An API newer than minSdk fails the release build (its lint pass), not a device that has an older Android:
+  // the runner otherwise builds and then ends at start there.
+  lint {
+    fatal += "NewApi"
+  }
 }
 
 kotlin {
