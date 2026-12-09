@@ -180,7 +180,7 @@ never takes a simulator's place. Apps, the screen, the UI runner, flows and chec
 - **Screen video** (`capture start`) is a few screenshots a second from the UI runner, made into an MP4 without
   sound: devicectl records none of an iPhone's screen ([media.md](media.md)).
 - **Not on a device:** boot, wipe, clone or shut down; screen size and density, animations, permissions granted or
-  revoked from the Mac; the photo library (`library add`), the network (`network`), volume (`audio`), mic, camera
+  revoked from the Mac; the photo library (`library add`, `library clear`), the network (`network`), volume (`audio`), mic, camera
   and calls. Each says so with what to do instead. Dark mode, text size and Reduce Motion work (`settings`; Reduce Motion through devicectl's `--reduce-motion`); `push clear` works through the
   app's PitboxNotifications hook, as on a simulator.
 

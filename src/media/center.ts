@@ -20,6 +20,7 @@ import {describeSound, parseMic, renderSound, type MicCommand} from './sound.ts'
 import {DEFAULT_LOOPBACK, InputSwitch, inSimulator, noLoopback, outputIndex, playTo, switchAudio, type HostInput, type Recorder, type Restored} from './loopback.ts';
 import {RemoteApple} from '../remote/appleRemote.ts';
 import {physicalUdid} from '../drivers/apple/physical.ts';
+import {androidLibraryClear, clearAppleLibrary} from './library.ts';
 
 export type MediaTarget = {platform: 'android'; id: string; a: AndroidDriver} | {platform: 'apple'; id: string; s: AppleDevices};
 
@@ -738,7 +739,8 @@ export class MediaCenter {
     const {plain} = words(value);
     const [op, ...files] = plain;
     const t = await this.#d.target(device);
-    if (op !== 'add') throw new Error('library add <file…> (photos and videos into the gallery)');
+    if (op === 'clear') return this.#clearLibrary(t);
+    if (op !== 'add') throw new Error('library add <file…> | library clear (photos and videos into the gallery, or all of them out)');
     if (!files.length) throw new Error('library add <file…>');
     const abs = files.map(f => path.resolve(this.#d.root(), f));
     for (const f of abs) if (!fs.existsSync(f)) throw new Error(`library: no file ${f}`);
@@ -763,6 +765,19 @@ export class MediaCenter {
       added.push(remote);
     }
     return {serial, added};
+  }
+
+  async #clearLibrary(t: MediaTarget): Promise<Record<string, unknown>> {
+    if (t.platform === 'apple') {
+      if (physicalUdid(t.id)) throw new Error(CANNOT_ON_DEVICE.library);
+      const s = t.s as AppleDevices & {deviceSet?: string; simctl?: (args: string[], o?: {timeoutMs?: number}) => Promise<{code: number | null; stderr: string; stdout: string}>};
+      if (!s.simctl || !s.deviceSet) throw new Error('library clear on a remote Mac\'s simulator is not supported');
+      const simctl = s.simctl.bind(s);
+      await clearAppleLibrary(args => simctl(args, {timeoutMs: 30_000}), t.id, path.join(s.deviceSet, t.id, 'data', 'Media'));
+      return {udid: t.id, library: 'cleared'};
+    }
+    for (const c of androidLibraryClear()) await t.a.shell(t.id, c);
+    return {serial: t.id, library: 'cleared'};
   }
 
   async call(device: string | undefined, value: string): Promise<Record<string, unknown>> {

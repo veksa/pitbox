@@ -23,7 +23,7 @@
 //   widget add "Clock" app="MyApp" size=4x2 | widget remove "Clock"   (home-screen widgets)
 //   mic speech.wav [noise=pink snr=10] [bg] | mic tone 440 2s | mic wait | mic stop   (an emulator's microphone, or a simulator's through the Mac's loopback input, once the app records)
 //   capture start [screen|audio] [fps=30] [touches] | capture stop | expect sound min=1s | expect silence | expect said "hi"
-//   camera image card.png | library add photo.jpg | call incoming | call end | audio volume music max
+//   camera image card.png | library add photo.jpg | library clear | call incoming | call end | audio volume music max
 //   location 52.52,13.405 | location route 52.52,13.405 52.51,13.39 speed=15 | location clear
 //   device Pixel_8               the following steps run on another device (several devices in one flow)
 //   visual home mask id=player   compare with a stored baseline (stored on the first run); `of <sel>` one node

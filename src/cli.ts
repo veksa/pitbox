@@ -76,6 +76,7 @@ media (Android emulators boot with --audio for sound; iOS simulators: screen cap
   capture frames [file] [every=1s|count=6] [width=540] · capture check [file] sound|silence [min=1s max= level=-30 freq=880] | said "words"
   camera status | image <file> | video <file> | scene wall|table <image>   an emulator's camera (boot --camera image:<file> first)
   library add <file…>           photos and videos into the gallery (MediaStore on Android, simctl addmedia on iOS)
+  library clear                 empty the gallery: all its photos, videos and sound (Android) or the photo library (iOS simulator)
   call incoming [number] | end | busy | hold | accept | list   a phone call on an emulator (audio focus is lost while it rings)
   audio volume [music|ring|alarm|notification|call|system] <n|max|mute|unmute> | ringer normal|silent|vibrate | status
   settings grant=mic|camera|photos|notifications|location revoke=… reset=…   short names for the permissions behind them

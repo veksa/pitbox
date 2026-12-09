@@ -23,7 +23,7 @@ Checked on emulator 37.2.13 (Android 16, API 36) and Xcode 27.2 (iOS 27.2).
 | …touches drawn | ⚠️ `touches` turns on `show_touches`: it draws touches that come through the touchscreen (a person, the emulator window), not pitbox's own taps, which UI automation injects past it | ❌ the simulator draws none into its recording |
 | Frames out of a recording, to look at | ✅ `capture frames` (needs ffmpeg) | ✅ |
 | Camera: a still image, a video, the virtual 3D room, the host webcam | ✅ `boot --camera image:<file>` / `video:<file>` / `virtualscene` / `webcam0`; the image or video changes at run time (`camera image|video <file>`) | ❌ no camera: `AVCaptureDevice` finds no video device, simctl has no camera service, there is no Camera app |
-| Photos and videos into the gallery | ✅ `library add` (pushed, then scanned into MediaStore) | ✅ `library add` (`simctl addmedia`) |
+| Photos and videos into the gallery, and all of them out | ✅ `library add` (pushed, then scanned into MediaStore), `library clear` | ✅ `library add` (`simctl addmedia`), `library clear` |
 | An incoming call taking audio focus, ended | ✅ `call incoming`, `call end` (the emulator's modem) | ❌ the simulator has no phone |
 | Volumes and the ringer mode | ✅ `audio volume …`, `audio ringer …` | ❌ the simulator follows the Mac's volume |
 | Headphones plugged or pulled | ❌ the emulator has no wired-headset control, and the "becoming noisy" broadcast is the system's alone | ❌ |
@@ -196,6 +196,12 @@ pitbox library add photo.jpg clip.mp4
 
 Android: the files go to `Pictures/pitbox`, `Movies/pitbox` or `Music/pitbox` on the device and are scanned into
 MediaStore, where galleries and pickers look. iOS: `simctl addmedia` puts them in Photos.
+
+`library clear` empties the gallery, so a flow that picks from it sees only what it adds after: a device that ran
+other flows keeps what they added. Android: every picture, video and sound in MediaStore's shared storage, files and
+all. iOS simulator: the whole photo library; simctl has no command for it, so pitbox stops the Photos daemon, removes
+the library's folders and starts it again, a second or two. An app sees the change on its next request to Photos;
+clear before the app opens the library.
 
 ## Calls and volumes
 
