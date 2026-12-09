@@ -449,7 +449,7 @@ describe('the apple runner tree', () => {
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
     const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('struct FieldMark {'));
     expect(type).toMatch(/let mark = FieldMark\(try field\.snapshot\(\)\)/);
-    expect(type).toMatch(/holds\(s\) != before \+ text \{\s+guard try regain\(mark, in: a\) else \{ return \["set": true, "gone": true\] \}\s+try clear\(field\)/);
+    expect(type).toMatch(/holds\(s, whole: before \+ text, live: field\) != before \+ text \{\s+guard try regain\(mark, in: a\) else \{ return \["set": true, "gone": true\] \}\s+try clear\(field\)/);
     // A part of the text is in the field when the retype starts: the field is tapped where it is now before any
     // failure, and the failure does not claim that nothing was typed.
     const regain = swift.slice(swift.indexOf('private func regain('), swift.indexOf('private func shown('));
@@ -489,7 +489,7 @@ describe('the apple runner tree', () => {
     const burst = type.slice(type.indexOf('field.typeText(erase + text)'));
     // After the burst the field is read by its mark, never through the focus query.
     expect(burst).not.toMatch(/field\.value/);
-    expect(burst).toMatch(/let now = landing\(field, mark, in: a\)\s+if case \.left\(let s\) = now, holds\(s\) == before \+ text \{\s+forgive\(since: issued\)\s+return \["set": true\]\s+\}\s+if let done = movedOn\(now, since: issued\) \{ return done \}/);
+    expect(burst).toMatch(/let now = landing\(field, mark, in: a\)\s+if case \.left\(let s\) = now, holds\(s, whole: before \+ text, live: element\(of: s, in: a\)\) == before \+ text \{\s+forgive\(since: issued\)\s+return \["set": true\]\s+\}\s+if let done = movedOn\(now, since: issued\) \{ return done \}/);
     const landing = swift.slice(swift.indexOf('private func landing('), swift.indexOf('private func movedOn('));
     expect(landing).toMatch(/if field\.exists, let s = try\? field\.snapshot\(\) \{/);
     expect(landing).toMatch(/guard let s = find\(mark, in: a\) else \{ return \.gone \}/);
