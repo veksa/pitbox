@@ -9,7 +9,6 @@ import {WebRunner, type WebDialogs} from '../drivers/web/runner.ts';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {loadConfig, loadConfigIn, resolveFrom, type LoadedConfig} from '../config/load.ts';
 import {APP_ID, DEVICE_PLACEHOLDERS, exposedPorts, type DevicePlaceholder, type ServiceConfig} from '../config/schema.ts';
@@ -53,7 +52,7 @@ import {DeviceLeases, type Candidate, type Held} from '../lease/devices.ts';
 import {bootWarning} from '../lease/resources.ts';
 import {forgetTemplate, isTemplate, listTemplates, readSimCpu, recordTemplate, templateName, templateOf, waitQuiet} from '../drivers/apple/templates.ts';
 import {avdTemplateName, avdTemplateOf, bootMode, forgetAvdTemplate, listAvdTemplates, readAvdCpu, recordAvdTemplate, WARM_SNAPSHOT} from '../drivers/android/templates.ts';
-import {acquire as acquireLease, DAEMON_TTL_MS, describeHolder, listLeases, machineLock, processStart, refusal, release as releaseLease, staleReason, withLock, type Lease} from '../lease/lease.ts';
+import {acquire as acquireLease, DAEMON_TTL_MS, describeHolder, listLeases, machineLock, pitboxHome, processStart, refusal, release as releaseLease, staleReason, withLock, type Lease} from '../lease/lease.ts';
 import {describeReaped, reapLeases, stillBootedByPitbox, type Running} from '../lease/reap.ts';
 import {createdEntry, forgetCreated, isCreated, listCreated, recordCreated, updateCreated, type Created} from '../lease/created.ts';
 import {WearRelay} from '../drivers/android/wearRelay.ts';
@@ -117,8 +116,8 @@ const list = (p: Params, k: string): string[] => {
   return Array.isArray(v) ? v.map(String) : String(v).split(/[\s,]+/).filter(Boolean);
 };
 
-/** Machine-wide pitbox state, shared by every project. */
-const machineRelayFile = () => path.join(os.homedir(), '.pitbox', 'relay-avds.json');
+/** Machine-wide pitbox state, shared by every project: under PITBOX_HOME as the leases are, so tests keep off the real one. */
+const machineRelayFile = () => path.join(pitboxHome(), 'relay-avds.json');
 
 /**
  * Logpoint expressions: a list, one expression, or a list sent as JSON text (`'["a","b"]'`) — the last would
