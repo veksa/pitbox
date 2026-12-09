@@ -857,7 +857,7 @@ final class Commands {
     // focus on). A field gone, or one that gave the focus up as the last key went in (the app submitted or dismissed),
     // took the text: the app moved on, and typing it again would submit twice.
     let now = landing(field, mark, in: a)
-    if case .left(let s) = now, holds(s) == before + text {
+    if case .left(let s) = now, holds(s, whole: before + text, live: element(of: s, in: a)) == before + text {
       forgive(since: issued)
       return ["set": true]
     }
@@ -866,7 +866,7 @@ final class Commands {
     // meanwhile. Checked, and typed again key by key when the field does not hold what was typed. A part of the
     // text is in the field by then: the retype is not given up for a focus that moved, the field is tapped where it
     // is now to take the focus back first.
-    if case .there(let s) = now, s.value is String, holds(s) != before + text {
+    if case .there(let s) = now, s.value is String, holds(s, whole: before + text, live: field) != before + text {
       guard try regain(mark, in: a) else { return ["set": true, "gone": true] }
       try clear(field)
       try typeKeys(before + text, into: field, mark: mark, in: a)
@@ -880,6 +880,22 @@ final class Commands {
   private func holds(_ s: XCUIElementSnapshot) -> String {
     let value = (s.value as? String) ?? ""
     return value == (s.placeholderValue ?? "") ? "" : value
+  }
+
+  /// What a field read in a snapshot holds, read again on the field itself when the snapshot cut it short. XCUITest's
+  /// snapshot gives at most 512 UTF-16 units of a value, the element itself all of it (a field of 679 characters read
+  /// 512 in the snapshot and 679 live): a fill or type into a field past 512 never matched, and was typed again key by
+  /// key from an empty field, which took minutes and timed out. Only a value that is the start of what was typed and
+  /// shorter is read again, one query more where the check would otherwise fail.
+  private func holds(_ s: XCUIElementSnapshot, whole: String, live: XCUIElement?) -> String {
+    let read = holds(s)
+    guard read.utf16.count < whole.utf16.count, whole.utf16.starts(with: read.utf16), let live, live.exists else { return read }
+    return shown(live)
+  }
+
+  /// The element of a field read in a snapshot, by its id; nil for a field without one.
+  private func element(of s: XCUIElementSnapshot, in a: XCUIApplication) -> XCUIElement? {
+    s.identifier.isEmpty ? nil : a.descendants(matching: s.elementType).matching(identifier: s.identifier).firstMatch
   }
 
   /// Where a field typed into is once its keys have gone.
