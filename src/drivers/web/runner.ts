@@ -43,7 +43,7 @@ export type WebAppConfig = {
 /** How a web app's dialogs are answered: `accept`, `dismiss`, or `accept <text>` (what a prompt() returns). */
 export type WebDialogs = 'accept' | 'dismiss' | `accept ${string}`;
 
-export type WebEmulation = {device?: string; viewport?: string; scale?: number; mobile?: boolean; touch?: boolean; userAgent?: string; dark?: boolean; locale?: string};
+export type WebEmulation = {device?: string; viewport?: string; scale?: number; mobile?: boolean; touch?: boolean; userAgent?: string; dark?: boolean; reduceMotion?: boolean; locale?: string};
 
 export type WebContextOptions = {
   viewport: {width: number; height: number};
@@ -54,6 +54,8 @@ export type WebContextOptions = {
   hasTouch: boolean;
   userAgent?: string;
   colorScheme?: 'dark' | 'light';
+  /** `prefers-reduced-motion`, set only once asked for. */
+  reducedMotion?: 'reduce' | 'no-preference';
   locale?: string;
   /** The preset the options came from, for the answer. */
   preset?: string;
@@ -186,6 +188,7 @@ export const contextOptions = (layers: WebEmulation[], devices: Record<string, P
     if (l.touch !== undefined) o.hasTouch = l.touch;
     if (l.userAgent !== undefined) o.userAgent = l.userAgent || undefined;
     if (l.dark !== undefined) o.colorScheme = l.dark ? 'dark' : 'light';
+    if (l.reduceMotion !== undefined) o.reducedMotion = l.reduceMotion ? 'reduce' : 'no-preference';
     if (l.locale !== undefined) o.locale = l.locale || undefined;
   }
   return o;
@@ -197,6 +200,7 @@ export const describeEmulation = (o: WebContextOptions): string =>
     `${o.viewport.width}x${o.viewport.height}${o.deviceScaleFactor !== 1 ? ` @${o.deviceScaleFactor}x` : ''}${o.isMobile ? ' mobile' : ''}${o.hasTouch ? ' touch' : ' mouse'}`,
     o.preset ?? (o.userAgent ? `user agent "${o.userAgent.slice(0, 40)}${o.userAgent.length > 40 ? '…' : ''}"` : ''),
     o.colorScheme ?? '',
+    o.reducedMotion === 'reduce' ? 'reduced motion' : '',
     o.locale ?? '',
   ]
     .filter(Boolean)
@@ -865,17 +869,17 @@ export class WebRunner {
 
   /**
    * Changes what the browser emulates (`settings` on a web app): a device preset, the size, the scale, mobile,
-   * touch, the user agent, dark, the locale; `reset` goes back to the config's. A colour scheme alone changes in
-   * place; anything else needs a new context, which takes over the cookies and storage (IndexedDB too) and reloads
+   * touch, the user agent, dark, reduced motion, the locale; `reset` goes back to the config's. A colour scheme or
+   * reduced motion alone changes in place; anything else needs a new context, which takes over the cookies and storage (IndexedDB too) and reloads
    * the page that was open.
    */
   async emulate(change: WebEmulation & {reset?: boolean; unset?: (keyof WebEmulation)[]}): Promise<string[]> {
     const {reset, unset = [], ...set} = change;
     const given = Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined)) as WebEmulation;
     if (given.scale !== undefined && !(Number.isFinite(given.scale) && given.scale > 0 && given.scale <= 10)) throw new WebError(`not a scale: ${given.scale}`, 'density=<device scale factor>, like 2 or 3; density=reset for the preset\'s or the config\'s');
-    if (!reset && !unset.length && !Object.keys(given).length) throw new WebError('nothing to change', 'settings emulate="iPhone 15" | size=390x844 density=3 touch=true mobile=true userAgent=… dark=true locale=fr-FR | emulate=reset');
-    // A new preset replaces the earlier run-time size, scale and flags; dark and the locale stay.
-    const kept: WebEmulation = reset ? {} : given.device ? {dark: this.#over.dark, locale: this.#over.locale} : {...this.#over};
+    if (!reset && !unset.length && !Object.keys(given).length) throw new WebError('nothing to change', 'settings emulate="iPhone 15" | size=390x844 density=3 touch=true mobile=true userAgent=… dark=true reduceMotion=true locale=fr-FR | emulate=reset');
+    // A new preset replaces the earlier run-time size, scale and flags; dark, reduced motion and the locale stay.
+    const kept: WebEmulation = reset ? {} : given.device ? {dark: this.#over.dark, reduceMotion: this.#over.reduceMotion, locale: this.#over.locale} : {...this.#over};
     // `size=reset`, `density=reset`: back to the preset's or the config's value for that field alone.
     for (const k of unset) delete kept[k];
     const over = {...kept, ...given};
@@ -889,9 +893,18 @@ export class WebRunner {
       await this.page();
       return [describeEmulation(this.#opts ?? next), ...mouseOnly];
     }
-    const same = (a: WebContextOptions, b: WebContextOptions) => JSON.stringify({...a, colorScheme: 0}) === JSON.stringify({...b, colorScheme: 0});
+    // The media features change in place; anything else needs a new context. Compared by key, whatever order the
+    // layers set them in: a feature set for the first time comes last in one and in its place in the other.
+    const rest = (o: WebContextOptions) =>
+      JSON.stringify(
+        Object.entries(o)
+          .filter(([k, v]) => v !== undefined && k !== 'colorScheme' && k !== 'reducedMotion')
+          .sort(([x], [y]) => (x < y ? -1 : 1)),
+      );
+    const same = (a: WebContextOptions, b: WebContextOptions) => rest(a) === rest(b);
     if (prev && same(prev, next)) {
       if (prev.colorScheme !== next.colorScheme) await this.#page?.emulateMedia({colorScheme: next.colorScheme ?? null});
+      if (prev.reducedMotion !== next.reducedMotion) await this.#page?.emulateMedia({reducedMotion: next.reducedMotion ?? null});
       this.#opts = next;
       return [describeEmulation(next), ...mouseOnly];
     }

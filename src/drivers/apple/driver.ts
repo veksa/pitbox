@@ -834,12 +834,18 @@ export class AppleDriver {
 
   async settings(
     udid: string,
-    s: {fontScale?: number; dark?: boolean; animations?: boolean; size?: string; density?: string; locale?: string; grant?: {bundleId: string; service: string}; revoke?: {bundleId: string; service: string}; reset?: {bundleId: string; service: string}},
+    s: {fontScale?: number; dark?: boolean; animations?: boolean; reduceMotion?: boolean; size?: string; density?: string; locale?: string; grant?: {bundleId: string; service: string}; revoke?: {bundleId: string; service: string}; reset?: {bundleId: string; service: string}},
   ): Promise<string[]> {
     if (physicalUdid(udid)) return this.physical.settings(udid, s, contentSize);
     const done: string[] = [];
     if (s.size || s.density) throw new AppleError('a simulator has a fixed screen size', 'boot another device type instead');
-    if (s.animations !== undefined) throw new AppleError('simctl cannot switch animations off', 'leave animations on; the runner waits for them');
+    if (s.animations !== undefined) throw new AppleError('simctl cannot switch animations off', 'leave animations on; the runner waits for them. For an app that reads reduced motion: reduceMotion=true');
+    if (s.reduceMotion !== undefined) {
+      // Settings > Accessibility > Motion. A running app hears of it at once: the write reaches the accessibility
+      // cache, and UIKit posts its reduce motion change (React Native's reduceMotionChanged); a launch reads it.
+      await this.#ok(['spawn', udid, 'defaults', 'write', 'com.apple.Accessibility', 'ReduceMotionEnabled', '-bool', s.reduceMotion ? 'true' : 'false'], 'reduce motion');
+      done.push(`reduce motion ${s.reduceMotion ? 'on' : 'off'}`);
+    }
     if (s.fontScale !== undefined) {
       const category = contentSize(s.fontScale);
       await this.#ok(['ui', udid, 'content_size', category], 'content_size');
@@ -983,8 +989,14 @@ export class AppleDriver {
     if (physicalUdid(udid)) return this.physical.info(udid);
     const sim = (await this.simulators()).find(s => s.udid === udid);
     if (!sim) throw new AppleError(`unknown simulator ${udid}`);
-    const [appearance, size] = await Promise.all([this.simctl(['ui', udid, 'appearance']), this.simctl(['ui', udid, 'content_size'])]);
+    const [appearance, size, motion] = await Promise.all([
+      this.simctl(['ui', udid, 'appearance']),
+      this.simctl(['ui', udid, 'content_size']),
+      this.simctl(['spawn', udid, 'defaults', 'read', 'com.apple.Accessibility', 'ReduceMotionEnabled']),
+    ]);
     const out: Record<string, string> = {model: sim.name, os: sim.os, kind: sim.kind, state: sim.state, appearance: appearance.stdout.trim(), contentSize: size.stdout.trim()};
+    // Only where it was ever set: a simulator that never had it reads nothing (off).
+    if (motion.code === 0 && /^[01]$/.test(motion.stdout.trim())) out.reduceMotion = motion.stdout.trim() === '1' ? 'on' : 'off';
     if (sim.kind === 'foldable' && sim.state === 'Booted') {
       const fold = foldState(await this.displays(udid));
       if (fold) out.fold = fold;

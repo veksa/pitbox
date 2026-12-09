@@ -187,6 +187,29 @@ describe('physical apple devices', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')('turns Reduce Motion on an iPhone through devicectl, with the appearance in one call, and reads it back', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-xcrun-'));
+    const fake = path.join(dir, 'xcrun');
+    const log = path.join(dir, 'calls');
+    fs.writeFileSync(fake, `#!/bin/sh\necho "$*" >> '${log}'\ncase "$*" in *"info appearance"*) printf '{"result":{"userInterfaceStyle":"dark","reduceMotion":{"enabled":true}}}' ;; *) printf '{"result":{}}' ;; esac\n`, {mode: 0o755});
+    try {
+      const d = new PhysicalDevices(fake);
+      expect(await d.settings(UDID, {dark: true, reduceMotion: true}, () => 'large')).toEqual(['dark on', 'reduce motion on']);
+      expect(await d.settings(UDID, {reduceMotion: false}, () => 'large')).toEqual(['reduce motion off']);
+      expect(fs.readFileSync(log, 'utf8').trim().split('\n')).toEqual([
+        `devicectl device settings appearance --device ${UDID} --mode dark --reduce-motion on -q -j -`,
+        `devicectl device settings appearance --device ${UDID} --reduce-motion off -q -j -`,
+      ]);
+      await expect(d.settings(UDID, {animations: false}, () => 'large')).rejects.toThrow(/reduceMotion=true/);
+      vi.spyOn(d, 'device').mockResolvedValue({udid: UDID, name: 'iPhone', os: 'iOS 27', kind: 'phone', state: 'connected'} as never);
+      vi.spyOn(d, 'lockState').mockResolvedValue(undefined as never);
+      expect(await d.info(UDID)).toMatchObject({appearance: 'dark', reduceMotion: 'on'});
+    } finally {
+      vi.restoreAllMocks();
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
   it('reads an app\'s memory and CPU from an Activity Monitor export', () => {
     const col = (m: string) => `<col><mnemonic>${m}</mnemonic></col>`;
     const head = `<schema name="activity-monitor-process-live">${['start', 'process', 'pid', 'cpu-percent', 'memory-physical-footprint'].map(col).join('')}</schema>`;

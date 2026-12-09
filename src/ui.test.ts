@@ -401,6 +401,28 @@ describe('flows', () => {
     return {host, calls};
   };
 
+  it('changes the device settings from a flow step, as the settings tool takes them, and says what it did', async () => {
+    const {host, calls} = fakeHost([['Home']]);
+    const asked: Record<string, string>[] = [];
+    const settings = async (p: Record<string, string>) => (asked.push(p), Object.keys(p).map(k => `${k} ${p[k]}`));
+    const r = await runFlow({...host, settings}, 'settings reduceMotion=true\nios: settings reduceMotion=false dark="true"\nexpect text=Home');
+    expect(r).toMatchObject({ok: true, steps: 3});
+    expect(asked).toEqual([{reduceMotion: 'true'}, {reduceMotion: 'false', dark: 'true'}]);
+    expect(r.notes).toContain('line 1 (settings reduceMotion=true): reduceMotion true');
+    expect(calls).toEqual([]);
+    // A host that cannot change settings says so at the step.
+    expect((await runFlow(host, 'settings reduceMotion=true')).failed?.error).toMatch(/settings is not available here/);
+  });
+
+  it('checks a settings step before the run: key=value pairs, at least one', () => {
+    expect(validateFlow(parseFlow('settings reduceMotion=true dark=false\nsettings fontScale=1.3'))).toEqual([]);
+    expect(validateFlow(parseFlow('settings\nsettings reduceMotion\nsettings reduceMotion= dark=true'))).toEqual([
+      'line 1: settings key=value…, like settings reduceMotion=true dark=true',
+      'line 2: settings key=value…, like settings reduceMotion=true dark=true',
+      'line 3: settings key=value…, like settings reduceMotion=true dark=true',
+    ]);
+  });
+
   it('ends a run whose step never finishes with an error at the step limit, and bounds the look at the screen after it', async () => {
     const {stepTiming} = await import('./flows/run.ts');
     const saved = {...stepTiming};

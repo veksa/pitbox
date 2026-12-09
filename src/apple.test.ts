@@ -540,6 +540,38 @@ describe('apple driver', () => {
   });
 });
 
+describe('apple driver: reduce motion', () => {
+  const ok = (stdout = '') => ({stdout, stderr: '', code: 0, timedOut: false, ms: 0});
+  it('writes Reduce Motion where Settings keeps it, and refuses animations with a pointer to it', async () => {
+    const calls: string[][] = [];
+    const d = Object.assign(new AppleDriver(), {simctl: async (args: string[]) => (calls.push(args), ok())});
+    expect(await d.settings('SIM-1', {reduceMotion: true})).toEqual(['reduce motion on']);
+    expect(await d.settings('SIM-1', {reduceMotion: false, dark: true})).toEqual(['reduce motion off', 'dark on']);
+    expect(calls).toEqual([
+      ['spawn', 'SIM-1', 'defaults', 'write', 'com.apple.Accessibility', 'ReduceMotionEnabled', '-bool', 'true'],
+      ['spawn', 'SIM-1', 'defaults', 'write', 'com.apple.Accessibility', 'ReduceMotionEnabled', '-bool', 'false'],
+      ['ui', 'SIM-1', 'appearance', 'dark'],
+    ]);
+    await expect(d.settings('SIM-1', {animations: false})).rejects.toThrow(/reduceMotion=true/);
+  });
+
+  it('fails a write simctl refused, rather than saying it is on', async () => {
+    const d = Object.assign(new AppleDriver(), {simctl: async () => ({stdout: '', stderr: 'Unable to lookup in current state: Shutdown', code: 149, timedOut: false, ms: 0})});
+    await expect(d.settings('SIM-1', {reduceMotion: true})).rejects.toThrow(/reduce motion failed/);
+  });
+
+  it('shows Reduce Motion in the info of a simulator that has it set, and nothing where it never was', async () => {
+    const make = (motion: {stdout: string; code: number}) =>
+      Object.assign(new AppleDriver(), {
+        simulators: async () => [{udid: 'SIM-1', name: 'iPhone', os: 'iOS 27.2', kind: 'phone', state: 'Booted'}],
+        simctl: async (args: string[]) => (args[0] === 'spawn' ? {...ok(), ...motion} : ok(args[2] === 'appearance' ? 'light\n' : 'large\n')),
+      });
+    expect((await make({stdout: '1\n', code: 0}).info('SIM-1')).reduceMotion).toBe('on');
+    expect((await make({stdout: '0\n', code: 0}).info('SIM-1')).reduceMotion).toBe('off');
+    expect(await make({stdout: '', code: 1}).info('SIM-1')).not.toHaveProperty('reduceMotion');
+  });
+});
+
 describe('simctl list', () => {
   it('says CoreSimulator is busy when the list timed out, not that Xcode is missing', () => {
     expect(listFailure({code: 0, stderr: '', timedOut: false})).toBeUndefined();

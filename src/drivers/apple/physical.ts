@@ -244,7 +244,7 @@ export const parseProcessLive = (xml: string, pid: number): {footprint?: number;
 };
 
 /** Android-style font scale → the text size devicectl takes (the same Dynamic Type categories as a simulator's). */
-type Settings = {fontScale?: number; dark?: boolean; animations?: boolean; size?: string; density?: string; locale?: string; grant?: unknown; revoke?: unknown; reset?: unknown};
+type Settings = {fontScale?: number; dark?: boolean; animations?: boolean; reduceMotion?: boolean; size?: string; density?: string; locale?: string; grant?: unknown; revoke?: unknown; reset?: unknown};
 
 /**
  * What the Apple driver does on a physical device, through devicectl. Gaps of the device tooling are reported as
@@ -564,7 +564,7 @@ export class PhysicalDevices {
   async settings(udid: string, s: Settings, contentSize: (scale: number) => string): Promise<string[]> {
     const done: string[] = [];
     if (s.size || s.density) throw new AppleError('a device has a fixed screen size', 'use another device or a simulator of that size');
-    if (s.animations !== undefined) throw new AppleError('devicectl cannot switch animations off', 'leave animations on; the runner waits for them (or turn on Reduce Motion on the device)');
+    if (s.animations !== undefined) throw new AppleError('devicectl cannot switch animations off', 'leave animations on; the runner waits for them. For an app that reads reduced motion: reduceMotion=true');
     if (s.grant || s.revoke || s.reset) throw new AppleError("a device's privacy permissions are not set from the Mac", 'answer the system permission dialog in the flow (press "Allow"), or reset it by reinstalling the app');
     const args: string[] = [];
     if (s.fontScale !== undefined) {
@@ -575,6 +575,11 @@ export class PhysicalDevices {
     if (s.dark !== undefined) {
       args.push('--mode', s.dark ? 'dark' : 'light');
       done.push(`dark ${s.dark ? 'on' : 'off'}`);
+    }
+    if (s.reduceMotion !== undefined) {
+      // Settings > Accessibility > Motion: devicectl's --reduce-motion (an Xcode too old for it names the option it lacks).
+      args.push('--reduce-motion', s.reduceMotion ? 'on' : 'off');
+      done.push(`reduce motion ${s.reduceMotion ? 'on' : 'off'}`);
     }
     if (args.length) await this.#json(['device', 'settings', 'appearance', '--device', udid, ...args], 'appearance');
     if (s.locale !== undefined) {
@@ -590,9 +595,10 @@ export class PhysicalDevices {
   async info(udid: string): Promise<Record<string, string>> {
     const d = await this.device(udid);
     const out: Record<string, string> = {model: d.deviceType ?? d.name, name: d.name, os: d.os, kind: d.kind, state: d.state, physical: 'yes'};
-    const look = await this.#json<{userInterfaceStyle?: string; textSize?: string}>(['device', 'info', 'appearance', '--device', udid], 'appearance').catch(() => undefined);
+    const look = await this.#json<{userInterfaceStyle?: string; textSize?: string; reduceMotion?: {enabled?: boolean}}>(['device', 'info', 'appearance', '--device', udid], 'appearance').catch(() => undefined);
     if (look?.userInterfaceStyle) out.appearance = look.userInterfaceStyle;
     if (look?.textSize) out.contentSize = look.textSize;
+    if (typeof look?.reduceMotion?.enabled === 'boolean') out.reduceMotion = look.reduceMotion.enabled ? 'on' : 'off';
     const lock = await this.lockState(udid).catch(() => undefined);
     if (lock) out.lock = lock;
     return out;

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {describe, expect, it, vi} from 'vitest';
 import {failed, parseArgs, standStop, toCall} from './cli.ts';
-import {num} from './daemon/engine.ts';
+import {bool, num} from './daemon/engine.ts';
 import {loadConfig} from './config/load.ts';
 import {configSchema, exposedPorts} from './config/schema.ts';
 import {grep, headings, lineRange, section, toc} from './docs/docs.ts';
@@ -1002,6 +1002,20 @@ describe('isUnresolvedLink', () => {
     expect(isUnresolvedLink(new Error('launch failed: Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat=pitbox.com.x://connect/... }'))).toBe(true);
     expect(isUnresolvedLink(new Error('launch failed: Error: Activity class {com.x/.Main} does not exist'))).toBe(false);
     expect(isUnresolvedLink('adb: device offline')).toBe(false);
+  });
+});
+
+describe('engine boolean parameters', () => {
+  it('reads true and false as the CLI, a flow and the MCP tool give them, and nothing when absent', () => {
+    for (const v of [true, 'true', '1', 1]) expect(bool({reduceMotion: v}, 'reduceMotion')).toBe(true);
+    for (const v of [false, 'false', '0', 0]) expect(bool({reduceMotion: v}, 'reduceMotion')).toBe(false);
+    expect(bool({}, 'reduceMotion')).toBeUndefined();
+  });
+
+  it('refuses any other value by name instead of reading it as false', () => {
+    // `settings reduceMotion=on` turned Reduce Motion off and answered "reduce motion off".
+    expect(() => bool({reduceMotion: 'on'}, 'reduceMotion')).toThrow('parameter reduceMotion must be true or false, got "on"');
+    expect(() => bool({dark: 'yes'}, 'dark')).toThrow(/dark must be true or false/);
   });
 });
 

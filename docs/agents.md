@@ -55,7 +55,7 @@ server keeps its own footprint small: frequent actions have a tool each, rarer o
   ([parallel.md](parallel.md#the-ui-runners-start)). Called right after the boot, the first UI call waits for the
   start still under way.
   XCUITest cannot hold a finger between calls (`touch`; a held `swipe` can), and `network`, `perf`, display size and animations
-  are reported as unsupported. A simulator types on the keyboard layouts it was given (the Mac's own, with "Use the Same Keyboard Language as macOS"), and pitbox does not change them on a base device: on a layout with no keys for some characters (Cyrillic for a Latin password), or under the strong password sheet of a new-password field, a secure `fill` goes in as a paste and its note says how: `pasted from the edit menu` (a long press on the empty field, then its Paste item — around the keyboard, so whatever the layout) or `pasted with ⌘V` (when no menu came up, or the field already held text). A fill that took neither names both tries. iOS has no back key: `key back` does what a person does instead — presses the
+  are reported as unsupported (`settings reduceMotion=true` turns on Reduce Motion instead). A simulator types on the keyboard layouts it was given (the Mac's own, with "Use the Same Keyboard Language as macOS"), and pitbox does not change them on a base device: on a layout with no keys for some characters (Cyrillic for a Latin password), or under the strong password sheet of a new-password field, a secure `fill` goes in as a paste and its note says how: `pasted from the edit menu` (a long press on the empty field, then its Paste item — around the keyboard, so whatever the layout) or `pasted with ⌘V` (when no menu came up, or the field already held text). A fill that took neither names both tries. iOS has no back key: `key back` does what a person does instead — presses the
   navigation bar's back button, or swipes in from the left edge when there is none — and its note says which. Something the app draws over the back button (a toast after a save) is waited for to go, up to 6 s, before the press; a button still covered then is gone around with the swipe.
   Apple TV has no touch: drive it with `key`. On iPhone and iPad simulators
   `rotate` turns the device (an error when the app stays as it was), and iPad takes `press kind=right|hover`,
@@ -268,3 +268,13 @@ at once, quoting it, when a SecurityAgent prompt (a keychain item, a password) i
 
 `run flow=<name> matrix=true` runs a flow over the config's devices, font scales, themes and locales;
 screenshots (`screenshot <name> full`) and visual baselines are kept per variant.
+
+`settings reduceMotion=true` (false to undo) is the system's reduced motion, for an app that draws a still version
+of its motion: Reduce Motion on an iOS simulator (Settings > Accessibility > Motion; devicectl on an iPhone), the
+window, transition and animator scales at 0 on Android (Accessibility > Remove animations), `prefers-reduced-motion`
+in a web app. A running app hears of it at once — React Native's `AccessibilityInfo.isReduceMotionEnabled()` and
+its `reduceMotionChanged` on both platforms — and an app launched after it reads it at start (what reads it only
+then, such as Reanimated's `useReducedMotion`, needs `open!`). In a flow it is the step `settings reduceMotion=true`; the device keeps it after the run, so a flow that
+needs motion says `settings reduceMotion=false`. `device action=info` shows it. An Android emulator pitbox boots slim
+has the animation scales at 0, so its apps see reduced motion until `reduceMotion=false` (or `android.slim.animations:
+true` in the config).

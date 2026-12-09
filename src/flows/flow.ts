@@ -228,7 +228,7 @@ export const sleepMs = (arg: string | undefined): number => {
   return m[2] === 's' ? n * 1000 : n;
 };
 
-export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'location', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
+export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'location', 'settings', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
 
 /** Static check before running: unknown commands and missing arguments fail with the line, not mid-run. */
 export const validateFlow = (steps: Step[]): string[] => {
@@ -275,6 +275,10 @@ export const validateFlow = (steps: Step[]): string[] => {
         break;
       case 'widget':
         if (!['add', 'remove', 'list'].includes(s.args[0] ?? '') || (s.args[0] !== 'list' && s.args.length < 2)) errors.push(`line ${s.line}: widget add|remove <name> [app=<label>] [size=…] or widget list [app]`);
+        break;
+      case 'settings':
+        // `settings key=value…`: what the settings tool takes, as the CLI writes it.
+        if (!s.args.length || s.args.some(t => !/^\w+=./.test(t))) errors.push(`line ${s.line}: settings key=value…, like settings reduceMotion=true dark=true`);
         break;
       case 'mouse':
         if (!['right', 'hover', 'wheel'].includes(s.args[0] ?? '') || (s.args[0] !== 'wheel' && s.args.length < 2)) errors.push(`line ${s.line}: mouse right|hover <selector> or mouse wheel up|down [steps] [selector]`);

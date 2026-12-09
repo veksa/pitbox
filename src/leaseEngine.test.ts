@@ -1504,6 +1504,42 @@ describe('android driver: adb shell', () => {
   });
 });
 
+describe('android driver: reduce motion', () => {
+  const driver = () => {
+    const asked: string[] = [];
+    const d = Object.assign(new AndroidDriver(process.execPath), {shell: async (_s: string, cmd: string) => (asked.push(cmd), '')});
+    return {d, asked};
+  };
+  const scales = (v: number) => `settings put global window_animation_scale ${v}; settings put global transition_animation_scale ${v}; settings put global animator_duration_scale ${v}`;
+
+  it('is the three animation scales at 0, and back at 1', async () => {
+    const {d, asked} = driver();
+    expect(await d.settings('emulator-5554', {reduceMotion: true})).toEqual(['reduce motion on (animations off)']);
+    expect(await d.settings('emulator-5554', {reduceMotion: false})).toEqual(['reduce motion off (animations on)']);
+    expect(asked).toEqual([scales(0), scales(1)]);
+  });
+
+  it('takes animations that agree with it, and refuses ones that contradict it before changing anything', async () => {
+    const {d, asked} = driver();
+    expect(await d.settings('emulator-5554', {reduceMotion: true, animations: false})).toEqual(['reduce motion on (animations off)']);
+    await expect(d.settings('emulator-5554', {reduceMotion: true, animations: true, dark: true})).rejects.toThrow(/contradict/);
+    expect(asked).toEqual([scales(0)]);
+  });
+
+  it('says in the info whether an app reads reduced motion: the transition scale at 0', async () => {
+    const info = async (transition: string) => {
+      const d = Object.assign(new AndroidDriver(process.execPath), {
+        shell: async () => ['sdk_gphone64_arm64', '16', '36', 'arm64-v8a', 'Physical size: 1080x2400', 'Physical density: 420', '/dev/block/dm-5 6000000 1000000 5000000 17% /data', `transition ${transition}`].join('\n'),
+      });
+      return (await d.info('emulator-5554')).reduceMotion;
+    };
+    expect(await info('0')).toBe('on');
+    expect(await info('0.0')).toBe('on');
+    expect(await info('1.0')).toBe('off');
+    expect(await info('null')).toBe('off');
+  });
+});
+
 describe('android driver: screenshots', () => {
   it('asks which screen is lit once on a phone of one screen, and on every shot of a foldable', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-shot-'));

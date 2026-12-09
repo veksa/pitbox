@@ -161,6 +161,20 @@ describe('a web app as a device', () => {
     await runner.geolocation();
   });
 
+  it('turns prefers-reduced-motion on and off in place, the page kept', {timeout: 30_000}, async () => {
+    const reduced = async () => (await runner.evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches')).value;
+    await runner.page();
+    expect(await reduced()).toBe('false');
+    expect(await runner.emulate({reduceMotion: true})).toEqual(['800x600 mouse · reduced motion']);
+    expect(await reduced()).toBe('true');
+    expect(await runner.emulate({reduceMotion: false})).toEqual(['800x600 mouse']);
+    expect(await reduced()).toBe('false');
+    // After a locale (a new context), a colour scheme set for the first time still changes in place.
+    expect(await runner.emulate({locale: 'fr-FR'})).toHaveLength(2);
+    expect(await runner.emulate({dark: true})).toEqual(['800x600 mouse · dark · fr-FR']);
+    expect(await runner.emulate({reset: true})).toHaveLength(2);
+  });
+
   it('follows a tab the page opened, and comes back when it closes', {timeout: 30_000}, async () => {
     const r = await ui.press('id=tab');
     expect(r.note).toMatch(/opened a new tab/);
@@ -362,6 +376,10 @@ describe('web emulation', () => {
     const o = contextOptions([{viewport: '800x600'}, {device: 'iPhone 15'}, {touch: false, dark: true}], devices);
     expect(o).toMatchObject({viewport: {width: 393, height: 659}, deviceScaleFactor: 3, isMobile: true, hasTouch: false, userAgent: 'UA', colorScheme: 'dark', preset: 'iPhone 15'});
     expect(describeEmulation(o)).toBe('393x659 @3x mobile mouse · iPhone 15 · dark');
+    // Reduced motion is set only once asked for, and a later layer takes it back.
+    expect(contextOptions([{device: 'iPhone 15'}], devices).reducedMotion).toBeUndefined();
+    expect(describeEmulation(contextOptions([{device: 'iPhone 15', dark: true}, {reduceMotion: true}], devices))).toBe('393x659 @3x mobile touch · iPhone 15 · dark · reduced motion');
+    expect(contextOptions([{reduceMotion: true}, {reduceMotion: false}], devices).reducedMotion).toBe('no-preference');
     expect(contextOptions([{device: 'iPhone 15'}, {viewport: '390x844'}], devices)).toMatchObject({viewport: {width: 390, height: 844}, screen: undefined, deviceScaleFactor: 3});
     expect(() => contextOptions([{viewport: 'wide'}], devices)).toThrow(/not a size/);
   });

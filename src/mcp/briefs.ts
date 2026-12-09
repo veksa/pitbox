@@ -15,7 +15,7 @@ export const BRIEFS: Record<string, string> = {
   net: 'Network rules inside the app: fail, mock, delay, freeze, offline, clear, list.',
   device: 'Devices: list, boot, shutdown, lease, release, clean, info, reverse, location, pair, posture, rotate, window, wear, xr, car, widget, mic, camera, library, call, audio.',
   app: 'The app: open, install, build, stop, clear, uninstall, logs, downloads.',
-  settings: 'Device settings: font, dark, animations, size, locale, permissions, network; web emulation.',
+  settings: 'Device settings: font, dark, reduce motion, animations, size, locale, permissions, network; web emulation.',
   snapshot: 'The screen as lines with refs, and its hash; since=<hash> for what changed, grep/in/interactive to cut it.',
   press: 'Tap a target or x,y (kind: longpress, doubletap, right, hover).',
   fill: "Replace a field's text.",

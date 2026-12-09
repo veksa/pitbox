@@ -1112,9 +1112,10 @@ export class AndroidDriver {
 
   async settings(
     serial: string,
-    s: {fontScale?: number; dark?: boolean; animations?: boolean; size?: string; density?: string; locale?: {pkg: string; locales: string}; grant?: {pkg: string; permission: string | string[]}; revoke?: {pkg: string; permission: string | string[]}; reset?: {pkg: string; permission: string | string[]}},
+    s: {fontScale?: number; dark?: boolean; animations?: boolean; reduceMotion?: boolean; size?: string; density?: string; locale?: {pkg: string; locales: string}; grant?: {pkg: string; permission: string | string[]}; revoke?: {pkg: string; permission: string | string[]}; reset?: {pkg: string; permission: string | string[]}},
   ): Promise<string[]> {
     const done: string[] = [];
+    if (s.animations !== undefined && s.reduceMotion !== undefined && s.animations === s.reduceMotion) throw new AndroidError(`animations=${s.animations} and reduceMotion=${s.reduceMotion} contradict each other`, 'on Android reduced motion is the animation scales at 0: give one of them');
     if (s.fontScale !== undefined) {
       await this.shell(serial, `settings put system font_scale ${s.fontScale}`);
       done.push(`font_scale ${s.fontScale}`);
@@ -1123,10 +1124,14 @@ export class AndroidDriver {
       await this.shell(serial, `cmd uimode night ${s.dark ? 'yes' : 'no'}`);
       done.push(`dark ${s.dark ? 'on' : 'off'}`);
     }
-    if (s.animations !== undefined) {
-      const v = s.animations ? 1 : 0;
+    // Reduced motion on Android is the three animation scales at 0, what Accessibility > Remove animations sets: React
+    // Native's isReduceMotionEnabled reads the transition scale (and hears of its change at once); Reanimated, Compose
+    // and Flutter read the animator scale.
+    const animations = s.animations ?? (s.reduceMotion === undefined ? undefined : !s.reduceMotion);
+    if (animations !== undefined) {
+      const v = animations ? 1 : 0;
       await this.shell(serial, `settings put global window_animation_scale ${v}; settings put global transition_animation_scale ${v}; settings put global animator_duration_scale ${v}`);
-      done.push(`animations ${s.animations ? 'on' : 'off'}`);
+      done.push(s.reduceMotion !== undefined ? `reduce motion ${s.reduceMotion ? 'on' : 'off'} (animations ${animations ? 'on' : 'off'})` : `animations ${animations ? 'on' : 'off'}`);
     }
     if (s.size) {
       await this.shell(serial, `wm size ${s.size}`);
@@ -1321,13 +1326,16 @@ export class AndroidDriver {
   }
 
   async info(serial: string): Promise<Record<string, string>> {
-    const props = await this.shell(serial, 'getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.cpu.abi; wm size; wm density; df -k /data | tail -1');
+    const props = await this.shell(serial, 'getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.cpu.abi; wm size; wm density; df -k /data | tail -1; echo "transition $(settings get global transition_animation_scale)"');
     const [model = '', release = '', sdk = '', abi = '', ...rest] = props.split('\n');
     const size = rest.find(l => /size:/.test(l))?.split(': ').pop() ?? '';
     const density = rest.filter(l => /density:/.test(l)).pop()?.split(': ').pop() ?? '';
     const df = rest.find(l => /\d+\s+\d+\s+\d+/.test(l))?.trim().split(/\s+/);
     const freeMb = df && df[3] ? String(Math.round(Number(df[3]) / 1024)) : '';
-    return {model, android: release, sdk, abi, size, density, freeDataMb: freeMb};
+    // What React Native reads as reduced motion: the transition scale at 0 (unset is 1).
+    const transition = rest.find(l => l.startsWith('transition '))?.slice('transition '.length).trim();
+    const reduceMotion = transition && transition !== 'null' ? (Number(transition.replace(',', '.')) === 0 ? 'on' : 'off') : 'off';
+    return {model, android: release, sdk, abi, size, density, freeDataMb: freeMb, reduceMotion};
   }
 }
 

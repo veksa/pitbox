@@ -102,7 +102,15 @@ export const num = (p: Params, k: string): number | undefined => {
 };
 /** How a twin of a free device is asked for: said in a boot's answer, so the agent knows why it got a copy. */
 const TWIN_HOW = 'twin, devices.twin: always or PITBOX_TWIN';
-const bool = (p: Params, k: string): boolean | undefined => (p[k] === undefined ? undefined : p[k] === true || p[k] === 'true' || p[k] === '1');
+// A value that is neither true nor false is refused by name, as a number is: read as false, `reduceMotion=on` or
+// `dark=yes` turned the setting off and said so as if asked.
+export const bool = (p: Params, k: string): boolean | undefined => {
+  const v = p[k];
+  if (v === undefined) return undefined;
+  if (v === true || v === 'true' || v === '1' || v === 1) return true;
+  if (v === false || v === 'false' || v === '0' || v === 0) return false;
+  throw new Error(`parameter ${k} must be true or false, got ${JSON.stringify(v)}`);
+};
 const list = (p: Params, k: string): string[] => {
   const v = p[k];
   if (v === undefined) return [];
@@ -691,6 +699,7 @@ export class Engine {
         return {data: data as PerfData, text: formatResult('perf', data)};
       },
       reshape: async (op, value) => this.methods[op]({device: await at(), value}),
+      settings: async params => ((await this.methods.settings({device: await at(), ...params})) as {applied: string[]}).applied,
       capture: async (action, params) => this.methods.capture({device: await at(), action, ...params}) as Promise<Record<string, unknown>>,
       setDevice: async name => {
         const id = await this.#pinDevice(name);
@@ -3292,14 +3301,14 @@ export class Engine {
       const web = await this.#webTarget(str(p, 'device'));
       if (web) {
         const unsupported = ['fontScale', 'animations', 'grant', 'revoke', 'reset'].filter(k => p[k] !== undefined);
-        if (unsupported.length) throw new Error(`${unsupported.join(', ')}: not for a web app\nhint: a web app takes emulate=<preset>|reset, size=WxH|reset, density=<scale>, touch, mobile, userAgent, dark, locale, dialogs=accept|dismiss`);
+        if (unsupported.length) throw new Error(`${unsupported.join(', ')}: not for a web app\nhint: a web app takes emulate=<preset>|reset, size=WxH|reset, density=<scale>, touch, mobile, userAgent, dark, reduceMotion, locale, dialogs=accept|dismiss`);
         const size = str(p, 'size');
         const emulate = str(p, 'emulate');
         const density = str(p, 'density');
         const dialogs = str(p, 'dialogs');
         const runner = this.#webRunner(web);
         if (dialogs !== undefined) runner.dialogs = dialogs as WebDialogs;
-        const emulating = ['size', 'emulate', 'density', 'touch', 'mobile', 'userAgent', 'dark', 'locale'].some(k => p[k] !== undefined);
+        const emulating = ['size', 'emulate', 'density', 'touch', 'mobile', 'userAgent', 'dark', 'reduceMotion', 'locale'].some(k => p[k] !== undefined);
         if (!emulating && dialogs !== undefined) return {serial: `web:${web}`, applied: [`dialogs ${runner.dialogs}`]};
         const applied = await runner.emulate({
           reset: emulate === 'reset',
@@ -3311,6 +3320,7 @@ export class Engine {
           mobile: bool(p, 'mobile'),
           userAgent: str(p, 'userAgent'),
           dark: bool(p, 'dark'),
+          reduceMotion: bool(p, 'reduceMotion'),
           locale: str(p, 'locale'),
         });
         this.#uis.get(`web:${web}`)?.screenChanged();
@@ -3329,6 +3339,7 @@ export class Engine {
             fontScale: num(p, 'fontScale'),
             dark: bool(p, 'dark'),
             animations: bool(p, 'animations'),
+            reduceMotion: bool(p, 'reduceMotion'),
             size: str(p, 'size'),
             density: str(p, 'density'),
             locale: str(p, 'locale'),
@@ -3350,6 +3361,7 @@ export class Engine {
           fontScale: num(p, 'fontScale'),
           dark: bool(p, 'dark'),
           animations: bool(p, 'animations'),
+          reduceMotion: bool(p, 'reduceMotion'),
           size: str(p, 'size'),
           density: str(p, 'density'),
           locale: str(p, 'locale') && pkg ? {pkg, locales: req(p, 'locale')} : undefined,
