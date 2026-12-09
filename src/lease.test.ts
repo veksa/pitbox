@@ -532,6 +532,12 @@ describe('asking for a twin', () => {
       else process.env.PITBOX_TWIN = saved;
     }
   });
+
+  it('passes --clear-twin with a boot as clearTwin, and nothing without it (the config decides)', () => {
+    expect(toCall(parseArgs(['boot', 'iPhone 17'])).params).not.toHaveProperty('clearTwin');
+    expect(toCall(parseArgs(['boot', '--clear-twin', 'iPhone 17'])).params).toMatchObject({avd: 'iPhone 17', clearTwin: true});
+    expect(toCall(parseArgs(['boot', 'iPhone 17', '--twin', '--clear-twin'])).params).toMatchObject({avd: 'iPhone 17', twin: true, clearTwin: true});
+  });
 });
 
 describe("a daemon's leases", () => {

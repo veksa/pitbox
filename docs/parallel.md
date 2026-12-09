@@ -61,7 +61,13 @@ left to each agent's discipline.
   in the config) never takes the named device, even when it is free or already the session's: a free twin of it, or a
   new one (`<name> (pitbox N)`, `<avd>_pitbox_N`), as when another session holds it. For a session that must not
   install on a shared base device (another build is on it); a script that starts its own pitbox processes passes the
-  wish on through the environment. Boots of emulators take one
+  wish on through the environment. **A clean twin:** a simulator twin taken again (one pitbox created, shut down and
+  held by nobody) still holds what its last session left — an installed app with its data, a sign-in in the
+  keychain. `boot --clear-twin` (`device action=boot clearTwin=true`, `devices.clearTwin: true`) clears such a twin
+  once it is booted: every app taken off with its data, app groups and privacy grants, the keychain reset; pitbox's
+  runner stays. A shut-down simulator pitbox did not create is then not taken as a twin, a new one is made instead;
+  the named device, a twin the session already holds and a new twin are never cleared. Android twins need no
+  clearing: each is a new copy of the AVD with no data. Boots of emulators take one
   machine-wide lock from the decision until the new emulator writes its discovery file or takes its AVD's lock —
   a second or two — so two sessions booting one AVD at once never take each other's emulator, and boots of other
   AVDs queue for those seconds instead of being refused. pitbox launches each emulator with a marker
@@ -190,7 +196,7 @@ left to each agent's discipline.
 |---|---|
 | `device action=list` · `pitbox devices` | every device with `[yours]`, `[held by "…" (pid, folder, for N min)]` or `[running, unleased]` |
 | `device action=clean` · `pitbox devices clean` | delete the shut-down simulators and AVD copies pitbox created for this project's sessions that nobody holds (an AVD copy only 15 min after it was made); never another project's; `--all` / `force=true` also those an older pitbox recorded without a project |
-| `device action=boot [twin=true]` · `pitbox boot [name] [--twin]` | your own device: the named one, or a free twin / new instance; with `twin` always a twin |
+| `device action=boot [twin=true] [clearTwin=true]` · `pitbox boot [name] [--twin] [--clear-twin]` | your own device: the named one, or a free twin / new instance; with `twin` always a twin; with `clearTwin` a simulator twin taken again is cleared of its apps and keychain first |
 | `device action=lease value=<purpose>` · `pitbox device lease [--device d] [--purpose text]` | hold a device now (it is taken on first use anyway) |
 | `device action=release [keep=true]` · `pitbox device release [--keep]` | give it back; one pitbox booted shuts down unless `keep` |
 | `device action=shutdown [force=true]` · `pitbox shutdown [--force]` | only your device; `force` (with the device named) names whose it was |

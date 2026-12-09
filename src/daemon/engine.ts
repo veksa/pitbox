@@ -1149,8 +1149,12 @@ export class Engine {
    * it): a shut-down simulator of the same model and runtime that nobody holds, or a new one (`<name> (pitbox N)`,
    * deleted again when the session gives it back). Asked for a twin (`twin`: `boot --twin`, `devices.twin: always`), the
    * named simulator itself is never taken, free or this session's: a twin of it is, as when another session holds it.
+   * Asked to clear a twin (`clearTwin`: `boot --clear-twin`, `devices.clearTwin`), a twin pitbox created and takes
+   * again — shut down, held by nobody, so another session's or an earlier run's — is cleared once booted (every app
+   * off with its data and grants, the keychain reset), and a shut-down simulator pitbox did not create is not taken
+   * as a twin: it cannot be cleared, so a new one is made instead. The named simulator itself is never cleared.
    */
-  async #bootSimulator(s: AppleDriver, name: string, opts: {wipe?: boolean; headless?: boolean; slim?: boolean; twin?: boolean}) {
+  async #bootSimulator(s: AppleDriver, name: string, opts: {wipe?: boolean; headless?: boolean; slim?: boolean; twin?: boolean; clearTwin?: boolean}) {
     const sims = await s.simulators();
     const want = pickSimulator(sims, name);
     if (!want) return {...(await s.boot(name, opts)), platform: 'apple'};
@@ -1172,13 +1176,17 @@ export class Engine {
       const h = this.#leases.holderOf('apple', want.udid);
       why = opts.twin ? `a twin of ${want.name} asked for (${TWIN_HOW})` : h ? `${want.name} is held by ${describeHolder(h.lease)}` : `${want.name} runs without a lease (another tool or an older pitbox may drive it): left alone`;
       const twins = sims.filter(x => x.udid !== want.udid && x.deviceType === want.deviceType && x.runtime === want.runtime && !isTemplate(x.udid));
-      order.push(...twins.filter(owned), ...twins.filter(idle));
+      order.push(...twins.filter(owned), ...twins.filter(x => idle(x) && (!opts.clearTwin || isCreated(x.udid))));
     }
     let pick: Simulator | undefined;
+    // A twin pitbox made, taken again from nobody: what an earlier run left on it is cleared when asked.
+    let again = false;
     for (const x of order) {
+      const fromNobody = x.udid !== want.udid && !owned(x) && isCreated(x.udid);
       try {
         this.#leases.claim('apple', x.udid, {name: x.name, booted: x.state !== 'Booted'});
         pick = x;
+        again = fromNobody;
         break;
       } catch {
         // taken a moment ago by another session: the next one
@@ -1213,6 +1221,7 @@ export class Engine {
       // The boot pitbox made, on the lease: only while the simulator still runs it may a release or the reaper shut
       // it down (not one booted again later by hand or by Xcode on the same udid).
       if (!r.already && this.#leases.holderOf('apple', pick.udid)?.lease.booted) await this.#markAppleBoot(pick.udid);
+      const cleared = again && opts.clearTwin ? await this.#clearTwin(s, pick) : undefined;
       // The UI runner takes 15–20 s to start (xcodebuild test-without-building): started now, it is up by the time
       // the agent has installed and opened its app, instead of holding up the first action. A failure here is
       // said by that action, which starts it again. Only on this Mac's own simulators: a stand-in driver (a test's)
@@ -1222,6 +1231,7 @@ export class Engine {
         ...r,
         platform: 'apple',
         ...(why ? {instead: `${why}; ${created ? (cloned ? 'cloned a warm template as' : 'created') : 'took'} ${pick.name} instead`} : {}),
+        ...(cleared ? {cleared} : {}),
         ...(warning ? {warning} : {}),
       };
     } catch (e) {
@@ -1232,6 +1242,21 @@ export class Engine {
       throw e;
     } finally {
       this.#booting.delete(pick.udid);
+    }
+  }
+
+  /**
+   * Clears a twin this boot took again (`clearTwin`): its apps and keychain (AppleDriver.clearApps). One that cannot be
+   * cleared is shut down and given back, and the boot fails: a caller that asked for a clean twin never gets one
+   * holding an earlier run's sign-in.
+   */
+  async #clearTwin(s: AppleDriver, pick: Simulator): Promise<string> {
+    try {
+      const {apps} = await s.clearApps(pick.udid);
+      return `${apps.length ? `${apps.join(', ')} taken off with their data and privacy grants` : 'no app on it'}; keychain reset`;
+    } catch (e) {
+      await s.shutdown(pick.udid).catch(() => undefined);
+      throw new Error(`${pick.name} could not be cleared: ${(e as Error).message.split('\n')[0]} — shut down and given back; boot again`);
     }
   }
 
@@ -2839,7 +2864,9 @@ export class Engine {
       const s = this.apple;
       // Without an Android SDK an unknown name is a simulator's, so the answer lists the simulators there are.
       if (s && !(a?.avds().some(x => x.name === name)) && (!a || pickSimulator(await s.simulators(), name))) {
-        if (this.#isLocalApple(s)) return this.#bootSimulator(s, name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), slim: bool(p, 'slim'), twin});
+        // A twin taken again cleared first: asked for this boot (`--clear-twin`, `clearTwin=true`), else the config's.
+        const clearTwin = bool(p, 'clearTwin') ?? this.config.devices?.clearTwin === true;
+        if (this.#isLocalApple(s)) return this.#bootSimulator(s, name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), slim: bool(p, 'slim'), twin, clearTwin});
         const r = await s.boot(name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless')});
         return {...r, platform: 'apple'};
       }

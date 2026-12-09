@@ -838,6 +838,35 @@ describe('simulator install and uninstall', () => {
     expect(formatResult('uninstall', {udid: 'AAA', uninstalled: 'com.example.app'})).toBe('uninstalled com.example.app from AAA');
     expect(formatResult('uninstall', {udid: 'AAA', uninstalled: 'com.example.app', absent: true})).toBe('com.example.app was not installed on AAA');
   });
+
+  it("clears a twin: each app's privacy grants reset and the app taken off, pitbox's runner kept, then the keychain reset", async () => {
+    const calls: string[][] = [];
+    const installed = new Set(['com.example.app', 'com.example.other', 'dev.pitbox.runner.xctrunner']);
+    const d = Object.assign(Object.create(AppleDriver.prototype) as AppleDriver, {
+      packages: async () => [...installed].sort(),
+      appBundle: async (_udid: string, id: string) => (installed.has(id) ? `/x/${id}.app` : undefined),
+      simctl: async (args: string[]) => {
+        calls.push(args);
+        if (args[0] === 'uninstall') installed.delete(args[2]!);
+        return ok;
+      },
+    });
+    expect(await d.clearApps('AAA')).toEqual({apps: ['com.example.app', 'com.example.other']});
+    expect(calls).toEqual([
+      ['privacy', 'AAA', 'reset', 'all', 'com.example.app'],
+      ['uninstall', 'AAA', 'com.example.app'],
+      ['privacy', 'AAA', 'reset', 'all', 'com.example.other'],
+      ['uninstall', 'AAA', 'com.example.other'],
+      ['keychain', 'AAA', 'reset'],
+    ]);
+    expect([...installed]).toEqual(['dev.pitbox.runner.xctrunner']);
+    expect(formatResult('boot', {name: 'iPhone 17 (pitbox 2)', udid: 'AAA', ms: 2000, cleared: 'com.example.app taken off with their data and privacy grants; keychain reset'})).toMatch(/\ncleared: com\.example\.app taken off/);
+  });
+
+  it('never clears a physical device', async () => {
+    const d = Object.create(AppleDriver.prototype) as AppleDriver;
+    await expect(d.clearApps('00008110-001A2B3C4D5E6F70')).rejects.toThrow(/a physical device is never cleared/);
+  });
 });
 
 describe('unified log levels', () => {

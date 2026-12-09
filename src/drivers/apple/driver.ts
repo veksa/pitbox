@@ -714,6 +714,27 @@ export class AppleDriver {
     return {wasInstalled};
   }
 
+  /**
+   * A booted simulator brought back to no app's state, for a twin taken again: every app installed on it taken off
+   * with what an uninstall drops (its data container, its app group containers, its StoreKit test transactions), its
+   * privacy grants reset first (an uninstall keeps them), then the keychain reset (an uninstall keeps that too, and an
+   * app installed again finds its sign-in there). pitbox's own runner (`dev.pitbox.*`) stays. Answers the apps taken off.
+   */
+  async clearApps(udid: string): Promise<{apps: string[]}> {
+    if (physicalUdid(udid)) throw new AppleError('a physical device is never cleared', 'clear a simulator twin instead');
+    const step = async (args: string[], what: string) => {
+      const r = await this.simctl(args, {timeoutMs: 60_000});
+      if (r.code !== 0) throw new AppleError(`${what} failed: ${failureText(r)}`);
+    };
+    const apps = (await this.packages(udid)).filter(id => !id.startsWith('dev.pitbox.'));
+    for (const id of apps) {
+      await step(['privacy', udid, 'reset', 'all', id], `privacy reset of ${id}`);
+      await this.uninstall(udid, id);
+    }
+    await step(['keychain', udid, 'reset'], 'keychain reset');
+    return {apps};
+  }
+
   /** The app's data container on this Mac (its Documents, Library, tmp); throws when the app is not installed. */
   dataContainer(udid: string, bundleId: string): Promise<string> {
     if (physicalUdid(udid)) throw new AppleError('an app\'s data container on a device is not on this Mac', 'use a simulator to read the app\'s files');

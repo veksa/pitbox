@@ -80,6 +80,14 @@ class FakeApple {
     this.deleted.push(udid);
   };
   stop = async (udid: string) => void this.stopped.push(udid);
+  /** The simulators cleared (`clearApps`), in order; a udid in `clearFails` fails its clear. */
+  clearedApps: string[] = [];
+  clearFails = new Set<string>();
+  clearApps = async (udid: string) => {
+    if (this.clearFails.has(udid)) throw new Error('keychain reset failed: simctl exited 1');
+    this.clearedApps.push(udid);
+    return {apps: ['com.example.app']};
+  };
   packages = async () => ['com.example.app'];
   screenshot = async (_udid: string, file: string) => ({file});
   /** What the app-data copies of named states did, as `save|restore <udid> <name>`. */
@@ -338,6 +346,70 @@ describe('simulators', () => {
     expect(await a.methods.boot({avd: 'iPhone 17', twin: true})).toMatchObject({udid: 'NEW2', already: true});
     expect(await a.methods.release({})).toMatchObject({released: 'iPhone 17 (pitbox 2)', gone: true});
     expect(apple.deleted).toEqual(['NEW2']);
+  });
+
+  describe('clearing a twin taken again', () => {
+    // A shut-down twin pitbox created for another session (or an earlier run), held by nobody: what that run left is on it.
+    const leftTwin = (extra: Partial<Sim>[] = []) => {
+      const apple = new FakeApple([{}, {name: 'iPhone 17 (pitbox 2)'}, ...extra]);
+      recordCreated('U2', 'iPhone 17 (pitbox 2)', {owner: '/elsewhere'});
+      return apple;
+    };
+
+    it('clears a twin pitbox created and takes again, and says so', async () => {
+      const apple = leftTwin();
+      const a = await session('alice', {apple});
+      const r = (await a.methods.boot({avd: 'iPhone 17', twin: true, clearTwin: true})) as {udid: string; instead: string; cleared: string};
+      expect(r.udid).toBe('U2');
+      expect(r.instead).toMatch(/took iPhone 17 \(pitbox 2\) instead/);
+      expect(r.cleared).toBe('com.example.app taken off with their data and privacy grants; keychain reset');
+      expect(apple.clearedApps).toEqual(['U2']);
+    });
+
+    it('leaves a twin taken again as it is unless asked', async () => {
+      const apple = leftTwin();
+      const a = await session('alice', {apple});
+      expect(await a.methods.boot({avd: 'iPhone 17', twin: true})).not.toHaveProperty('cleared');
+      expect(apple.clearedApps).toEqual([]);
+    });
+
+    it('takes devices.clearTwin from the config, and a boot that says clearTwin=false wins', async () => {
+      const apple = leftTwin();
+      const a = await session('alice', {apple}, {devices: {twin: 'always', clearTwin: true}});
+      expect(await a.methods.boot({avd: 'iPhone 17'})).toMatchObject({udid: 'U2', cleared: expect.any(String)});
+      await a.methods.release({});
+      expect(await a.methods.boot({avd: 'iPhone 17', clearTwin: false})).not.toHaveProperty('cleared');
+      expect(apple.clearedApps).toEqual(['U2']);
+    });
+
+    it('never clears the named device, a new twin, or a twin the session already holds', async () => {
+      const apple = new FakeApple([{}]);
+      const a = await session('alice', {apple});
+      expect(await a.methods.boot({avd: 'iPhone 17', clearTwin: true})).toMatchObject({udid: 'U1'});
+      await a.methods.release({});
+      expect(await a.methods.boot({avd: 'iPhone 17', twin: true, clearTwin: true})).toMatchObject({udid: 'NEW2'});
+      expect(await a.methods.boot({avd: 'iPhone 17', twin: true, clearTwin: true})).toMatchObject({udid: 'NEW2', already: true});
+      expect(apple.clearedApps).toEqual([]);
+    });
+
+    it('takes no shut-down simulator pitbox did not create as a twin to clear: makes a new one', async () => {
+      // U2: someone's own simulator of the same model, not pitbox's to clear.
+      const apple = new FakeApple([{}, {name: 'My iPhone 17'}]);
+      const a = await session('alice', {apple});
+      expect(await a.methods.boot({avd: 'iPhone 17', twin: true, clearTwin: true})).toMatchObject({udid: 'NEW3'});
+      expect(apple.clearedApps).toEqual([]);
+      expect(apple.sims.find(s => s.udid === 'U2')?.state).toBe('Shutdown');
+    });
+
+    it('shuts down and gives back a twin it cannot clear, and fails the boot', async () => {
+      const apple = leftTwin();
+      apple.clearFails.add('U2');
+      const a = await session('alice', {apple});
+      await expect(a.methods.boot({avd: 'iPhone 17', twin: true, clearTwin: true})).rejects.toThrow(/iPhone 17 \(pitbox 2\) could not be cleared: keychain reset failed.*shut down and given back/);
+      expect(apple.sims.find(s => s.udid === 'U2')?.state).toBe('Shutdown');
+      expect(readLease('apple', 'U2')).toBeUndefined();
+      expect(isCreated('U2')).toBe(true);
+    });
   });
 
   it('makes every boot a twin with devices.twin: always, and boots the simulator itself when a boot says twin=false', async () => {

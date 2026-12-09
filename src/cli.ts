@@ -28,7 +28,7 @@ stand                           (also as the MCP tool names it: stand up, stand 
 
 android
   devices [clean [--all]]       online devices with who holds each, idle AVDs and simulators · clean deletes the shut-down simulators and AVDs pitbox created for this project's sessions (--all: also those an older pitbox recorded without a project)
-  boot [<avd or simulator name>] [--wipe] [--headless] [--audio] [--camera c] [--stock] [--twin]   leased to this session; a device another session holds is not touched: a free one of the same model, or a new instance, is booted instead · --twin: a twin (<name> (pitbox N), <avd>_pitbox_N) even when the device is free, never the device itself (also PITBOX_TWIN=always, devices.twin: 'always') · --audio: an emulator with audio on (default -no-audio), for mic · --camera emulated|virtualscene|none|webcam0|image:<file>|video:<file>: its back camera · --stock: no slimming (what pitbox disabled comes back; default slim: android.slim, apple.slim)
+  boot [<avd or simulator name>] [--wipe] [--headless] [--audio] [--camera c] [--stock] [--twin] [--clear-twin]   leased to this session; a device another session holds is not touched: a free one of the same model, or a new instance, is booted instead · --twin: a twin (<name> (pitbox N), <avd>_pitbox_N) even when the device is free, never the device itself (also PITBOX_TWIN=always, devices.twin: 'always') · --clear-twin: a twin pitbox created and takes again (shut down, held by nobody) is cleared first: its apps off with their data, the keychain reset (iOS; also devices.clearTwin) · --audio: an emulator with audio on (default -no-audio), for mic · --camera emulated|virtualscene|none|webcam0|image:<file>|video:<file>: its back camera · --stock: no slimming (what pitbox disabled comes back; default slim: android.slim, apple.slim)
   shutdown [--device d] [--force]   only a device this session holds; --force shuts down another's and names its holder
   device lease [--device d] [--purpose text] · device release [--device d] [--keep]   hold a device for this session · give it back (one pitbox booted shuts down unless --keep)
   install <apk|app> [--replace] --replace uninstalls an app signed with another key first
@@ -142,7 +142,7 @@ export const parseArgs = (argv: string[]): Args => {
     } else if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=', 2) as [string, string | undefined];
       if (v !== undefined) set(k, v);
-      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'twin', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon', 'interactive'].includes(k)) set(k, argv[++i]!);
+      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'twin', 'clear-twin', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon', 'interactive'].includes(k)) set(k, argv[++i]!);
       else flags[k] = true;
     } else {
       positional.push(a);
@@ -208,7 +208,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
     case 'devices':
       return rest[0] === 'clean' ? {method: 'cleanDevices', params: {all: flags.all}} : {method: 'devices', params: {}};
     case 'boot':
-      return {method: 'boot', params: {avd: rest[0], wipe: flags.wipe, headless: flags.headless, audio: flags.audio, camera: flags.camera, ...(flags.stock ? {slim: false} : flags.slim ? {slim: true} : {}), ...twinParam(flags)}};
+      return {method: 'boot', params: {avd: rest[0], wipe: flags.wipe, headless: flags.headless, audio: flags.audio, camera: flags.camera, ...(flags.stock ? {slim: false} : flags.slim ? {slim: true} : {}), ...twinParam(flags), ...(flags['clear-twin'] ? {clearTwin: true} : {})}};
     case 'shutdown':
       return {method: 'shutdown', params: {...common, force: flags.force}};
     case 'device': {
