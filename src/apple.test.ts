@@ -555,6 +555,13 @@ describe.skipIf(process.platform !== 'darwin')('apple driver: reduce motion', ()
     await expect(d.settings('SIM-1', {animations: false})).rejects.toThrow(/reduceMotion=true/);
   });
 
+  it('says a privacy change ends the app, which iOS does without a word', async () => {
+    const calls: string[][] = [];
+    const d = Object.assign(new AppleDriver(), {simctl: async (args: string[]) => (calls.push(args), ok())});
+    expect(await d.settings('SIM-1', {grant: {service: 'microphone', bundleId: 'com.example.app'}})).toEqual(['granted microphone (iOS ends the app if it runs: change it before open, or open again)']);
+    expect(calls).toEqual([['privacy', 'SIM-1', 'grant', 'microphone', 'com.example.app']]);
+  });
+
   it('fails a write simctl refused, rather than saying it is on', async () => {
     const d = Object.assign(new AppleDriver(), {simctl: async () => ({stdout: '', stderr: 'Unable to lookup in current state: Shutdown', code: 149, timedOut: false, ms: 0})});
     await expect(d.settings('SIM-1', {reduceMotion: true})).rejects.toThrow(/reduce motion failed/);

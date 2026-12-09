@@ -218,7 +218,8 @@ pitbox audio status
 
 `settings` takes short names: `mic`, `camera`, `photos` (images and videos on Android 13 and later, storage before),
 `notifications`, `location`, or a full Android permission. `reset` makes the app ask again (Android clears the user's
-choice flags; iOS `simctl privacy reset`).
+choice flags; iOS `simctl privacy reset`). On an iOS simulator any change of a permission ends the app if it runs, as
+iOS does, and the answer says so: in a flow, change it before `open`, or `open` again after.
 
 ```sh
 pitbox settings grant=mic revoke=camera

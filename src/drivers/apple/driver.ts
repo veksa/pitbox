@@ -871,7 +871,8 @@ export class AppleDriver {
     for (const [action, p] of [['grant', s.grant], ['revoke', s.revoke], ['reset', s.reset]] as const) {
       if (!p) continue;
       await this.#ok(['privacy', udid, action, p.service, p.bundleId], `privacy ${action}`);
-      done.push(`${action === 'grant' ? 'granted' : action === 'revoke' ? 'revoked' : 'reset (the app asks again)'} ${p.service}`);
+      // The simulator ends an app whose privacy changes, as iOS does: one that was running is gone without a word.
+      done.push(`${action === 'grant' ? 'granted' : action === 'revoke' ? 'revoked' : 'reset (the app asks again)'} ${p.service} (iOS ends the app if it runs: change it before open, or open again)`);
     }
     return done;
   }
