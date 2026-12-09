@@ -630,6 +630,21 @@ describe('flows', () => {
     expect(r.timing?.steps[0]).toMatchObject({line: 1, step: '6 press? steps at lines 1-6'});
   });
 
+  it('passes an optional press whose target showed and was gone by the tap, alone or in a row', async () => {
+    for (const flow of ['press? text=Send 0.6\nexpect text=Home', 'press? text=Send 0.6\npress? text=Later 0.6\nexpect text=Home']) {
+      const {host, calls} = fakeHost([['Send'], ['Home']]);
+      const ui = await host.ui();
+      // The step before it sent the message: the button is in the snapshot the step saw, and gone when it taps.
+      ui.press = async (sel: string) => {
+        (await host.ui()).snapshot = async () => buildSnapshot(windows, [{p: -1, w: 1, c: 'TextView', b: [0, 0, 500, 80], t: 'Home', f: 'c'}]);
+        throw new Error(`nothing matches "${sel}"`);
+      };
+      const r = await runFlow(host, flow);
+      expect(r).toMatchObject({ok: true});
+      expect(calls).toEqual([]);
+    }
+  });
+
   it('presses a point in a row of optional presses only in its turn, after the steps before it are pressed or out of time', async () => {
     const {host, calls} = fakeHost([['Loading'], ['Home']]);
     const t0 = Date.now();

@@ -344,7 +344,13 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
         if (e instanceof WaitTimeout) return;
         throw e;
       }
-      pressNote(s, await ui.press(selector, 'tap'), notes);
+      try {
+        pressNote(s, await ui.press(selector, 'tap'), notes);
+      } catch (e) {
+        // Shown, then gone by the tap: the sheet left on its own, as one that never came.
+        if (!goneBeforeTap(e)) throw e;
+        notes.push(`line ${s.line}: ${selector} was gone by the tap, passed`);
+      }
       return;
     }
     case 'fill':
@@ -529,6 +535,12 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
 
 const POINT = /^\d+\s*,\s*\d+$/;
 
+/**
+ * An optional target that showed and was gone by the tap (the step before it took it away: a Send button that leaves
+ * once the message goes): not shown after all. A permission request on top is not that, and fails the step.
+ */
+const goneBeforeTap = (e: unknown) => e instanceof Error && e.message.startsWith('nothing matches "') && !e.message.includes('a permission request is on top');
+
 /** A `press?` step's selector and the time it gives its target to show. */
 const optional = (s: Step) => {
   const a = s.args;
@@ -554,13 +566,22 @@ const pressFirstShown = async (host: FlowHost, group: Step[]): Promise<void> => 
     const k = left.findIndex((o, n) => (POINT.test(o.selector.trim()) ? n === 0 : matches(snap, o.selector)));
     if (k >= 0) {
       const o = left[k]!;
+      let pressed = true;
       try {
         await ui.press(o.selector, 'tap');
       } catch (e) {
-        throw Object.assign(e as Error, {step: o.step});
+        if (!goneBeforeTap(e)) throw Object.assign(e as Error, {step: o.step});
+        pressed = false;
       }
-      left = left.slice(k + 1);
-      since = Date.now();
+      if (pressed) {
+        left = left.slice(k + 1);
+        since = Date.now();
+      } else {
+        // Gone by the tap: watched for again, in its seconds.
+        left = left.filter(o => POINT.test(o.selector.trim()) || Date.now() - since < o.ms);
+        if (!left.length) return;
+        await new Promise(r => setTimeout(r, 300));
+      }
     } else {
       // A point does not run out: it is pressed in its turn, as one alone is pressed at once.
       left = left.filter(o => POINT.test(o.selector.trim()) || Date.now() - since < o.ms);
