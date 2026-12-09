@@ -540,7 +540,7 @@ describe('apple driver', () => {
   });
 });
 
-describe('apple driver: reduce motion', () => {
+describe.skipIf(process.platform !== 'darwin')('apple driver: reduce motion', () => {
   const ok = (stdout = '') => ({stdout, stderr: '', code: 0, timedOut: false, ms: 0});
   it('writes Reduce Motion where Settings keeps it, and refuses animations with a pointer to it', async () => {
     const calls: string[][] = [];
