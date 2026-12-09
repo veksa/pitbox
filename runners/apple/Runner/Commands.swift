@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 20
+let runnerVersion = 21
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -180,7 +180,7 @@ final class Commands {
       let point = CGPoint(x: double(req, "x", 0), y: double(req, "y", 0))
       let hold = cmd == "longpress" ? double(req, "hold", 800) / 1000 : 0
       let (target, frontId) = front(req)
-      Quiescence.beforeEvent(target)
+      Quiescence.beforeEvent(target, animations: req["animations"] as? Bool ?? true)
       if Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
       #endif
       let c = coordinate(req)
@@ -778,7 +778,7 @@ final class Commands {
     #if os(iOS)
     // A swipe of a search catches the list still gliding from the one before, as a finger would: waiting for the
     // app first would wait out the glide (about 2 s after a fling).
-    if !(req["gliding"] as? Bool ?? false) { Quiescence.beforeEvent(front(req).0) }
+    if !(req["gliding"] as? Bool ?? false) { Quiescence.beforeEvent(front(req).0, animations: req["animations"] as? Bool ?? true) }
     #endif
     let from = coordinate(req, x: "x1", y: "y1")
     let to = coordinate(req, x: "x2", y: "y2")

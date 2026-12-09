@@ -373,6 +373,19 @@ describe('the apple runner version', () => {
   });
 });
 
+describe('the apple runner before a touch', () => {
+  it('waits for animations only when the host does not say otherwise', () => {
+    // An animation that never ends (a playing video) keeps XCUITest's animation wait from returning: a host whose
+    // app has pitbox's probe says `animations: false`, and the runner waits for the event loop only.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const quiet = fs.readFileSync('runners/apple/Runner/Quiescence.swift', 'utf8');
+    expect(quiet).toMatch(/static func beforeEvent\(_ app: XCUIApplication, animations: Bool = true\)/);
+    expect(quiet).toMatch(/\(process, long, animations, false, true\)/);
+    expect(swift).toMatch(/Quiescence\.beforeEvent\(target, animations: req\["animations"\] as\? Bool \?\? true\)/);
+    expect(swift).toMatch(/Quiescence\.beforeEvent\(front\(req\)\.0, animations: req\["animations"\] as\? Bool \?\? true\)/);
+  });
+});
+
 describe('the apple runner tree', () => {
   it('turns frames into points only through the clamping helper', () => {
     // Int(_:) traps on an infinite or NaN edge, and the system shell reports such frames (lock-screen

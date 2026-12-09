@@ -33,12 +33,15 @@ enum Quiescence {
     #endif
   }
 
-  /// Waits, as XCUITest would before an event, until the app's event loop has idled and its animations are done. A
-  /// control that is still animating in can drop a touch (an item of a context menu that is opening), and a screen
-  /// still being built (a JS reload) takes the focus from a field typed into meanwhile: the tree is already still.
-  static func beforeEvent(_ app: XCUIApplication) {
+  /// Waits, as XCUITest would before an event, until the app's event loop has idled and, with `animations`, its
+  /// animations are done. A control that is still animating in can drop a touch (an item of a context menu that is
+  /// opening), and a screen still being built (a JS reload) takes the focus from a field typed into meanwhile: the
+  /// tree is already still. An animation that never ends (a playing video, a spinner) keeps the animation wait from
+  /// returning until XCUITest gives up, past the host's time for the touch: the host asks for the event loop only
+  /// when the app's probe has already said the target stands still.
+  static func beforeEvent(_ app: XCUIApplication, animations: Bool = true) {
     guard let wait = originalLong, let process = app.perform(NSSelectorFromString("currentProcess"))?.takeUnretainedValue() else { return }
-    unsafeBitCast(wait, to: Long.self)(process, long, true, false, true)
+    unsafeBitCast(wait, to: Long.self)(process, long, animations, false, true)
   }
 
   /// Runs `body` with XCUITest's waits as they were. Typing again after keys were dropped needs them: XCUITest waits

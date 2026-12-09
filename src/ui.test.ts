@@ -3617,6 +3617,39 @@ describe('a runner that settles by comparing trees', () => {
     expect(r.phases?.leftover).toBeGreaterThan(0);
   });
 
+  it('with the probe in the app: the tap asks the runner to wait for the event loop only, as a playing video never lets its animations end', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const runner = navigating(100);
+    const taps: Record<string, unknown>[] = [];
+    const call = runner.call;
+    runner.call = async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === 'tap') taps.push(args);
+      return call(cmd, args);
+    };
+    // Something of the app animates for good (a video): the probe says it is busy, the target stands still.
+    const ui = new DeviceUi(runner as never, {appQuiet: async () => ({idle: false, busy: true})});
+    await ui.snapshot();
+    await ui.press('text=Back');
+    expect(taps.length).toBe(1);
+    expect(taps[0]).toMatchObject({animations: false});
+  });
+
+  it('without an answer from the probe the tap keeps the runner’s wait for animations, which a control animating in needs', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const runner = navigating(100);
+    const taps: Record<string, unknown>[] = [];
+    const call = runner.call;
+    runner.call = async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === 'tap') taps.push(args);
+      return call(cmd, args);
+    };
+    const ui = new DeviceUi(runner as never, {appQuiet: async () => undefined});
+    await ui.snapshot();
+    await ui.press('text=Back');
+    expect(taps.length).toBe(1);
+    expect(taps[0]).not.toHaveProperty('animations');
+  });
+
   it('answers a navigation back with the screen it leads to, not one still holding the screen it left', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const ui = new DeviceUi(navigating(250) as never);

@@ -96,6 +96,13 @@ const STEADY_LOOK_MS = Math.max(FRESH_MS, Math.ceil(STEADY_SPAN_MS / (STEADY_REA
 const READS_KEPT = 12;
 /** Runner commands that only look: any other one is input, after which a screen seen standing still may move. */
 const LOOKS = new Set(['tree', 'idle', 'inflight', 'info', 'screenshot', 'fingerprint', 'frames', 'focus', 'settle', 'node-actions']);
+/**
+ * The calls that touch the screen. Before one the iOS runner waits for the app as XCUITest would, its animations
+ * done too, so a control still animating in does not drop the touch; an app with pitbox's probe has said by then
+ * that the target stands still, and a touch tells the runner to wait for the event loop only: an animation that
+ * never ends (a playing video, a spinner) never lets XCUITest's animation wait return, and the touch timed out.
+ */
+const TOUCHES = new Set(['tap', 'doubletap', 'longpress', 'swipe']);
 
 /** The same lines, each with its node where it was: a screen that has stopped moving. */
 const sameScreen = (a: Snapshot, b: Snapshot) =>
@@ -271,9 +278,18 @@ export class DeviceUi {
    */
   readonly spent: Spent = {phases: {}, calls: {}};
 
+  /** The app's probe's word on whether it is quiet (undefined without one), and whether the app has a probe. */
+  async #appQuiet(quietMs: number, timeoutMs: number) {
+    const app = await this.#hooks.appQuiet?.(quietMs, timeoutMs);
+    this.#probed = app !== undefined;
+    return app;
+  }
+
   async #call<T extends Record<string, unknown> = Record<string, unknown>>(cmd: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
     const t = Date.now();
     if (!LOOKS.has(cmd)) this.#seenStill = undefined;
+    // The app's probe has waited for what ends: the runner waits for the event loop only (TOUCHES).
+    if (this.#probed && TOUCHES.has(cmd)) args = {...args, animations: false};
     try {
       return await this.#runner.call<T>(cmd, args, timeoutMs);
     } finally {
@@ -343,7 +359,7 @@ export class DeviceUi {
    * there), else the runner's. The quiet time is the runner's, between two trees; the app's is at most QUIET_MS.
    */
   async #quiet(quietMs: number, timeoutMs: number): Promise<boolean> {
-    const app = await this.#hooks.appQuiet?.(Math.min(quietMs, QUIET_MS), timeoutMs);
+    const app = await this.#appQuiet(Math.min(quietMs, QUIET_MS), timeoutMs);
     if (app) return app.idle;
     return (await this.#call<{idle: boolean}>('idle', {quiet: quietMs, timeout: timeoutMs}, timeoutMs + 5000)).idle;
   }
@@ -358,7 +374,7 @@ export class DeviceUi {
     let last: Snapshot | undefined;
     for (;;) {
       // The app's probe says when the list stops; without one, two reads of the screen that agree.
-      const app = await this.#hooks.appQuiet?.(QUIET_MS, GLIDE_LOOK_MS);
+      const app = await this.#appQuiet(QUIET_MS, GLIDE_LOOK_MS);
       if (!app) await new Promise(r => setTimeout(r, GLIDE_LOOK_MS));
       const snap = await this.snapshot();
       const slow = !!last && (sameScreen(last, snap) || (scrolledBy(last, snap) ?? Infinity) < GLIDE_SLOW_PX);
@@ -370,7 +386,7 @@ export class DeviceUi {
   async #untilStill(snap: Snapshot): Promise<Snapshot> {
     // The app says when its lists stop gliding; its tree is then read until two reads agree, as it catches up a read
     // after the app stops.
-    const app = await this.#hooks.appQuiet?.(APP_STILL_MS, STILL_MS);
+    const app = await this.#appQuiet(APP_STILL_MS, STILL_MS);
     if (app) {
       snap = await this.snapshot();
       for (let i = 0; i < 3; i++) {
@@ -404,6 +420,8 @@ export class DeviceUi {
    * still. A screen changed outside the runner (a link, a launch) is not that screen any more.
    */
   #seenStill?: {snap: Snapshot; at: number};
+  /** The app answered through pitbox's probe when last asked whether it is quiet. */
+  #probed = false;
 
   #sawStill(snap: Snapshot) {
     this.#seenStill = {snap, at: Date.now()};
@@ -565,7 +583,7 @@ export class DeviceUi {
     let t = t0;
     // The app's own word when it has a probe: still once no animation that ends, no transition and no busy main
     // thread for `quietMs` — the tree read after that is the screen's, with no leftover of the one it left.
-    const app = await this.#hooks.appQuiet?.(quietMs, timeoutMs);
+    const app = await this.#appQuiet(quietMs, timeoutMs);
     const r = app ?? (await this.#call<{idle: boolean}>('idle', {quiet: quietMs, timeout: timeoutMs}, timeoutMs + 5000));
     // Quiet at once: the runner saw no event after the input, so the effect had not begun yet (JS work before a
     // navigation) and the first change seen can be only its first frame. The probe tells it outright: nothing moved.
@@ -1107,7 +1125,7 @@ export class DeviceUi {
     // The app's own word: nothing in it animating, no transition, so nothing moves. Moving a moment: the target is
     // found again in a tree read once it stopped. Still moving after that moment: something of the app animates
     // (a spinner, a shimmer, a looping banner), maybe not the target, which its own frame tells, read again below.
-    const app = await this.#hooks.appQuiet?.(APP_STILL_MS, STEADY_SPAN_MS);
+    const app = await this.#appQuiet(APP_STILL_MS, STEADY_SPAN_MS);
     if (app) {
       if (!app.busy) return {snap, target, moving: false};
       if (app.idle) {
