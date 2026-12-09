@@ -630,6 +630,16 @@ describe('flows', () => {
     expect(r.timing?.steps[0]).toMatchObject({line: 1, step: '6 press? steps at lines 1-6'});
   });
 
+  it('presses a point in a row of optional presses only in its turn, after the steps before it are pressed or out of time', async () => {
+    const {host, calls} = fakeHost([['Loading'], ['Home']]);
+    const t0 = Date.now();
+    const r = await runFlow(host, 'press? text=Allow 0.6\npress? 20,440 0.6\nexpect text=Home');
+    expect(r).toMatchObject({ok: true, steps: 3});
+    expect(calls).toEqual(['press 20,440']);
+    // Not at once, ahead of Allow: after Allow's 0.6 s ran out.
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(550);
+  });
+
   it('sets a value from a tool step under a platform prefix or a retry, for the steps after it', async () => {
     const {host} = fakeHost([['Home']]);
     host.platform = async () => 'android';

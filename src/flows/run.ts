@@ -527,6 +527,8 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
   }
 };
 
+const POINT = /^\d+\s*,\s*\d+$/;
+
 /** A `press?` step's selector and the time it gives its target to show. */
 const optional = (s: Step) => {
   const a = s.args;
@@ -540,6 +542,8 @@ const optional = (s: Step) => {
  * it are passed (their target did not show before it), and the ones after it are watched for again. Each gives its
  * target its seconds from the last press, or from the start, so sheets that never come cost the longest wait
  * among them, not the sum of all: a sign-in's optional steps for both platforms in a row are one wait, not seven.
+ * A point (`20,440`) names no control that shows or not: it is pressed only in its turn, once the steps before it
+ * are pressed or out of time, never ahead of them (a cell of a system picker tapped before the picker is up).
  */
 const pressFirstShown = async (host: FlowHost, group: Step[]): Promise<void> => {
   const ui = await host.ui();
@@ -547,7 +551,7 @@ const pressFirstShown = async (host: FlowHost, group: Step[]): Promise<void> => 
   let snap = await ui.snapshot();
   let since = Date.now();
   while (left.length) {
-    const k = left.findIndex(o => matches(snap, o.selector));
+    const k = left.findIndex((o, n) => (POINT.test(o.selector.trim()) ? n === 0 : matches(snap, o.selector)));
     if (k >= 0) {
       const o = left[k]!;
       try {
@@ -558,7 +562,8 @@ const pressFirstShown = async (host: FlowHost, group: Step[]): Promise<void> => 
       left = left.slice(k + 1);
       since = Date.now();
     } else {
-      left = left.filter(o => Date.now() - since < o.ms);
+      // A point does not run out: it is pressed in its turn, as one alone is pressed at once.
+      left = left.filter(o => POINT.test(o.selector.trim()) || Date.now() - since < o.ms);
       if (!left.length) return;
       await new Promise(r => setTimeout(r, 300));
     }
