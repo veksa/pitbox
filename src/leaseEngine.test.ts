@@ -1021,6 +1021,16 @@ describe('a run on a session that holds several devices', () => {
     expect([...new Set(ui)]).toEqual(['U1', 'emulator-5554']);
   }, 30_000);
 
+  it('sends a settings step\'s network=… to the network method, as the settings tool does', async () => {
+    const {e} = await holder();
+    const calls: string[] = [];
+    e.methods.network = async (p: Record<string, unknown>) => (calls.push(`network ${String(p.profile)}`), {serial: 'x', applied: `network ${String(p.profile)}`});
+    e.methods.settings = async (p: Record<string, unknown>) => (calls.push(`settings ${Object.keys(p).filter(k => k !== 'device').join(',')}`), {applied: ['dark on']});
+    const r = (await e.methods.run({device: 'U1', steps: 'settings network=offline\nsettings network=online dark=true'})) as Run;
+    expect(r.failed?.error).toBeUndefined();
+    expect(calls).toEqual(['network offline', 'network online', 'settings dark']);
+  }, 30_000);
+
   it('keeps the "several devices" error for a run that names no device', async () => {
     const {e} = await holder();
     const r = (await e.methods.run({steps: 'press id=a'})) as Run;

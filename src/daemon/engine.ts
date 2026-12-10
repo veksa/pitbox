@@ -698,7 +698,17 @@ export class Engine {
         return {data: data as PerfData, text: formatResult('perf', data)};
       },
       reshape: async (op, value) => this.methods[op]({device: await at(), value}),
-      settings: async params => ((await this.methods.settings({device: await at(), ...params})) as {applied: string[]}).applied,
+      settings: async params => {
+        // The settings tool sends network=… to the network method (mcp/server.ts); a flow's settings step does the same.
+        const {network, ...rest} = params;
+        const applied: string[] = [];
+        if (network !== undefined) {
+          const r = (await this.methods.network({device: await at(), profile: network})) as {applied: string | string[]};
+          applied.push(...(Array.isArray(r.applied) ? r.applied : [r.applied]));
+        }
+        if (Object.keys(rest).length) applied.push(...((await this.methods.settings({device: await at(), ...rest})) as {applied: string[]}).applied);
+        return applied;
+      },
       capture: async (action, params) => this.methods.capture({device: await at(), action, ...params}) as Promise<Record<string, unknown>>,
       setDevice: async name => {
         const id = await this.#pinDevice(name);
