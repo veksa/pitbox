@@ -562,8 +562,8 @@ const boxArea = (b: Bounds) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1
  * Resolves a selector against a snapshot:
  * `@e12` · `id=submit` · `text=Continue` / `text~=Contin` · `text~=/Order #\d+/` (a regular expression, any case) ·
  * `label=Close` / `label~=…` · `540,1200` · bare words (id, text or label, exact first, then contains). Several
- * matches prefer a node of an alert or a sheet on top (whatever matches behind it cannot be tapped), then interactive
- * nodes, then reading order.
+ * matches prefer a node of an alert or a sheet on top (whatever matches behind it cannot be tapped), then one whose
+ * centre is in sight and nothing is drawn over, then interactive nodes, then reading order.
  *
  * After the base, in the brackets a line shows: states (`[on]`, `[off]`, `[checked]`, `[selected]`, `[focused]`,
  * `[disabled]`, `[enabled]`) and the place among the matches in reading order (`[2]`). Then one relation to another
@@ -718,7 +718,26 @@ const baseHits = (snap: Snapshot, sel: string, whole: string, hint: boolean): {n
     }
     return false;
   };
-  return hits.sort((a, b) => Number(onTop(b.i)) - Number(onTop(a.i)) || Number(interactive(b.n)) - Number(interactive(a.n)));
+  // A match whose centre something is painted over for certain (a page slid over the screen it covers, which an
+  // Android tree still lists with every view, hidden from screen readers or not), or whose centre its list has
+  // scrolled out of sight, cannot take a tap there: one a tap reaches goes first, before an interactive one behind
+  // the page and before the first in reading order half out of the top.
+  const hidden = hits.length > 1 ? new Set(hits.filter(h => outOfReach(snap, h.i)).map(h => h.i)) : new Set<number>();
+  return hits.sort(
+    (a, b) =>
+      Number(onTop(b.i)) - Number(onTop(a.i)) ||
+      Number(hidden.has(a.i)) - Number(hidden.has(b.i)) ||
+      Number(interactive(b.n)) - Number(interactive(a.n)),
+  );
+};
+
+/**
+ * Whether a node's centre is out of a tap's reach: under something drawn over it for certain (not a guess from an
+ * Apple tree's order), or past the edge of its scroller or the screen.
+ */
+const outOfReach = (snap: Snapshot, index: number): boolean => {
+  const at = tapPoint(snap, index);
+  return !!at.coveredBy && !at.guess;
 };
 
 /**

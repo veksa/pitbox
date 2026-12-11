@@ -95,7 +95,8 @@ like `Log in to continue` stay one selector, and a text that ends in brackets (`
 written. A narrowed selector that finds nothing says how many nodes matched its base and which.
 
 When several nodes match, a node of an alert or a sheet on top wins (whatever matches behind it cannot be tapped),
-then interactive ones, then reading order. Prefer `id=`: ids survive copy changes and
+then one whose centre is in sight and nothing is drawn over (not a row of a screen a page has slid over, which an
+Android tree still lists, nor one its list has scrolled half out of the top), then interactive ones, then reading order. Prefer `id=`: ids survive copy changes and
 locales.
 
 ## Steps

@@ -191,6 +191,36 @@ describe('snapshot', () => {
     expect(resolveTarget(alert, 'id=settings-sign-out').index).toBe(1);
   });
 
+  it('prefers a match a tap reaches to an interactive one a page is drawn over', () => {
+    // As an Android tree lists a page slid over the screen it covers: every view of the screen behind is still
+    // there, a row that repeats the page's text among them, and the page's views paint over it (`z`).
+    const w: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}];
+    const paged = buildSnapshot(w, [
+      {p: -1, w: 0, c: 'View', b: [0, 0, 1080, 2400], z: 0},
+      {p: 0, w: 0, c: 'ScrollView', b: [0, 0, 1080, 2400], id: 'home', f: 's', z: 1},
+      {p: 1, w: 0, c: 'ViewGroup', b: [0, 1500, 1080, 1700], id: 'recent-row', d: 'Chat 1, Here is what I found', f: 'c', z: 2},
+      {p: 0, w: 0, c: 'View', b: [0, 0, 1080, 2400], id: 'page', z: 3},
+      {p: 3, w: 0, c: 'TextView', b: [40, 400, 960, 1100], t: 'Here is what I found and what I did next.', z: 4},
+      {p: 3, w: 0, c: 'TextView', b: [40, 1450, 960, 1750], t: 'Here is what I found, again.', z: 5},
+    ]);
+    expect(resolveTarget(paged, 'text~="Here is what I found"').index).toBe(4);
+    // Alone, the row behind is still found (a press then says what covers it).
+    expect(resolveTarget(paged, 'id=recent-row').index).toBe(2);
+  });
+
+  it('prefers a match in sight to the first in reading order, scrolled half out of the top of its list', () => {
+    // An Apple tree: the list's first message runs on above the list's top, under the header, its centre out of sight.
+    const scrolled = buildSnapshot([{type: 'app', title: '', pkg: 'com.example.app'}], [
+      {p: -1, w: 0, c: 'Other', b: [0, 0, 400, 800]},
+      {p: 0, w: 0, c: 'ScrollView', b: [0, 200, 400, 700], id: 'timeline', f: 's'},
+      {p: 1, w: 0, c: 'StaticText', b: [0, 40, 400, 260], t: 'Here is what I found.'},
+      {p: 1, w: 0, c: 'StaticText', b: [0, 400, 400, 600], t: 'Here is what I found, again.'},
+    ]);
+    expect(resolveTarget(scrolled, 'text~="Here is what I found"').index).toBe(3);
+    // The place among the matches stays the reading order's.
+    expect(resolveTarget(scrolled, 'text~="Here is what I found" [1]').index).toBe(2);
+  });
+
   it("prefers the button of React Native's alert, listed after the screen and nested in its scroll views", () => {
     // As an iOS runner reads Alert.alert: the screen stays in the tree, the alert follows it in the same window
     // with its title and its buttons each in a scroll view of their own.
