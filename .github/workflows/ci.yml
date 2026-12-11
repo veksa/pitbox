@@ -42,7 +42,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: npx shallowlint --format github
+      # Through yarn: npx on Windows resolves yarn's bin link from the wrong folder (MODULE_NOT_FOUND).
+      - run: yarn shallowlint --format github
       # The web driver's tests run a real headless browser.
       - run: yarn playwright-core install --with-deps --only-shell chromium
       - run: yarn test
