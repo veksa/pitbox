@@ -1131,7 +1131,10 @@ export class Engine {
     const shutdown = this.config.devices?.shutdownOnRelease === false ? undefined : (h: Held) => this.#shutdownHeld(h);
     // Shut down only a device that still runs the boot pitbox made (an adopted lease's serial may be another
     // emulator's by now, its udid a simulator booted again by hand): judged on the devices running now.
-    const {online, unread} = shutdown ? await this.#listRunning() : {online: [], unread: new Set<string>()};
+    // Only the platforms of a device pitbox booted: a session with none (a web or mocks only stand) waits on no list.
+    const booted = new Set(this.#leases.held().filter(h => h.booted).map(h => h.platform));
+    const skip = new Set((['apple', 'android'] as const).filter(p => !booted.has(p)));
+    const {online, unread} = shutdown && booted.size ? await this.#listRunning(skip) : {online: [], unread: new Set<string>()};
     const still = (l: Lease) => !unread.has(l.platform) && stillBootedByPitbox(l, online.find(d => d.platform === l.platform && d.id === l.device));
     const r = await this.#leases.releaseAll(shutdown, still);
     // A device left running (a physical one always is) keeps its runner's xcodebuild unless the session ends it.
@@ -2014,6 +2017,9 @@ export class Engine {
   async #ensureDeviceForwards(ports: number[]): Promise<{serial: string; ports: number[]; via?: string}[]> {
     const s = this.apple;
     if (!s || !this.#isLocalApple(s)) return [];
+    // A session that holds no Apple device has none to relay to: no simctl or devicectl list, which can take minutes
+    // on a Mac whose simulator service is cold, holds up the forwards (and `up`, queued behind them).
+    if (!this.#leases.held().some(h => h.platform === 'apple')) return [];
     const devices = (await s.booted().catch(() => [])).filter(d => isPhysical(d) && this.#leases.holds('apple', d.udid));
     const applied: {serial: string; ports: number[]; via?: string}[] = [];
     for (const d of devices) {

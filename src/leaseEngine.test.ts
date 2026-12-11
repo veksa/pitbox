@@ -862,6 +862,21 @@ describe('emulators', () => {
   });
 });
 
+describe('a stand that holds no device', () => {
+  it('comes up and goes down without a device list, which on a cold Mac can take minutes', async () => {
+    const apple = new FakeApple([{}]);
+    const listed: string[] = [];
+    // Lists that never answer, as simctl and devicectl while the simulator service starts.
+    apple.simulators = () => (listed.push('simulators'), new Promise(() => undefined));
+    apple.booted = () => (listed.push('booted'), new Promise(() => undefined));
+    const [push, llm] = [await freePort(), await freePort()];
+    const e = await session('erin', {apple}, {mocks: {push: {port: push}, llm: {port: llm}}});
+    await e.methods.up({});
+    expect(await e.methods.down({})).toMatchObject({services: []});
+    expect(listed).toEqual([]);
+  }, 10_000);
+});
+
 describe('a lease whose holder is gone', () => {
   /** A pid that runs nothing: far above any real one. */
   const DEAD_PID = 2 ** 22 - 3;
