@@ -899,7 +899,8 @@ describe('a lease whose holder is gone', () => {
     expect(android.devs).toEqual([]);
   });
 
-  it('counts a pid now running another program as gone (its start time differs)', async () => {
+  // Windows gives no start time of a process (processStart): a lease there is judged by its pid alone.
+  it.skipIf(process.platform === 'win32')('counts a pid now running another program as gone (its start time differs)', async () => {
     const android = new FakeAndroid();
     const a = await session('alice', {android});
     const b = await session('bob', {android});
