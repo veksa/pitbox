@@ -90,7 +90,13 @@ export const androidPermissions = (name: string, sdk = 34): string[] => {
     mic: ['android.permission.RECORD_AUDIO'],
     microphone: ['android.permission.RECORD_AUDIO'],
     camera: ['android.permission.CAMERA'],
-    photos: sdk >= 33 ? ['android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO'] : ['android.permission.READ_EXTERNAL_STORAGE'],
+    // From 34 the selected photos' access is a permission of its own: left granted, the app still sees a limited library.
+    photos:
+      sdk >= 34
+        ? ['android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED']
+        : sdk >= 33
+          ? ['android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO']
+          : ['android.permission.READ_EXTERNAL_STORAGE'],
     media: sdk >= 33 ? ['android.permission.READ_MEDIA_AUDIO'] : ['android.permission.READ_EXTERNAL_STORAGE'],
     notifications: ['android.permission.POST_NOTIFICATIONS'],
     location: ['android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION'],

@@ -1146,19 +1146,27 @@ export class AndroidDriver {
       done.push(`app locale ${s.locale.locales}`);
     }
     const perms = (p: string | string[]) => (Array.isArray(p) ? p : [p]);
+    // `photos` names the selected photos' permission too (API 34 on): an app that does not declare it reads all or nothing, so it is skipped there.
+    const pm = async (command: string, p: string) => {
+      try {
+        await this.#pm(serial, command);
+      } catch (e) {
+        if (!(p === 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED' && e instanceof AndroidError && /has not requested|Unknown permission/i.test(e.message))) throw e;
+      }
+    };
     if (s.grant) {
-      for (const p of perms(s.grant.permission)) await this.#pm(serial, `pm grant ${s.grant.pkg} ${p}`);
+      for (const p of perms(s.grant.permission)) await pm(`pm grant ${s.grant.pkg} ${p}`, p);
       done.push(`granted ${perms(s.grant.permission).join(', ')}`);
     }
     if (s.revoke) {
-      for (const p of perms(s.revoke.permission)) await this.#pm(serial, `pm revoke ${s.revoke.pkg} ${p}`);
+      for (const p of perms(s.revoke.permission)) await pm(`pm revoke ${s.revoke.pkg} ${p}`, p);
       done.push(`revoked ${perms(s.revoke.permission).join(', ')}`);
     }
     if (s.reset) {
       // Back to never asked: revoked, and the user-set and user-fixed flags gone, so the app's next request prompts.
       for (const p of perms(s.reset.permission)) {
-        await this.#pm(serial, `pm revoke ${s.reset.pkg} ${p}`);
-        await this.#pm(serial, `pm clear-permission-flags ${s.reset.pkg} ${p} user-set user-fixed`);
+        await pm(`pm revoke ${s.reset.pkg} ${p}`, p);
+        await pm(`pm clear-permission-flags ${s.reset.pkg} ${p} user-set user-fixed`, p);
       }
       done.push(`reset ${perms(s.reset.permission).join(', ')} (the app asks again)`);
     }

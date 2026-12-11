@@ -203,7 +203,8 @@ describe('ffmpeg arguments', () => {
 describe('media commands', () => {
   it('maps short permission names per platform; the simulator has no camera to grant', () => {
     expect(androidPermissions('mic')).toEqual(['android.permission.RECORD_AUDIO']);
-    expect(androidPermissions('photos', 34)).toEqual(['android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO']);
+    expect(androidPermissions('photos', 34)).toEqual(['android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED']);
+    expect(androidPermissions('photos', 33)).toEqual(['android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO']);
     expect(androidPermissions('photos', 30)).toEqual(['android.permission.READ_EXTERNAL_STORAGE']);
     expect(androidPermissions('android.permission.CAMERA')).toEqual(['android.permission.CAMERA']);
     expect(androidPermissions('record_audio')).toEqual(['android.permission.RECORD_AUDIO']);
