@@ -235,9 +235,15 @@ describe('probes', () => {
   });
 
   it('reads the compose stack a start command brings up', () => {
-    expect(composeTarget('docker compose up -d --wait', '/p')).toEqual({cwd: '/p', args: [], services: []});
-    expect(composeTarget('docker compose -f a.yml -p x up -d --wait-timeout 60 db cache && docker exec x_db true', '/p')).toEqual({cwd: '/p', args: ['-f', 'a.yml', '-p', 'x'], services: ['db', 'cache']});
-    expect(composeTarget('(docker-compose up -d db) && echo ok', '/p')).toEqual({cwd: '/p', args: [], services: ['db']});
+    expect(composeTarget('docker compose up -d --wait', '/p')).toEqual({cwd: '/p', args: [], services: [], detach: true});
+    expect(composeTarget('docker compose -f a.yml -p x up -d --wait-timeout 60 db cache && docker exec x_db true', '/p')).toEqual({cwd: '/p', args: ['-f', 'a.yml', '-p', 'x'], services: ['db', 'cache'], detach: true});
+    expect(composeTarget('(docker-compose up -d db) && echo ok', '/p')).toEqual({cwd: '/p', args: [], services: ['db'], detach: true});
+    // Attached to its containers unless -d (alone or among short flags), --detach or --wait says otherwise.
+    expect(composeTarget('docker compose up', '/p')?.detach).toBe(false);
+    expect(composeTarget('docker compose up --wait-timeout 60 db', '/p')?.detach).toBe(false);
+    expect(composeTarget('docker compose up -Vd db', '/p')).toMatchObject({detach: true, services: ['db']});
+    expect(composeTarget('docker compose up --detach', '/p')?.detach).toBe(true);
+    expect(composeTarget('docker compose up --wait', '/p')?.detach).toBe(true);
     expect(composeTarget('docker compose ps && yarn start', '/p')).toBeUndefined();
     expect(composeTarget('yarn start', '/p')).toBeUndefined();
     expect(composeTarget(undefined, '/p')).toBeUndefined();

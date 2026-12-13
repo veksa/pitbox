@@ -25,7 +25,13 @@ export type StackVerdict = {
 };
 
 /** How a stack is reached: the folder and the global `docker compose` options a start command uses. */
-export type ComposeTarget = {cwd: string; args: string[]; services: string[]};
+export type ComposeTarget = {
+  cwd: string;
+  args: string[];
+  services: string[];
+  /** The `up` returns once the containers run (`-d`, `--detach`, `--wait`), instead of staying attached to them. */
+  detach?: boolean;
+};
 
 const KEEP_UP = new Set(['always', 'unless-stopped']);
 
@@ -215,11 +221,14 @@ export const composeTarget = (start: string | undefined, cwd: string): ComposeTa
     }
     if (w[j] !== 'up') continue;
     const services: string[] = [];
+    let detach = false;
     for (j++; j < w.length && !SEPARATORS.has(w[j]!) && w[j] !== ')' && w[j] !== '('; j++) {
-      if (UP_VALUE.has(w[j]!)) j++;
-      else if (!w[j]!.startsWith('-')) services.push(w[j]!);
+      const word = w[j]!;
+      if (UP_VALUE.has(word)) j++;
+      else if (word === '--detach' || word === '--wait' || word.startsWith('--wait=') || /^-[a-zA-Z]*d[a-zA-Z]*$/.test(word)) detach = true;
+      else if (!word.startsWith('-')) services.push(word);
     }
-    return {cwd, args, services};
+    return {cwd, args, services, detach};
   }
   return undefined;
 };

@@ -389,6 +389,11 @@ export class ServiceManager {
     if (!svc.start) {
       return this.#set(name, {status: 'failed', detail: `not answering (${svc.health ?? 'no probe'}) and no start command`});
     }
+    // A `docker compose up` attached to its containers stops every one of them when it is ended — those it found running
+    // too: pitbox cannot end it and stop only what it started, so it does not run one.
+    if (target && !target.detach) {
+      return this.#set(name, {status: 'failed', detail: 'its start runs `docker compose up` in the foreground, which stops every container it attached to when it is ended, those it found running too: add -d (or --wait) to it'});
+    }
 
     const logFile = this.logFile(name);
     rotateLog(logFile);
@@ -550,8 +555,11 @@ export class ServiceManager {
       const forced = !!ask.force && names.includes(name);
       if (target && known && claim !== 'whole' && !forced) {
         // pitbox started only part of this stack, or cannot show what it started: it stops what it can show, never
-        // the containers that ran before its stand came up. A start command still running is ended first.
-        if (known.pid !== undefined && startedThen(known.pid, known.startedAt) && (await liveTree(known.pid, known.startedAt ?? 0)).length) await killTreeAndWait(known.pid, 8000, known.startedAt ?? 0);
+        // the containers that ran before its stand came up. A start command still running is ended first — unless its
+        // `docker compose up` is attached to the containers (an older pitbox ran one): ending it stops all of them.
+        const running = known.pid !== undefined && startedThen(known.pid, known.startedAt) && (await liveTree(known.pid, known.startedAt ?? 0)).length > 0;
+        if (running && target.detach) await killTreeAndWait(known.pid!, 8000, known.startedAt ?? 0);
+        const attached = running && !target.detach ? `; its \`docker compose up\` (pid ${known.pid}) runs attached to the containers and is left alone: ending it stops them all` : '';
         const own = known.own ?? [];
         const r = own.length ? await stopServices(target, own) : undefined;
         const left = known.kept === undefined ? 'the rest' : known.kept.join(', ');
@@ -562,7 +570,7 @@ export class ServiceManager {
               ? `stopped ${own.join(', ')}; left ${left} running (running before stand up)`
               : `left ${left} running (running before stand up)`;
         if (r && r.code !== 0) detail += `; stop exited ${r.code}: ${r.stderr.trim().split('\n').pop() ?? ''}`;
-        detail += gone;
+        detail += attached + gone;
         if (names.includes(name)) detail += `; ${FORCE_HINT}`;
         this.#by.delete(name);
         const patch = {status: claim === 'unknown' || !own.length ? ('external' as const) : ('stopped' as const), pid: undefined, detached: false, own: undefined, kept: undefined, startedAt: undefined, detail};

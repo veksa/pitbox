@@ -387,6 +387,31 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     expect(read().calls).toEqual([]);
   }, 30_000);
 
+  it('refuses to run a `docker compose up` that stays attached to its containers, and says to add -d', async () => {
+    const root = path.join(dir, 'compose-13');
+    fs.mkdirSync(root, {recursive: true});
+    const file = path.join(root, 'docker.json');
+    fs.writeFileSync(file, JSON.stringify({name: 'shop', services: {postgres: long}, containers: {postgres: {state: 'exited'}}, calls: []}));
+    process.env.PITBOX_FAKE_DOCKER = file;
+    const m = new ServiceManager({root, stateDir: path.join(root, '.pitbox')}, {docker: {start: 'docker compose up', stop: 'docker compose stop', health: 'docker:shop_postgres', startTimeout: 5}});
+    const [up] = await m.up();
+    expect(up?.status).toBe('failed');
+    expect(up?.detail).toMatch(/in the foreground.*add -d \(or --wait\)/);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).calls).toEqual([]);
+  }, 30_000);
+
+  it("leaves alone at down an older pitbox's attached `docker compose up` that still runs, stopping nothing it cannot show", async () => {
+    // Stands in for a foreground `docker compose up` an older pitbox started: a process that is still running.
+    const fg = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {stdio: 'ignore'});
+    const {read} = stack(['postgres', 'redis', 'minio'], 14, '', {record: {pid: fg.pid, startedAt: Date.now() - 1000}});
+    const m = new ServiceManager({root: path.join(dir, 'compose-14'), stateDir: path.join(dir, 'compose-14', '.pitbox')}, {docker: {start: 'docker compose up', stop: 'docker compose stop', health: 'docker:shop_postgres'}});
+    const [d] = await m.down();
+    expect(d?.detail).toMatch(/^left running: no record.*runs attached to the containers and is left alone/);
+    expect(fg.exitCode).toBeNull();
+    expect(read().calls).toEqual([]);
+    fg.kill();
+  }, 30_000);
+
   it('fails a start whose command fails after the containers came up', async () => {
     const {m, bootstrapped} = stack([], 4, 'false && ');
     expect((await m.up())[0]).toMatchObject({status: 'failed'});
