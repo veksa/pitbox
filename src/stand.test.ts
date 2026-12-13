@@ -222,7 +222,7 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
   const bin = path.join(dir, 'fake-docker-bin');
   const savedPath = process.env.PATH;
   const long = {restart: 'unless-stopped', healthcheck: {test: ['CMD', 'true']}, ports: [{target: 1}]};
-  const stack = (running: string[], n: number, then = '', o: {health?: (root: string) => string; record?: Record<string, unknown>} = {}) => {
+  const stack = (running: string[], n: number, then = '', o: {health?: (root: string) => string; record?: Record<string, unknown>; startTimeout?: number} = {}) => {
     const root = path.join(dir, `compose-${n}`);
     fs.mkdirSync(root, {recursive: true});
     const file = path.join(root, 'docker.json');
@@ -238,7 +238,7 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     }
     // The way a product declares its compose stack: a start that brings it up and makes a bucket, a probe on one container.
     const m = new ServiceManager({root, stateDir: path.join(root, '.pitbox')}, {
-      docker: {start: `docker compose up -d --wait && ${then}touch ${JSON.stringify(marker)}`, stop: 'docker compose stop', health: o.health?.(root) ?? 'docker:shop_postgres', startTimeout: 20},
+      docker: {start: `docker compose up -d --wait && ${then}touch ${JSON.stringify(marker)}`, stop: 'docker compose stop', health: o.health?.(root) ?? 'docker:shop_postgres', startTimeout: o.startTimeout ?? 20},
     });
     managers.push(m);
     return {m, read, bootstrapped: () => fs.existsSync(marker)};
@@ -290,14 +290,31 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     expect(read().calls).toEqual(['up -d --wait', 'stop']);
   }, 30_000);
 
-  it('leaves running at down the containers that ran before up, when a failing probe made it run the start command', async () => {
-    // The probe (a file the start command makes) fails while every container runs: the whole command runs again.
-    const {m, read, bootstrapped} = stack(['postgres', 'redis', 'minio'], 5, '', {health: root => `cmd:test -f ${JSON.stringify(path.join(root, 'bootstrap-ran'))}`});
-    expect((await m.up())[0]).toMatchObject({status: 'up', own: [], kept: ['postgres', 'redis', 'minio']});
-    expect(bootstrapped()).toBe(true);
-    expect((await m.down())[0]?.detail).toBe('left postgres, redis, minio running (running before stand up)');
-    expect(read().calls).toEqual(['up -d --wait']);
+  it('never runs the start command over a stack that runs, though the probe fails, and leaves it running at down', async () => {
+    // The probe (a file the start command makes) fails while every container runs: running the product's
+    // `docker compose up` again could recreate them.
+    const {m, read, bootstrapped} = stack(['postgres', 'redis', 'minio'], 5, '', {health: root => `cmd:test -f ${JSON.stringify(path.join(root, 'bootstrap-ran'))}`, startTimeout: 1});
+    const [up] = await m.up();
+    expect(up).toMatchObject({status: 'failed'});
+    expect(up?.detail).toMatch(/every container of the stack runs, and this stand did not start them: the start command is not run over them/);
+    expect(bootstrapped()).toBe(false);
+    // Its probe fails, so it reads as not running: nothing is stopped all the same.
+    expect((await m.down())[0]?.detail).toBe('not running');
+    expect(read().calls).toEqual([]);
     expect(Object.values(read().containers).map(c => c.state)).toEqual(['running', 'running', 'running']);
+  }, 30_000);
+
+  it('runs the start command again over a stack it started whole, all of whose containers are its own', async () => {
+    const {m, read} = stack([], 9);
+    await m.up();
+    // One of its containers stopped by hand: the rest are this stand's too, so the whole command runs (a bucket init).
+    const f = process.env.PITBOX_FAKE_DOCKER!;
+    const st = JSON.parse(fs.readFileSync(f, 'utf8'));
+    st.containers.redis.state = 'exited';
+    fs.writeFileSync(f, JSON.stringify(st));
+    expect((await m.up())[0]).toMatchObject({status: 'up'});
+    expect(read().calls).toEqual(['up -d --wait', 'up -d --wait']);
+    await m.down();
   }, 30_000);
 
   it("does not take an earlier daemon's record for its own: a stack running before up stays up at down", async () => {

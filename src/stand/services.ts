@@ -302,14 +302,16 @@ export class ServiceManager {
         if (foreign) return this.#set(name, {status: 'failed', pid: undefined, detail: foreign});
         return this.#set(name, {status: ours ? 'up' : 'external', detail: first.detail});
       }
-      // Part of the stack runs and pitbox did not start it: bring up only what is down and leave the rest as it is.
+      // Part of the stack runs and this stand did not start all of it: the start command is never run over it — it is
+      // the product's own `docker compose up`, which recreates a running container whose config changed. Only what is
+      // down comes up (`--no-recreate`), and the rest stays as it is.
       const whole = ours && known !== undefined && claimOf(known) === 'whole';
-      const partial = target && first.stack?.running.length && first.stack.down.length && (!ours || (known?.own && !whole));
-      if (partial) return this.#upMissing(name, svc, target, first.stack!, ours ? known?.own : undefined);
-      // The start command runs over the whole stack: the services already running (a probe failing on a stack that
-      // runs, a stack someone else brought up) stay theirs. A stack pitbox started whole stays its own.
-      if (target && first.stack)
-        claim = whole ? {own: [...new Set([...(known?.own ?? []), ...first.stack.down])], kept: []} : {own: first.stack.down, kept: first.stack.running};
+      if (target && first.stack?.running.length && !whole) {
+        if (first.stack.down.length) return this.#upMissing(name, svc, target, first.stack, ours ? known?.own : undefined);
+        return this.#runningStack(name, svc, ours);
+      }
+      // The start command runs over a stack none of which runs, or one this stand started whole: all of it is its own.
+      if (target && first.stack) claim = {own: [...new Set([...(whole ? (known?.own ?? []) : []), ...first.stack.down])], kept: []};
     } else if (known?.pid !== undefined && isAlive(known.pid)) {
       return this.#set(name, {status: 'up', detail: 'running (no probe)'});
     }
@@ -399,6 +401,16 @@ export class ServiceManager {
     if (probe && !probe.ok) return {...probe, stack};
     if (stack && !stack.ok) return {ok: false, detail: stack.detail, stack};
     return {ok: true, detail: [probe?.detail, stack?.detail].filter(Boolean).join('; '), stack};
+  }
+
+  /**
+   * A stack every container of which runs while the probe fails, not started whole by this stand: nothing is started
+   * over it. The probe gets a moment (a service inside still starting); then the service is up as it is, or failed.
+   */
+  async #runningStack(name: string, svc: ServiceConfig, ours: boolean): Promise<ServiceState> {
+    const probe = await waitForProbe(async () => (await this.#check(svc))!, Math.min(svc.startTimeout ?? 120, 30) * 1000);
+    if (probe.ok) return this.#set(name, {status: ours ? 'up' : 'external', detail: probe.detail});
+    return this.#set(name, {status: 'failed', detail: `${probe.detail}; every container of the stack runs, and this stand did not start them: the start command is not run over them (it could recreate them)`});
   }
 
   /**
