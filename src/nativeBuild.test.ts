@@ -5,6 +5,7 @@ import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {loadConfigIn} from './config/load.ts';
 import {configSchema} from './config/schema.ts';
 import {Engine} from './daemon/engine.ts';
+import {HERMES_MARKER, recordUnknownHermes, xcodeConfiguration} from './native/hermesPods.ts';
 import {BuildError, STRICT_ENV, buildEnv, buildInputs, buildsDir, ensureBuild, envEntries, fingerprint, gcBuilds, globRe, jsAppInputs, listFiles} from './native/builds.ts';
 
 let root: string;
@@ -490,5 +491,62 @@ describe("the build made in the caller's environment", () => {
     expect(fs.readFileSync(again!.artifact, 'utf8')).toBe('release/x');
     expect(debug!.artifact).toContain(`${path.sep}com.example.app.debug${path.sep}`);
     expect(new Set([release!.fingerprint, again!.fingerprint]).size).toBe(2);
+  });
+});
+
+describe('the Hermes a Debug build of a React Native app links', () => {
+  const marker = path.join('ios', 'Pods', HERMES_MARKER);
+  const pods = (o: {marker?: string; debugTarball?: boolean; engine?: boolean} = {}) => {
+    if (o.engine !== false) write('ios/Pods/hermes-engine/destroot/Library/Frameworks/hermesvm', 'vm');
+    write('ios/Pods/hermes-engine-artifacts/hermes-ios-1.2.3-release.tar.gz', 'r');
+    if (o.debugTarball !== false) write('ios/Pods/hermes-engine-artifacts/hermes-ios-1.2.3-debug.tar.gz', 'd');
+    if (o.marker !== undefined) write(marker, o.marker);
+  };
+  const recorded = () => (fs.existsSync(path.join(root, marker)) ? fs.readFileSync(path.join(root, marker), 'utf8') : undefined);
+
+  it('records Release when the pod has no record and the Debug tarball is there, so the Debug Hermes is extracted again', () => {
+    pods();
+    expect(recordUnknownHermes(root)).toMatch(/was missing.*recorded Release/);
+    expect(recorded()).toBe('Release');
+  });
+
+  it('never touches a record that exists', () => {
+    pods({marker: 'Debug'});
+    expect(recordUnknownHermes(root)).toBeUndefined();
+    expect(recorded()).toBe('Debug');
+  });
+
+  it('does nothing without the hermes-engine pod or without the Debug tarball', () => {
+    expect(recordUnknownHermes(root)).toBeUndefined();
+    pods({engine: false});
+    expect(recordUnknownHermes(root)).toBeUndefined();
+    expect(fs.existsSync(path.join(root, 'ios', 'Pods', 'hermes-engine'))).toBe(false);
+    fs.rmSync(path.join(root, 'ios'), {recursive: true});
+    pods({debugTarball: false});
+    expect(recordUnknownHermes(root)).toBeUndefined();
+    expect(recorded()).toBeUndefined();
+  });
+
+  it("reads the configuration from -configuration, else from the output's folder", () => {
+    expect(xcodeConfiguration({command: 'xcodebuild build -scheme MyApp -configuration Debug -sdk iphonesimulator', output: 'x.app'})).toBe('Debug');
+    expect(xcodeConfiguration({command: "xcodebuild -configuration 'Release' build", output: 'build/Debug-iphonesimulator/MyApp.app'})).toBe('Release');
+    expect(xcodeConfiguration({command: './build-ios.sh', output: 'ios/build/Build/Products/Debug-iphonesimulator/MyApp.app'})).toBe('Debug');
+    expect(xcodeConfiguration({command: './build-ios.sh', output: 'out/MyApp.app'})).toBeUndefined();
+  });
+
+  it('records it before a Debug build runs, says so in the log, and leaves a Release build and the fingerprint alone', async () => {
+    pods();
+    const lines: string[] = [];
+    // The build copies what the record says when it starts into its output.
+    const ios = (configuration: string) => ({command: `mkdir -p out/MyApp.app && (cat '${marker}' 2>/dev/null || echo none) > out/MyApp.app/seen && : -configuration ${configuration}`, output: 'out/MyApp.app'});
+    const before = fingerprint(root, ios('Debug'), jsAppInputs('ios')).hash;
+    const r = await ensureBuild({root, app: 'com.example.app', platform: 'ios', spec: ios('Debug'), inputs: jsAppInputs('ios'), cacheRoot: cache, log: l => lines.push(l)});
+    expect(fs.readFileSync(path.join(r.artifact, 'seen'), 'utf8')).toBe('Release');
+    expect(lines).toEqual([expect.stringMatching(/recorded Release/)]);
+    expect(r.fingerprint).toBe(before);
+    fs.rmSync(path.join(root, marker));
+    const release = await ensureBuild({root, app: 'com.example.app', platform: 'ios', spec: ios('Release'), inputs: jsAppInputs('ios'), cacheRoot: cache, log: l => lines.push(l)});
+    expect(fs.readFileSync(path.join(release.artifact, 'seen'), 'utf8').trim()).toBe('none');
+    expect(lines).toHaveLength(1);
   });
 });

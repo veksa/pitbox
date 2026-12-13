@@ -3076,7 +3076,7 @@ export class Engine {
       const root = this.#loaded.root;
       const app = (platform === 'android' ? config.app?.android : config.app?.apple) ?? path.basename(root);
       const toolchain = platform === 'ios' ? await this.#xcodeVersion() : '';
-      const r = await ensureBuild({root, app, platform, spec, inputs: buildInputs(spec, platform, !!config.devserver), toolchain, ...(callerEnv ? {callerEnv} : {}), ...(config.shell ? {shell: config.shell} : {})});
+      const r = await ensureBuild({root, app, platform, spec, inputs: buildInputs(spec, platform, !!config.devserver), toolchain, log: line => this.#log(line), ...(callerEnv ? {callerEnv} : {}), ...(config.shell ? {shell: config.shell} : {})});
       if (bool(p, 'install') === false) return r;
       // The package the caller's config names (a variant's own id) is the one an install replaces.
       const pkg = callerEnv && platform === 'android' ? config.app?.android : undefined;

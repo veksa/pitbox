@@ -470,6 +470,13 @@ same app, and two sessions on JS-only branches build the same native code twice,
   mb}`). Reusing a build counts as a use. One used in the last 15 minutes never goes — another session may be
   installing it — and a build is dropped by a rename first, so a reader finds it whole or not at all. `devices
   clean` leaves the cache alone; deleting the folder is safe while no build or install runs.
+- **The Debug Hermes.** React Native's `hermes-engine` pod swaps the Hermes in `Pods/hermes-engine` between its
+  Debug and Release builds and records the one in place in `.last_build_configuration`; with no record it assumes
+  the Debug one and keeps whatever is there, so a Pods folder holding the Release Hermes unrecorded fails a Debug
+  build's link (the debugger's symbols are missing). Before an iOS build whose `-configuration` (or output folder)
+  is Debug runs, a missing record is written as `Release` when the Debug tarball is in `Pods/hermes-engine-artifacts`:
+  the pod's build phase then extracts the Debug Hermes again, and the daemon's log says so. A record that exists is
+  never touched, a Release build is left alone, and a build taken from the cache touches nothing.
 
 Measured on the React Native example (Android, warm Gradle daemon), `pitbox build android` from the command line:
 

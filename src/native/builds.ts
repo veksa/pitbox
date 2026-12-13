@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {machineLock} from '../lease/lease.ts';
 import {runShell} from '../util/proc.ts';
+import {recordUnknownHermes, xcodeConfiguration} from './hermesPods.ts';
 
 export type NativePlatform = 'android' | 'ios';
 
@@ -424,7 +425,7 @@ export class BuildError extends Error {}
  * The build of `spec` for its current inputs: from the cache, or built now. Builds of one fingerprint are single
  * flight across processes; native builds of any app take turns on the machine (`native-build` lock).
  */
-export const ensureBuild = async (o: {root: string; app: string; platform: NativePlatform; spec: NativeBuildSpec; inputs: string[]; toolchain?: string; cacheRoot?: string; shell?: string; callerEnv?: Record<string, string | undefined>}): Promise<BuildResult> => {
+export const ensureBuild = async (o: {root: string; app: string; platform: NativePlatform; spec: NativeBuildSpec; inputs: string[]; toolchain?: string; cacheRoot?: string; shell?: string; callerEnv?: Record<string, string | undefined>; log?: (line: string) => void}): Promise<BuildResult> => {
   const t0 = Date.now();
   const env = buildEnv(o.spec, process.env, o.callerEnv);
   const fp = fingerprint(o.root, o.spec, o.inputs, o.toolchain, env);
@@ -455,6 +456,12 @@ export const ensureBuild = async (o: {root: string; app: string; platform: Nativ
         'native-build',
         async () => {
           const waitedMs = Date.now() - tWait;
+          // Only a build that runs, after the fingerprint: a cache hit leaves the Pods alone, and the record is not
+          // an input (Pods are ignored by git; when they are not, the build phase rewrites the record anyway).
+          if (o.platform === 'ios' && xcodeConfiguration(o.spec) === 'Debug') {
+            const said = recordUnknownHermes(o.root);
+            if (said) o.log?.(said);
+          }
           const tb = Date.now();
           const r = await runShell(o.spec.command, {cwd: o.root, env, timeoutMs, ...(o.shell ? {shell: o.shell} : {})});
           const buildMs = Date.now() - tb;
