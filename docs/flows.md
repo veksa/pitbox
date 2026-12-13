@@ -56,6 +56,9 @@ changed nothing on screen is named in the notes of the run: it may have passed t
 - One step per line; blank lines and lines starting with `#` are ignored.
 - Tokens are separated by spaces. Quotes keep spaces together: `fill id=email "a b@example.test"`. A quote
   inside a selector stays part of it: `press text="Get started"`.
+- Steps take words, never CLI options: a token a step does not know (`--mask`, `--timeout=5`) is refused before
+  the run with the file, the line and the word it likely meant (`visual home --mask id=clock` → did you mean
+  `mask id=clock`?), instead of being skipped. Text a step types, fills or looks for may start with `--`.
 - `${name}` anywhere is replaced by a run parameter, or by a value a `copy … as name` or `tool … as name` step set
   earlier in the run (an order number the app shows, a code a tool printed); a name nothing sets before it fails
   before the first step.
@@ -174,7 +177,7 @@ after a request) does not hold the flow up: the next step that needs what it bri
 | `expect sound [min=<s>] [max=<s>] [level=<dBFS>] [freq=<Hz>]` | the last `capture` (audio, or a screen recording with sound) has sound: at least or at most so many seconds of it, at least that loud, its strongest frequency within 3 % |
 | `expect silence` | the last capture has no sound louder than -50 dBFS |
 | `expect said "words"` | the transcript of the last capture (`media.transcribe` in the config) contains the words, case aside |
-| `visual <name> [of <selector>] [mask <selector>]…` | the screen matches the stored baseline `<name>`; the first run stores it. Masked targets (a video, a clock) are blanked on both sides. With `of`, only that node is compared, as a grid of its own: wherever it is now, the rest of the screen free to change, and a size off by over a tenth fails too |
+| `visual <name> [of <selector>] [mask <selector>]…` | the screen matches the stored baseline `<name>`; the first run stores it. Masked targets (a video, a clock) are blanked on both sides; each `mask` takes one selector (`visual home mask id=player mask label="Clock"`), and the CLI's `--mask` form is refused in a flow. With `of`, only that node is compared, as a grid of its own: wherever it is now, the rest of the screen free to change, and a size off by over a tenth fails too |
 | `perf [trace]` | always passes; starts measuring frames, the JS thread, React commits and the JS heap; `trace` adds the platform's trace (Android) |
 | `expect perf <budget>…` | every budget holds over the window since `perf`, like `janky<5 p90<=20ms js<300 commits<=3 rendering<16 heap<2 allocated<20 renders:Row<=40`, and with `perf trace` `slice<16` (the longest slice on the app's main thread). Units: `%` (janky), ms (`s` converts), MB (memory, heap growth, allocated). A metric this device or app cannot measure fails the step. On failure the step shows the broken budgets and the whole perf report |
 | `tool <name> key=value… [contains "text"] [as <name>]` | the project tool exits with 0 (and its output contains the text); with `as`, its output, trimmed, becomes `${name}` for the steps after it |

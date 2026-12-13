@@ -634,11 +634,20 @@ export class Engine {
     }
   }
 
-  #loadFlow(name: string): string {
+  #flowFile(name: string): string {
     const candidates = [name, `${name}.flow`].flatMap(n => [path.resolve(this.#flowsDir(), n), path.resolve(this.#loaded.root, n)]);
     const file = candidates.find(c => fs.existsSync(c) && fs.statSync(c).isFile());
     if (!file) throw new Error(`no flow "${name}" in ${this.#flowsDir()}`);
-    return fs.readFileSync(file, 'utf8');
+    return file;
+  }
+
+  #loadFlow(name: string): string {
+    return fs.readFileSync(this.#flowFile(name), 'utf8');
+  }
+
+  /** A flow's file as a validation error names it: relative to the project. */
+  #flowName(name: string | undefined): string | undefined {
+    return name === undefined ? undefined : path.relative(this.#loaded.root, this.#flowFile(name));
   }
 
   /** JS errors from the apps on the dev server, as crash events. */
@@ -3690,7 +3699,7 @@ export class Engine {
       const device = str(p, 'device');
       const source = str(p, 'steps') ?? this.#loadFlow(req(p, 'flow'));
       const params = Object.fromEntries(Object.entries((p.params as Params) ?? {}).map(([k, v]) => [k, String(v)]));
-      return runFlow(this.#flowHost(device), source, params, 0, num(p, 'from') ?? 0);
+      return runFlow(this.#flowHost(device), source, params, 0, num(p, 'from') ?? 0, str(p, 'steps') === undefined ? this.#flowName(req(p, 'flow')) : undefined);
     },
 
     matrix: async (p: Params) => {
@@ -3725,7 +3734,7 @@ export class Engine {
         // The config's devices, else the one asked for, else the only one online.
         const device = (combo.device as string | undefined) ?? str(p, 'device');
         const id = await apply(device, {fontScale: combo.fontScale as number | undefined, dark: combo.dark as boolean | undefined, locale: combo.locale as string | undefined});
-        const r = await runFlow(this.#flowHost(device ?? id, variant), source, params);
+        const r = await runFlow(this.#flowHost(device ?? id, variant), source, params, 0, 0, str(p, 'steps') === undefined ? this.#flowName(req(p, 'flow')) : undefined);
         results.push({variant, ok: r.ok, ms: r.ms, failed: r.failed ? `line ${r.failed.line}: ${r.failed.error.split('\n')[0]}` : undefined});
       }
       // Back to defaults on every device the matrix touched.

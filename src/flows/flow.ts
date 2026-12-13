@@ -27,6 +27,8 @@
 //   location 52.52,13.405 | location route 52.52,13.405 52.51,13.39 speed=15 | location clear
 //   device Pixel_8               the following steps run on another device (several devices in one flow)
 //   visual home mask id=player   compare with a stored baseline (stored on the first run); `of <sel>` one node
+//
+// A step's tokens are words: a token a step does not know (`--mask`, `--timeout=5`) fails validation, never skipped.
 //   sleep 500 | sleep 500ms | sleep 2s     (a bare number is milliseconds, and under 100 is refused)
 //   screenshot [name] [full]     JPEG for a look, or full-resolution PNG (store screenshots)
 //   run sign-in user=viewer      another flow file
@@ -216,6 +218,56 @@ export const parseSwipe = (args: string[]): SwipeStep => {
   return {spec, ms, hold: held.length ? Number(held[0]!.slice(5)) : 0, ...(b.length ? {within: b.slice(1).join(' ')} : {})};
 };
 
+const VISUAL_USAGE = 'visual <name> [of <selector>] [mask <selector>]…';
+
+/** A `visual` step's parts: the baseline's name, the one node it compares (`of`) and the targets it blanks (`mask`). */
+export type VisualStep = {name: string; of?: string; masks: string[]};
+
+/**
+ * Reads a `visual` step; any token it does not know fails, so a mask written as a CLI option (`--mask label="…"`)
+ * is refused before the run instead of being dropped and leaving the masked region compared pixel by pixel.
+ */
+export const parseVisual = (args: string[]): VisualStep => {
+  const [name = '', ...rest] = args;
+  if (!name || name.startsWith('-') || name === 'mask' || name === 'of') throw new Error(`visual needs a baseline name first: ${VISUAL_USAGE}${name ? `; not "${name}"` : ''}`);
+  const masks: string[] = [];
+  let of: string | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const t = rest[i]!;
+    if (t === 'mask' || t === 'of') {
+      const sel = rest[i + 1];
+      if (sel === undefined || sel === 'mask' || sel === 'of') throw new Error(`visual … ${t} needs a selector, like ${t} label="…": ${VISUAL_USAGE}`);
+      if (t === 'of' && of !== undefined) throw new Error(`visual takes one of <selector>, not two: ${VISUAL_USAGE}`);
+      if (t === 'mask') masks.push(sel);
+      else of = sel;
+      i++;
+      continue;
+    }
+    // `--mask x`, `--mask=x`, `masks x`: the word it most likely meant, with the selector written after it.
+    const word = t.replace(/^-+/, '').replace(/=.*$/s, '');
+    const meant = word.startsWith('mask') ? 'mask' : word === 'of' ? 'of' : undefined;
+    const sel = t.includes('=') && t.startsWith('-') ? t.slice(t.indexOf('=') + 1) : rest[i + 1];
+    const hint = meant ? ` — did you mean \`${meant} ${sel && !/^-|^(mask|of)$/.test(sel) ? sel : 'label="…"'}\`?` : '';
+    throw new Error(`visual: unknown "${t}"${hint} (${VISUAL_USAGE})`);
+  }
+  return {name, masks, ...(of !== undefined ? {of} : {})};
+};
+
+/** The tokens of a step that are free text (typed, filled, looked for), where `--…` is the text and not an option. */
+const freeText = (s: Step): Set<number> => {
+  const from = s.cmd === 'type' || s.cmd === 'retry' ? 0 : s.cmd === 'fill' ? s.args.length - 1 : s.cmd === 'tool' && s.args.includes('contains') ? s.args.indexOf('contains') + 1 : (s.cmd === 'expect' && s.args[0] === 'said') || (s.cmd === 'capture' && s.args[0] === 'check') ? 1 : s.args.length;
+  return new Set(s.args.map((_, i) => i).filter(i => i >= from));
+};
+
+/**
+ * A step's first token written as a CLI option (`--mask`, `--timeout=5`): flow steps take words, never `--options`,
+ * and a step that skipped such a token would run without what it asked for.
+ */
+const optionToken = (s: Step): string | undefined => {
+  const free = freeText(s);
+  return s.args.find((t, i) => !free.has(i) && /^--[A-Za-z]/.test(t));
+};
+
 /**
  * A `sleep` step's milliseconds: `500` and `500ms` are milliseconds, `2s` and `1.5s` seconds. A bare number under
  * 100 is refused — `sleep 2` meant as seconds would pass at once — and so is anything that is not a duration.
@@ -235,6 +287,12 @@ export const validateFlow = (steps: Step[]): string[] => {
   const errors: string[] = [];
   for (const s of steps) {
     const need = (n: number) => s.args.length < n && errors.push(`line ${s.line}: ${s.cmd} needs ${n} argument${n > 1 ? 's' : ''}`);
+    const option = s.cmd === 'visual' ? undefined : optionToken(s);
+    if (option && STEP_COMMANDS.includes(s.cmd)) {
+      const word = option.replace(/^-+/, '').replace(/=.*$/s, '');
+      errors.push(`line ${s.line}: ${s.cmd}: unknown option "${option}" — flow steps take words, not --options (did you mean \`${word} …\`? see docs/flows.md)`);
+      continue;
+    }
     switch (s.cmd) {
       case 'open':
       case 'open!':
@@ -251,7 +309,6 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'touch':
       case 'state':
       case 'device':
-      case 'visual':
       case 'run':
       case 'tool':
       case 'rotary':
@@ -285,6 +342,13 @@ export const validateFlow = (steps: Step[]): string[] => {
         break;
       case 'press?':
         need(1);
+        break;
+      case 'visual':
+        try {
+          parseVisual(s.args);
+        } catch (e) {
+          errors.push(`line ${s.line}: ${(e as Error).message}`);
+        }
         break;
       case 'swipe':
         try {

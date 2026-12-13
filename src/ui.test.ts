@@ -559,6 +559,42 @@ describe('flows', () => {
     ]);
   });
 
+  it('masks what a visual step names and refuses a token it does not know, with the word it meant', async () => {
+    const {host} = fakeHost([['Home']]);
+    const seen: unknown[] = [];
+    const r = await runFlow({...host, visual: async (name, masks, of) => (seen.push({name, masks, of}), {status: 'match'})}, 'visual docked mask label="Talk" mask label="City map"\nvisual card of id=card mask id=clock');
+    expect(r).toMatchObject({ok: true, steps: 2});
+    expect(seen).toEqual([
+      {name: 'docked', masks: ['label="Talk"', 'label="City map"'], of: undefined},
+      {name: 'card', masks: ['id=clock'], of: 'id=card'},
+    ]);
+    // The CLI's --mask in a flow used to be dropped: the baseline stored no masks and the masked region was compared.
+    expect(validateFlow(parseFlow('visual docked --mask label="Talk"\nvisual docked --mask=id=clock\nvisual docked masks id=clock\nvisual docked --update\nvisual docked mask\nvisual --mask id=x\nvisual docked of id=a of id=b\nvisual docked extra'))).toEqual([
+      'line 1: visual: unknown "--mask" — did you mean `mask label="Talk"`? (visual <name> [of <selector>] [mask <selector>]…)',
+      'line 2: visual: unknown "--mask=id=clock" — did you mean `mask id=clock`? (visual <name> [of <selector>] [mask <selector>]…)',
+      'line 3: visual: unknown "masks" — did you mean `mask id=clock`? (visual <name> [of <selector>] [mask <selector>]…)',
+      'line 4: visual: unknown "--update" (visual <name> [of <selector>] [mask <selector>]…)',
+      expect.stringMatching(/^line 5: visual … mask needs a selector, like mask label="…"/),
+      expect.stringMatching(/^line 6: visual needs a baseline name first: .*; not "--mask"$/),
+      expect.stringMatching(/^line 7: visual takes one of <selector>, not two/),
+      expect.stringMatching(/^line 8: visual: unknown "extra"/),
+    ]);
+    // The run refuses it before any step, naming the flow's file.
+    const bad = await runFlow(host, 'expect text=Home\nvisual docked --mask label="Talk"', {}, 0, 0, 'flows/docked.flow');
+    expect(bad).toMatchObject({ok: false, steps: 0, failed: {step: 'validate'}});
+    expect(bad.failed?.error).toMatch(/^flows\/docked\.flow: line 2: visual: unknown "--mask" — did you mean `mask label="Talk"`\?/);
+  });
+
+  it('refuses a --option in any step, but not in text a step types, fills or looks for', () => {
+    expect(validateFlow(parseFlow('wait id=home --timeout=5\npress --force id=ok\nretry 2 expect --soft text=A\nios: open --relaunch'))).toEqual([
+      'line 1: wait: unknown option "--timeout=5" — flow steps take words, not --options (did you mean `timeout …`? see docs/flows.md)',
+      'line 2: press: unknown option "--force" — flow steps take words, not --options (did you mean `force …`? see docs/flows.md)',
+      'line 3: expect: unknown option "--soft" — flow steps take words, not --options (did you mean `soft …`? see docs/flows.md)',
+      'line 4: open: unknown option "--relaunch" — flow steps take words, not --options (did you mean `relaunch …`? see docs/flows.md)',
+    ]);
+    expect(validateFlow(parseFlow('type --help\nfill id=q --verbose\ntool grep contains --x\nexpect said --ok\nretry 2 type --again\nswipe -1,2,3,4'))).toEqual([]);
+  });
+
   it('takes values from the screen and from tools for the steps after them', async () => {
     const {host, calls} = fakeHost([['Order #1234 placed', 'Next', 'Say "hi"'], ['Home']]);
     const r = await runFlow(host, 'copy text~=/Order #(\\d+)/ as order\ncopy text~=Say as said\ntool sql query="${order}" as rows\nfill id=q "${said} ${rows}"\ngoto item id=${order}\npress text=Next');

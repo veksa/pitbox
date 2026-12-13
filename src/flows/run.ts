@@ -4,7 +4,7 @@
 import {WaitTimeout, type DeviceUi, type Spent, type Tally} from '../ui/device.ts';
 import {closest, matches, resolveTarget, type Snapshot} from '../ui/snapshot.ts';
 import {checkBudgets, parseBudget, type PerfData} from './budget.ts';
-import {fillValues, kvArgs, parseFlow, parseSwipe, setsValue, sleepMs, unquote, validateFlow, type Platform, type Step} from './flow.ts';
+import {fillValues, kvArgs, parseFlow, parseSwipe, parseVisual, setsValue, sleepMs, unquote, validateFlow, type Platform, type Step} from './flow.ts';
 import {clipMiddle, seconds as fmtSeconds} from '../util/text.ts';
 
 export type FlowHost = {
@@ -484,13 +484,8 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
     }
     case 'visual': {
       // visual <name> [of <selector>] [mask <selector>]…
-      const masks: string[] = [];
-      let of: string | undefined;
-      for (let i = 1; i < a.length; i++) {
-        if (a[i] === 'mask' && a[i + 1]) masks.push(a[++i]!);
-        else if (a[i] === 'of' && a[i + 1]) of = a[++i]!;
-      }
-      const r = await host.visual(unquote(a[0]!), masks, of);
+      const {name, masks, of} = parseVisual(a);
+      const r = await host.visual(unquote(name), masks, of);
       if (r.status === 'changed') throw new Error(`${of ?? 'screen'} differs from baseline ${a[0]} (score ${r.score}${r.resized ? `; size ${r.resized}` : ''}; regions ${(r.regions ?? []).map(x => `[${x.join(',')}]`).join(' ')}); current: ${r.current}`);
       if (r.status === 'saved') notes.push(`baseline saved: ${a[0]}`);
       return;
@@ -615,7 +610,8 @@ export const suggestFix = (step: Step, error: string, snap: Snapshot): string | 
   return step.text.replace(sel, best.selector);
 };
 
-export const runFlow = async (host: FlowHost, source: string, params: Record<string, string> = {}, depth = 0, from = 0): Promise<FlowResult> => {
+/** `file`: the flow's file, named in what fails validation (an inline flow has none). */
+export const runFlow = async (host: FlowHost, source: string, params: Record<string, string> = {}, depth = 0, from = 0, file?: string): Promise<FlowResult> => {
   const t0 = Date.now();
   const notes: string[] = [];
   const all = parseFlow(source, params);
@@ -623,7 +619,7 @@ export const runFlow = async (host: FlowHost, source: string, params: Record<str
   const steps = from > 0 ? all.filter(s => s.line >= from) : all;
   if (from > 0 && !steps.length) return {ok: false, steps: 0, ms: 0, failed: {line: from, step: 'from', error: `no step at or after line ${from}`}, notes};
   const errors = validateFlow(steps);
-  if (errors.length) return {ok: false, steps: 0, ms: 0, failed: {line: 0, step: 'validate', error: errors.join('; ')}, notes};
+  if (errors.length) return {ok: false, steps: 0, ms: 0, failed: {line: 0, step: 'validate', error: errors.map(e => (file ? `${file}: ${e}` : e)).join('; ')}, notes};
   let done = 0;
   // Nested flows say only their own steps; the run's start and end come from the outermost one.
   const log = host.log;
