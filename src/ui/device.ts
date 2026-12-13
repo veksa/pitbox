@@ -1003,7 +1003,9 @@ export class DeviceUi {
     }
     this.#front(snap);
     let t = this.#phase('target', t0);
-    await this.#call(kind, {x: at.x, y: at.y, ...aim(target.node, snap)});
+    // A browser scrolls all of a target only partly in sight into the middle of its lists before the tap, and says so.
+    const sent = await this.#call<{revealed?: boolean}>(kind, {x: at.x, y: at.y, ...aim(target.node, snap)});
+    if (sent?.revealed) unhid = [unhid, 'scrolled the target, only partly in sight, into view'].filter(Boolean).join('; ');
     t = this.#phase('input', t);
     const chosen = target.index !== undefined ? selectorFor(snap, target.index) : `${target.x},${target.y}`;
     this.record(`${kind === 'tap' ? 'press' : kind} ${chosen}`, chosen);

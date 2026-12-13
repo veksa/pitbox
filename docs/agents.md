@@ -198,6 +198,11 @@ Many explorations at once, each finding proven before it is reported:
 `run` with flows. Give the page `data-testid`s the way an app gets `testID`s: they become `id=` selectors. A flow
 can mix devices — `device web:admin` … `device Pixel_8` — to act in a panel and check the phone.
 
+- **A target only partly in sight** (cut by the window's edge or by a scroller or `overflow: hidden` strip around
+  it) is scrolled into the middle of them before `press`, `fill`, `longpress` or `doubletap`, and the click lands on
+  the middle of what shows of it that nothing covers — no `mouse wheel` step to bring it in first. The answer says
+  so. `scroll … until` (and `swipe … until`) goes on until all of the target shows, not only its centre.
+
 - **Right after a page loads** (`open`, `open!`, a link, a reload) the app on it is still booting: a button drawn
   before its script attached the handler takes no click. The first pointer action after a new document (`press`,
   `press?`, `fill`, `mouse`) waits for the page's load, its network to go quiet and the DOM to stand still, a few

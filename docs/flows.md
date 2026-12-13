@@ -144,7 +144,7 @@ after a request) does not hold the flow up: the next step that needs what it bri
 
 | Step | Does |
 |---|---|
-| `press <selector>` | taps the centre of the target |
+| `press <selector>` | taps the centre of the target; on a web page a target only partly in sight (cut by the window's edge or by a list, strip or panel that clips it) is first scrolled into the middle of its scrollers, and the click goes to the middle of what shows of it that nothing covers |
 | `longpress <selector>` | holds for 800 ms |
 | `doubletap <selector>` | two taps 90 ms apart (a real double tap) |
 | `fill <selector> "text"` | taps the field and replaces its text (a selector of its wrapper — a form row holding its label and one field — means that field); on a web page's `<select>`, chooses the option that says the text (any case), or has it as its value, or the one option containing it, and fails naming the options otherwise |
@@ -153,7 +153,7 @@ after a request) does not hold the flow up: the next step that needs what it bri
 | `swipe up\|down\|left\|right [in <selector>] [ms]` | swipes across the screen's main list, or with `in` across the list the selector names; the duration (default 300 ms) sets the velocity. The direction is the finger's: `swipe up` moves the content up and shows what is below (the opposite of `scroll`, which names where the content goes) |
 | `swipe <direction> [in <selector>] until <selector>` | swipes so until the target is in sight, as the MCP tool's `swipe` with `until` does: `swipe up until X` is `scroll down until X` |
 | `swipe x1,y1,x2,y2 [ms] [hold=<ms>]` | swipes between two points; `hold` keeps the finger down at the end for that long and takes the screen meanwhile (the run's notes give its path) — a scrubber's preview under the finger |
-| `scroll <direction> [in <selector>] until <selector>` | scrolls the content that way (down: what is below, the finger going up) until the target is on screen (stops when the content stops moving, at most 25 swipes); with `in`, inside the list the selector names (the nearest scroller around its target: a carousel in a feed) instead of the screen's main one |
+| `scroll <direction> [in <selector>] until <selector>` | scrolls the content that way (down: what is below, the finger going up) until the target is on screen — its centre clear of bars and edges; on a web page all of it, unless it is larger than what shows it (stops when the content stops moving, at most 25 swipes, with a note when the target is still only partly in sight); with `in`, inside the list the selector names (the nearest scroller around its target: a carousel in a feed) instead of the screen's main one |
 | `touch down <selector>` · `touch move <selector>` · `touch up` | a finger held across steps — check what exists only while touching |
 | `mouse right <selector>` · `mouse hover <selector>` | a mouse: right click (context menus), pointer over the target (hover states) — tablets, desktops, headsets |
 | `mouse wheel up|down [steps] [selector]` | turns the wheel `steps` notches (default 3) over the target or the app's scroller |

@@ -51,6 +51,26 @@ window.seen = [];
 for (const t of ['touchstart','touchmove','touchend','click','contextmenu','mousedown']) document.getElementById('pad').addEventListener(t, e => { if (seen[seen.length-1] !== t) seen.push(t); });
 </script></body></html>`;
 
+// Targets only partly in sight: a button half scrolled out of its list under a fade drawn over the list's foot, one
+// half below the window's edge under a fixed bar, a link cut by a carousel's right edge. None of the covers is a
+// control, so a tap on what shows of a target lands on the cover.
+const clipPage = `<!doctype html><html><head><title>Clip</title><style>
+body{margin:0;font-family:sans-serif} .item{height:120px;border-bottom:1px solid #ccc}
+#list{height:300px;overflow-y:auto} #fade{position:sticky;bottom:0;height:70px;background:linear-gradient(transparent,#fff)}
+#strip{display:flex;overflow-x:hidden;width:500px} #strip > *{flex:0 0 200px;height:40px}
+#bar{position:fixed;left:0;right:0;bottom:0;height:90px;background:#eee}
+</style></head><body>
+<div id="list" data-testid="list"><div class="item">Item 1</div><div class="item">Item 2</div>
+<button data-testid="inner" style="display:block;height:100px;width:200px" onclick="said('inner')">Inner target</button>
+${Array.from({length: 6}, (_, i) => `<div class="item">Item ${i + 3}</div>`).join('')}<div id="fade"></div></div>
+<div id="strip"><div>Card A</div><div>Card B</div><button data-testid="edge" onclick="said('edge')">Card C</button><div>Card D</div></div>
+<p data-testid="said">-</p>
+<div style="height:150px"></div>
+<button data-testid="outer" style="display:block;height:100px;width:200px" onclick="said('outer')">Outer target</button>
+${Array.from({length: 8}, (_, i) => `<div class="item">Below ${i + 1}</div>`).join('')}
+<div id="bar"></div>
+<script>function said(w){document.querySelector('[data-testid=said]').textContent = 'pressed ' + w}</script></body></html>`;
+
 // A sign-out button drawn before the app behind it has booted.
 const bootPage = `<!doctype html><title>Boot</title><button data-testid="out">Sign out</button><p data-testid="who">signed in</p>
 <script>const s = document.createElement('script'); s.src = '/boot.js'; document.head.appendChild(s);</script>`;
@@ -74,6 +94,7 @@ beforeAll(async () => {
     } else if (req.url === '/noisy')
       res.end(`<!doctype html><title>Noisy</title><script>console.log('booting'); console.warn('old api'); console.error('bad config'); Promise.reject(new Error('no token')); setTimeout(() => { throw new TypeError('x is undefined'); }, 10);</script>`);
     else if (req.url === '/touch') res.setHeader('content-type', 'text/html').end(touchPage);
+    else if (req.url === '/clip') res.setHeader('content-type', 'text/html').end(clipPage);
     else if (req.url === '/slow.zip') {
       res.setHeader('content-type', 'application/zip').setHeader('content-disposition', 'attachment; filename="slow.zip"').write('PK\x03\x04');
       setTimeout(() => res.end('rest'), 1500);
@@ -536,6 +557,70 @@ describe('web emulation', () => {
     expect(await inPage('[localStorage.getItem("token"), sessionStorage.getItem("tab")]')).toBe('["t2", null]');
     await runner.goto(undefined, 'fresh');
     expect(await inPage('localStorage.getItem("token")')).toBe('null');
+  });
+});
+
+describe('a target only partly in sight', () => {
+  let runner: WebRunner;
+  let ui: DeviceUi;
+  const inPage = async (expr: string) => (await runner.evaluate(expr)).value;
+  // How much of a target shows, top and bottom edges against its list's and the window's.
+  const rectOf = async (id: string) => {
+    const [top, bottom, listTop, listBottom, vh] = String(await inPage(`(() => { const r = document.querySelector('[data-testid=${id}]').getBoundingClientRect(); const l = document.getElementById('list').getBoundingClientRect(); return [r.top, r.bottom, l.top, l.bottom, innerHeight].join(' '); })()`)).replace(/"/g, '').split(' ').map(Number);
+    return {top: top!, bottom: bottom!, listTop: listTop!, listBottom: listBottom!, vh: vh!};
+  };
+
+  beforeAll(async () => {
+    runner = new WebRunner('clip', {url: `http://127.0.0.1:${port}/clip`, viewport: '800x600'}, dir);
+    ui = new DeviceUi(runner, {}, {start: () => undefined, stop: () => undefined, since: () => []});
+    await runner.goto();
+  }, 60_000);
+
+  afterAll(async () => {
+    await ui.stop();
+  });
+
+  it('is marked cut in the tree, its list cut, the window cut, or a scroller that hides its overflow', async () => {
+    const snap = await ui.snapshot();
+    const cut = (sel: string) => !!snap.nodes[resolveTarget(snap, sel).index!]!.cut;
+    expect([cut('id=inner'), cut('id=outer'), cut('id=edge'), cut('text=Item 1'), cut('text=Card A')]).toEqual([true, true, true, false, false]);
+  });
+
+  it('is scrolled into view in its list before a press, and the press lands on it, not on what is drawn over its foot', {timeout: 30_000}, async () => {
+    await ui.press('id=inner');
+    expect(await inPage('document.querySelector("[data-testid=said]").textContent')).toBe('"pressed inner"');
+    const r = await rectOf('inner');
+    expect(r.top).toBeGreaterThanOrEqual(r.listTop);
+    expect(r.bottom).toBeLessThanOrEqual(r.listBottom);
+  });
+
+  it('is scrolled into the window before a press when its lower half is below the edge, under a fixed bar', {timeout: 30_000}, async () => {
+    await inPage('scrollTo(0, 0); 1');
+    await ui.press('id=outer');
+    expect(await inPage('document.querySelector("[data-testid=said]").textContent')).toBe('"pressed outer"');
+    const r = await rectOf('outer');
+    expect(r.bottom).toBeLessThanOrEqual(r.vh - 90);
+  });
+
+  it('is scrolled into view in a strip that hides its overflow, cut at its right edge', {timeout: 30_000}, async () => {
+    await inPage('scrollTo(0, 0); 1');
+    await ui.press('id=edge');
+    expect(await inPage('document.querySelector("[data-testid=said]").textContent')).toBe('"pressed edge"');
+    expect(Number(await inPage('document.getElementById("strip").scrollLeft'))).toBeGreaterThan(0);
+  });
+
+  it('is scrolled to until all of it is in sight, not only its centre', {timeout: 30_000}, async () => {
+    await inPage('scrollTo(0, 0); document.getElementById("list").scrollTop = 0; 1');
+    const r0 = await rectOf('outer');
+    expect(r0.bottom).toBeGreaterThan(r0.vh);
+    const r = await ui.scrollUntil('down', 'id=outer');
+    expect(r.note ?? '').not.toMatch(/partly/);
+    expect((await rectOf('outer')).bottom).toBeLessThanOrEqual(600);
+    await inPage('scrollTo(0, 0); 1');
+    expect((await ui.snapshot()).nodes.find(n => n.id === 'inner')?.cut).toBe(true);
+    await ui.scrollUntil('down', 'id=inner', 25, 'id=list');
+    const inner = await rectOf('inner');
+    expect(inner.bottom).toBeLessThanOrEqual(inner.listBottom);
   });
 });
 

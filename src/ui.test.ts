@@ -3233,6 +3233,8 @@ describe('a target its list has scrolled out of sight (an Apple runner gives who
     expect(inSight(buildSnapshot(app, [list, tab, row(696)]), 'Compare plans')).toBe(false);
     expect(inSight(buildSnapshot(app, [list, tab, row(500)]), 'Compare plans')).toBe(true);
     expect(inSight(buildSnapshot(app, [list, tab]), 'Compare plans')).toBe(false);
+    // A node the runner reports cut (a web element partly out of its list or the window) is not, centre or no centre.
+    expect(inSight(buildSnapshot(app, [list, tab, {...row(500), cut: true}]), 'Compare plans')).toBe(false);
   });
 
   const device = (scrolls: boolean, ios = false) => {

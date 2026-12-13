@@ -22,6 +22,11 @@ export type UiNode = {
   z?: number;
   /** The error a field shows ("Enter a valid email"), Android's `AccessibilityNodeInfo.getError`. */
   er?: string;
+  /**
+   * Only part of it in sight though all of it would fit (web): cut by the window's edge or by an ancestor that clips
+   * its overflow. Bounds are the part in the window; `scroll … until` goes on until it is whole.
+   */
+  cut?: true;
 };
 
 export type UiWindow = {type: string; title: string; pkg: string};
@@ -985,7 +990,8 @@ export const outFromUnder = (snap: Snapshot, index: number, cover: Bounds): {x1:
 /**
  * Whether a selector's target can take a tap where it is: it matches, and its centre is in sight — not scrolled
  * under a bar or off the screen, not in a band the system keeps, not under a control drawn over it. A target that
- * only peeks in at an edge is not in sight yet.
+ * only peeks in at an edge is not in sight yet, nor one a runner reports `cut` (a web element partly scrolled out
+ * of its list or the window): there all of it must show.
  */
 export const inSight = (snap: Snapshot, selector: string, area?: TapArea): boolean => {
   let t: Target;
@@ -994,7 +1000,7 @@ export const inSight = (snap: Snapshot, selector: string, area?: TapArea): boole
   } catch {
     return false;
   }
-  return t.index === undefined || !tapPoint(snap, t.index, area).coveredBy;
+  return t.index === undefined || (!snap.nodes[t.index]!.cut && !tapPoint(snap, t.index, area).coveredBy);
 };
 
 /** Whether a selector currently matches anything. */

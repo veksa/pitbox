@@ -327,10 +327,13 @@ function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
   // A <label> is not a control of its own: its text becomes its field's label.
   const clickableTags = new Set(['BUTTON', 'A', 'SUMMARY', 'SELECT']);
   const clickableRoles = new Set(['button', 'link', 'tab', 'menuitem', 'option', 'checkbox', 'radio', 'switch', 'combobox', 'treeitem']);
-  const visit = (el: Element, parent: number) => {
+  // `clip`: the box the element's ancestors let show of it — the window cut to every ancestor that clips its overflow
+  // (a scroller, a strip with overflow hidden). A fixed element escapes them: only the window cuts it.
+  const visit = (el: Element, parent: number, clip: number[]) => {
     const st = getComputedStyle(el);
     if (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' || Number(st.opacity) === 0) return;
     const r = el.getBoundingClientRect();
+    const box = st.position === 'fixed' ? [0, 0, vw, vh] : clip;
     const onScreen = r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < vw && r.top < vh;
     const tag = el.tagName;
     const role = el.getAttribute('role') ?? '';
@@ -396,13 +399,30 @@ function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
       if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') f += 'd';
       if (type === 'password') f += 'p';
       if (f) node.f = f;
+      // Only part of it shows (cut by the window's edge or a scroller's), though it would fit: a tap or a check
+      // wants all of it in sight. One larger than what shows it counts as in sight when it fills it.
+      const seenW = Math.min(r.right, box[2]!) - Math.max(r.left, box[0]!);
+      const seenH = Math.min(r.bottom, box[3]!) - Math.max(r.top, box[1]!);
+      if (seenW < Math.min(r.width, box[2]! - box[0]!) - 2 || seenH < Math.min(r.height, box[3]! - box[1]!) - 2) node.cut = true;
       me = out.length;
       index.set(el, me);
       out.push(node);
       if (scrollable) scrollBar(el, me, node.b);
     }
-    for (const child of Array.from(el.children)) visit(child, me);
-    if ((el as HTMLElement).shadowRoot) for (const child of Array.from((el as HTMLElement).shadowRoot!.children)) visit(child, me);
+    // What it lets show of its children: its padding box, on each axis its overflow is not visible.
+    let inner = box;
+    if (el !== document.documentElement && el !== document.body && (st.overflowX !== 'visible' || st.overflowY !== 'visible')) {
+      const l = r.left + el.clientLeft;
+      const t = r.top + el.clientTop;
+      inner = [
+        st.overflowX !== 'visible' ? Math.max(box[0]!, l) : box[0]!,
+        st.overflowY !== 'visible' ? Math.max(box[1]!, t) : box[1]!,
+        st.overflowX !== 'visible' ? Math.min(box[2]!, l + el.clientWidth) : box[2]!,
+        st.overflowY !== 'visible' ? Math.min(box[3]!, t + el.clientHeight) : box[3]!,
+      ];
+    }
+    for (const child of Array.from(el.children)) visit(child, me, inner);
+    if ((el as HTMLElement).shadowRoot) for (const child of Array.from((el as HTMLElement).shadowRoot!.children)) visit(child, me, inner);
   };
   // How far a scroller goes, in the words of an iOS scroll indicator, which the snapshot shows on the scroller's
   // line (`[3 pages 40%]`): the agent sees how much is left below without scrolling to find out.
@@ -422,8 +442,83 @@ function pageTree(): {windows: UiWindow[]; nodes: UiNode[]} {
     root = 0;
     scrollBar(doc, 0, [0, 0, vw, vh]);
   }
-  for (const child of Array.from(document.body?.children ?? [])) visit(child, root);
+  for (const child of Array.from(document.body?.children ?? [])) visit(child, root, [0, 0, vw, vh]);
   return {windows: [{type: 'app', title: document.title, pkg: location.host || location.href}], nodes: out};
+}
+
+/**
+ * Runs in the page: where a tap on a node of the tree lands. The node's element is found again by its bounds (from
+ * the point aimed at, its test id or id, its text), scrolled into the middle of its scrollers and the window when
+ * only part of it shows (`scrollIntoView`, as a person scrolls a half-hidden button up before tapping it), and the
+ * point is one that hits it: the point aimed at, else the middle of what shows of it, else the nearest point of it
+ * nothing covers. Null when the element is not found (a node inside a frame): the tap goes where it was aimed.
+ */
+async function pageAim(a: {x: number; y: number; b: number[]; id?: string; label?: string}): Promise<{x: number; y: number; revealed: boolean} | null> {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const same = (e: Element) => {
+    const r = e.getBoundingClientRect();
+    const c = [Math.max(0, r.left), Math.max(0, r.top), Math.min(vw, r.right), Math.min(vh, r.bottom)].map(Math.round);
+    return c.every((v, i) => Math.abs(v - a.b[i]!) <= 1);
+  };
+  let el: Element | undefined;
+  for (let e = document.elementFromPoint(a.x, a.y); e && !el; e = e.parentElement) if (same(e)) el = e;
+  if (!el && a.id) {
+    const q = CSS.escape(a.id);
+    el = Array.from(document.querySelectorAll(`[data-testid="${q}"],[data-test="${q}"],[data-test-id="${q}"],#${q}`)).find(same);
+  }
+  if (!el) {
+    const all = Array.from(document.querySelectorAll('body *')).filter(same);
+    const text = (a.label ?? '').trim();
+    el = (text && all.find(e => (e.getAttribute('aria-label') ?? e.textContent ?? '').includes(text))) || all[0];
+  }
+  if (!el) return null;
+  const target = el;
+  // What its ancestors let show of it: the window cut to every one that clips its overflow, up to a fixed one.
+  const shown = () => {
+    const r = target.getBoundingClientRect();
+    const c = [0, 0, vw, vh];
+    let fixed = getComputedStyle(target).position === 'fixed';
+    for (let e: Element | null = target.parentElement ?? ((target.getRootNode() as ShadowRoot).host ?? null); e && !fixed; e = e.parentElement ?? ((e.getRootNode() as ShadowRoot).host ?? null)) {
+      if (e === document.documentElement || e === document.body) break;
+      const st = getComputedStyle(e);
+      const er = e.getBoundingClientRect();
+      if (st.overflowX !== 'visible') {
+        c[0] = Math.max(c[0]!, er.left + e.clientLeft);
+        c[2] = Math.min(c[2]!, er.left + e.clientLeft + e.clientWidth);
+      }
+      if (st.overflowY !== 'visible') {
+        c[1] = Math.max(c[1]!, er.top + e.clientTop);
+        c[3] = Math.min(c[3]!, er.top + e.clientTop + e.clientHeight);
+      }
+      fixed = st.position === 'fixed';
+    }
+    const s = [Math.max(r.left, c[0]!), Math.max(r.top, c[1]!), Math.min(r.right, c[2]!), Math.min(r.bottom, c[3]!)];
+    const cut = s[2]! - s[0]! < Math.min(r.width, c[2]! - c[0]!) - 2 || s[3]! - s[1]! < Math.min(r.height, c[3]! - c[1]!) - 2;
+    return {s, cut};
+  };
+  let v = shown();
+  let revealed = false;
+  if (v.cut) {
+    target.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+    // A frame for what the page does on scroll (a header that shrinks, a list that loads its next rows).
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    v = shown();
+    revealed = true;
+  }
+  const hits = (x: number, y: number) => {
+    const h = document.elementFromPoint(x, y);
+    return !!h && (h === target || target.contains(h));
+  };
+  const [l, t, r, b] = v.s as [number, number, number, number];
+  const mid = {x: Math.round((l + r) / 2), y: Math.round((t + b) / 2)};
+  if (!revealed && hits(a.x, a.y)) return {x: a.x, y: a.y, revealed};
+  if (r - l < 1 || b - t < 1) return revealed ? null : {x: a.x, y: a.y, revealed};
+  const pts = [mid];
+  for (let i = 0; i < 9; i++) for (let k = 0; k < 9; k++) pts.push({x: Math.round(l + ((r - l) * (i + 0.5)) / 9), y: Math.round(t + ((b - t) * (k + 0.5)) / 9)});
+  pts.sort((p, q) => Math.hypot(p.x - mid.x, p.y - mid.y) - Math.hypot(q.x - mid.x, q.y - mid.y));
+  const free = pts.find(p => hits(p.x, p.y));
+  return free ? {...free, revealed} : revealed ? {...mid, revealed} : {x: a.x, y: a.y, revealed};
 }
 
 /** Runs in the page: resolves when the DOM has not changed for `quiet` ms, or after `timeout`; true when quiet. */
@@ -977,6 +1072,21 @@ export class WebRunner {
     return r as T;
   }
 
+  /**
+   * Where a tap on a node lands (`pageAim`): all of a target only partly in sight is scrolled in first. A tap at a
+   * point, or on a node the page cannot find again, goes where it was aimed.
+   */
+  async #aim(page: Pw, args: Record<string, unknown>): Promise<{x: number; y: number; revealed?: boolean}> {
+    const x = Number(args.x);
+    const y = Number(args.y);
+    const b = args.bounds;
+    if (!Array.isArray(b) || b.length !== 4) return {x, y};
+    const at = (await page
+      .evaluate(pageAim, {x, y, b: b as number[], ...(typeof args.ident === 'string' ? {id: args.ident} : {}), ...(typeof args.label === 'string' ? {label: args.label} : {})})
+      .catch(() => null)) as {x: number; y: number; revealed: boolean} | null;
+    return at ?? {x, y};
+  }
+
   async #run(page: Pw, cmd: string, args: Record<string, unknown>, n: (k: string) => number, timeoutMs: number): Promise<Record<string, unknown>> {
     switch (cmd) {
       case 'ping':
@@ -1015,31 +1125,36 @@ export class WebRunner {
       case 'tap':
       case 'longpress': {
         const hold = Number(args.hold ?? (cmd === 'longpress' ? 800 : 40));
+        const at = await this.#aim(page, args);
+        n = k => (k === 'x' ? at.x : k === 'y' ? at.y : Number(args[k]));
+        const done = at.revealed ? {revealed: true} : {};
         const touch = await this.#touchInput(page);
         if (touch && cmd === 'tap') {
           await this.#finger(touch, 'touchStart', n('x'), n('y'));
           await page.waitForTimeout(hold);
           await this.#finger(touch, 'touchEnd');
-          return {};
+          return done;
         }
         // A held finger as the browser's gesture detector sees it: raw touch events alone never make a long press
         // (no contextmenu, no long-press gesture); a synthesized one does, with its touch events — on macOS. Chromium
         // on Linux and Windows derives no gesture from it: the page gets the held finger and no contextmenu.
         if (touch) {
           await touch.send('Input.synthesizeTapGesture', {x: n('x'), y: n('y'), duration: hold, tapCount: 1, gestureSourceType: 'touch'});
-          return {};
+          return done;
         }
         await page.mouse.move(n('x'), n('y'));
         await page.mouse.down();
         await page.waitForTimeout(hold);
         await page.mouse.up();
-        return {};
+        return done;
       }
       case 'doubletap': {
+        const at = await this.#aim(page, args);
+        n = k => (k === 'x' ? at.x : k === 'y' ? at.y : Number(args[k]));
         const touch = await this.#touchInput(page);
         if (!touch) {
           await page.mouse.dblclick(n('x'), n('y'));
-          return {};
+          return at.revealed ? {revealed: true} : {};
         }
         for (let i = 0; i < 2; i++) {
           if (i) await page.waitForTimeout(Number(args.gap ?? 90));
@@ -1047,7 +1162,7 @@ export class WebRunner {
           await page.waitForTimeout(30);
           await this.#finger(touch, 'touchEnd');
         }
-        return {};
+        return at.revealed ? {revealed: true} : {};
       }
       case 'swipe': {
         // With touch, a finger drags across the page (the browser scrolls, or the page's own gesture takes it).
@@ -1081,7 +1196,8 @@ export class WebRunner {
         const text = String(args.text ?? '');
         const b = args.bounds as number[] | undefined;
         if (b) {
-          await page.mouse.click((b[0]! + b[2]!) / 2, (b[1]! + b[3]!) / 2);
+          const at = await this.#aim(page, {...args, x: (b[0]! + b[2]!) / 2, y: (b[1]! + b[3]!) / 2});
+          await page.mouse.click(at.x, at.y);
         }
         const set = await (await focusedFrame(page)).evaluate(
           (a: {text: string; append: boolean}) => {
