@@ -1,6 +1,6 @@
 // Stand behaviour with real processes: start, adopt, fail with the log, stop, actors, tools, the mock.
 
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -355,6 +355,35 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     const [d] = await m.down();
     expect(d).toMatchObject({status: 'external'});
     expect(d?.detail).toMatch(/^left running: no record of which containers this stand started/);
+    expect(read().calls).toEqual([]);
+  }, 30_000);
+
+  it("leaves a stack another session started while that session runs, and cleans it up once it is gone", async () => {
+    const a = {session: 'a', pid: process.pid};
+    const {m, read} = stack([], 11);
+    expect((await m.up([], {caller: a}))[0]?.status).toBe('up');
+    // Session b: neither starts it again nor stops it while a runs.
+    expect((await m.up([], {caller: {session: 'b'}}))[0]?.note).toBe('started by session "compose-11 · a" (pid ' + process.pid + '), still at work: left to it');
+    const [refused] = await m.down([], {caller: {session: 'b'}});
+    expect(refused?.note).toBe(`left running: started by session "compose-11 · a" (pid ${process.pid}), still at work; force=true (--force) stops it`);
+    expect(read().calls).toEqual(['up -d --wait']);
+    // Its own down, from the command line of the same session, stops it.
+    expect((await m.down([], {caller: {session: 'a'}}))[0]?.detail).toBe('ran stop');
+    // A session whose process has exited: another one may clean up after it, saying so.
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    await m.up([], {caller: {session: 'a', pid: gone}});
+    expect((await m.down([], {caller: {session: 'b'}}))[0]?.detail).toBe(`ran stop; session "compose-11 · a" (pid ${gone}) that started it is gone`);
+    expect(read().calls).toEqual(['up -d --wait', 'stop', 'up -d --wait', 'stop']);
+  }, 30_000);
+
+  it('a call of a session never brings back its record once that session had gone', async () => {
+    // A command-line session (no process of its own) silent for longer than a session lives: gone, though its name
+    // comes back.
+    const old = Date.now() - 2 * 3_600_000;
+    const {m, read} = stack(['postgres', 'redis', 'minio'], 12, '', {record: {startedAt: old, detached: true, own: ['postgres', 'redis', 'minio'], kept: [], by: {owner: 'stand:x', label: 'compose-12', root: path.join(dir, 'compose-12'), heartbeat: old, ttlMs: 30 * 60_000}}});
+    m.seen({});
+    expect((await m.up())[0]).toMatchObject({status: 'external'});
+    expect((await m.down())[0]?.detail).toBe('left running (not started by pitbox)');
     expect(read().calls).toEqual([]);
   }, 30_000);
 

@@ -9,7 +9,7 @@ import {findConfig} from '../config/load.ts';
 import {isAlive, startHidden} from '../util/proc.ts';
 import {listLeases, withLockAsync} from '../lease/lease.ts';
 import {busyReason, compareVersions, IDLE_MS, type ActivityReport} from './activity.ts';
-import {DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION, VERSION_HEADER, type DaemonInfo} from './info.ts';
+import {CALLER_HEADER, DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION, VERSION_HEADER, type DaemonInfo} from './info.ts';
 import {rotateLog} from '../util/files.ts';
 
 /** The daemon answered and said no (as opposed to not answering). */
@@ -27,6 +27,8 @@ export const callTimeoutMs = (method: string): number => (LONG_METHODS.has(metho
 
 export class DaemonClient {
   readonly info: DaemonInfo;
+  /** The process the calling session lives as, when it is a long-lived one (the MCP server); a command line has none. */
+  #sessionPid?: number;
   /** Something the agent should hear once, with its next answer (a daemon of another version kept as it is). */
   note?: string;
 
@@ -34,8 +36,19 @@ export class DaemonClient {
     this.info = info;
   }
 
+  /** Calls from here on are of the session that lives as process `pid`: what its stand starts is its own while it runs. */
+  asSession(pid: number) {
+    this.#sessionPid = pid;
+    return this;
+  }
+
+  /** The session the calls come from: `PITBOX_SESSION` and the session's process (CALLER_HEADER). */
+  #caller() {
+    return encodeURIComponent(JSON.stringify({session: process.env.PITBOX_SESSION?.trim() || undefined, pid: this.#sessionPid}));
+  }
+
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = callTimeoutMs(method)): Promise<T> {
-    const {status, text} = await post(this.info.port, {'content-type': 'application/json', 'x-pitbox-token': this.info.token, [VERSION_HEADER]: VERSION}, JSON.stringify({method, params}), timeoutMs);
+    const {status, text} = await post(this.info.port, {'content-type': 'application/json', 'x-pitbox-token': this.info.token, [VERSION_HEADER]: VERSION, [CALLER_HEADER]: this.#caller()}, JSON.stringify({method, params}), timeoutMs);
     const body = JSON.parse(text) as {ok: boolean; result?: T; error?: string};
     if (!body.ok) throw new DaemonError(body.error ?? `daemon error (${status})`);
     return body.result as T;
@@ -182,7 +195,12 @@ const otherVersion = async (info: DaemonInfo): Promise<DaemonClient | undefined>
 };
 
 /** Connects to the project's daemon, starting it in the background when none is running. */
-export const connect = async (opts: {config?: string; cwd?: string; busyWaitMs?: number} = {}): Promise<DaemonClient> => {
+export const connect = async (opts: {config?: string; cwd?: string; busyWaitMs?: number; sessionPid?: number} = {}): Promise<DaemonClient> => {
+  const c = await connectTo(opts);
+  return opts.sessionPid ? c.asSession(opts.sessionPid) : c;
+};
+
+const connectTo = async (opts: {config?: string; cwd?: string; busyWaitMs?: number}): Promise<DaemonClient> => {
   const {file, stateDir} = resolveProject(opts);
   const existing = readInfo(stateDir);
   if (existing && (await waitForBusy(existing, opts.busyWaitMs ?? 20_000))) {

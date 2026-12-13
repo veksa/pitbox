@@ -165,7 +165,7 @@ const parse = (file: string): Lease | undefined => {
 };
 
 /** Whether the lease's holder process still runs: the same pid started at the same moment. */
-const holderRuns = (l: Lease): boolean => {
+const holderRuns = (l: Pick<Lease, 'pid' | 'pidStart'>): boolean => {
   if (!l.pid || !probe.alive(l.pid)) return false;
   // A lease written before start times were numbers (or on a system that cannot tell) is judged by the pid alone.
   return sameStart(l.pidStart, probe.start(l.pid));
@@ -175,7 +175,7 @@ const holderRuns = (l: Lease): boolean => {
  * Why a lease no longer counts, or undefined while it does. `instance` is the device's current boot, when known:
  * a lease taken on another boot is not this device's.
  */
-export const staleReason = (l: Lease, now = Date.now(), instance?: string): string | undefined => {
+export const staleReason = (l: Pick<Lease, 'pid' | 'pidStart' | 'heartbeat' | 'ttlMs' | 'instance'>, now = Date.now(), instance?: string): string | undefined => {
   if (instance && l.instance && instance !== l.instance) return 'taken on an earlier boot of a device that now has its serial';
   // A holder process that ended (or whose pid now runs another program) holds nothing, at once: the next session
   // takes the device without force.
@@ -197,7 +197,7 @@ const sessionOf = (h: Holder) => h.session ?? h.label;
  * Whether a holder is the same session as the one a lease was taken by: the same project folder and the same session
  * name. A session restarted (its agent died and came back) is the same session; another session of the project is not.
  */
-export const sameSession = (l: Lease, h: Holder): boolean => !!l.root && l.root === h.root && sessionOf(l) === sessionOf(h);
+export const sameSession = (l: Holder, h: Holder): boolean => !!l.root && l.root === h.root && sessionOf(l) === sessionOf(h);
 
 const ago = (ms: number) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 3_600_000)} h`);
 

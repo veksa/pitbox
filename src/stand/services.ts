@@ -11,7 +11,8 @@ import {tailLines} from '../util/text.ts';
 import {checkStack, composeTarget, startServices, stopServices, type ComposeTarget, type StackVerdict} from './compose.ts';
 import {checkProbe, localProbePort, waitForProbe, type ProbeResult} from './health.ts';
 import {rotateLog, writeWhole} from '../util/files.ts';
-import {processStart} from '../lease/lease.ts';
+import {sessionLabel} from '../lease/devices.ts';
+import {processStart, sameSession, staleReason, type Holder} from '../lease/lease.ts';
 
 export type ServiceStatus = 'stopped' | 'starting' | 'up' | 'external' | 'down' | 'failed';
 
@@ -43,11 +44,28 @@ export type ServiceState = {
 };
 
 /** How a stand action is asked: `force` stops a service named outright though this stand did not start it. */
-export type StandAsk = {force?: boolean};
+export type StandAsk = {force?: boolean; caller?: StandCaller};
 
 const FORCE_HINT = 'force=true (--force) stops it';
 
-type Saved = {pid?: number; startedAt: number; detached?: boolean; own?: string[]; kept?: string[]};
+/**
+ * Who asks the stand for something: the session's own name (`PITBOX_SESSION`) and, when the session lives as one
+ * process (the MCP server), that process. Sent by the client with every call.
+ */
+export type StandCaller = {session?: string; pid?: number};
+
+/**
+ * The session that started a service, as device leases know one (lease.ts): alive while its process runs, or — a
+ * session with no process of its own, the command line — while it calls the daemon within `SESSION_TTL_MS`, the
+ * default life of a shell lease.
+ */
+type StartedBy = Holder & {heartbeat: number; ttlMs: number};
+
+export const SESSION_TTL_MS = 30 * 60_000;
+
+type Saved = {pid?: number; startedAt: number; detached?: boolean; own?: string[]; kept?: string[]; by?: StartedBy};
+
+const who = (by: StartedBy) => `session "${by.label}"${by.pid ? ` (pid ${by.pid})` : ''}`;
 
 /**
  * What a stand's record proves it started of a compose stack: all of it (`whole`), some services (`part`, an older
@@ -147,8 +165,11 @@ export class ServiceManager {
   readonly #children = new Map<string, ServiceProcess>();
   readonly #state = new Map<string, ServiceState>();
   readonly #pidFile: string;
-  /** Services whose record of a start in the background came from an earlier daemon, not from a start of this one. */
+  /** Services whose record of a start came from an earlier daemon, not from a start of this one. */
   readonly #recovered = new Set<string>();
+  /** The session that started each service this stand has a record of. */
+  readonly #by = new Map<string, StartedBy>();
+  #savedBeat = 0;
 
   constructor(ctx: StandContext, services: Record<string, ServiceConfig>) {
     this.#ctx = ctx;
@@ -206,10 +227,11 @@ export class ServiceManager {
   #recoverPids() {
     try {
       const pids = JSON.parse(fs.readFileSync(this.#pidFile, 'utf8')) as Record<string, Saved>;
-      for (const [name, {pid, startedAt, detached, own, kept}] of Object.entries(pids)) {
+      for (const [name, {pid, startedAt, detached, own, kept, by}] of Object.entries(pids)) {
         if (this.#services[name]) {
           this.#state.set(name, {name, status: 'up', pid, startedAt, detached, own, kept, expose: asArray(this.#services[name].expose), detail: 'recovered'});
-          if (detached) this.#recovered.add(name);
+          this.#recovered.add(name);
+          if (by) this.#by.set(name, by);
         }
       }
     } catch {
@@ -229,12 +251,38 @@ export class ServiceManager {
     const pids: Record<string, Saved> = {};
     for (const s of this.#state.values()) {
       if (!s.startedAt || (s.status !== 'up' && s.status !== 'starting')) continue;
-      const claim = {...(s.own ? {own: s.own} : {}), ...(s.kept ? {kept: s.kept} : {})};
+      const by = this.#by.get(s.name);
+      const claim = {...(s.own ? {own: s.own} : {}), ...(s.kept ? {kept: s.kept} : {}), ...(by ? {by} : {})};
       if (s.pid) pids[s.name] = {pid: s.pid, startedAt: s.startedAt, ...claim};
       else if (s.detached) pids[s.name] = {startedAt: s.startedAt, detached: true, ...claim};
     }
     fs.mkdirSync(this.#ctx.stateDir, {recursive: true});
     writeWhole(this.#pidFile, JSON.stringify(pids, null, 2));
+  }
+
+  /** The session a caller is of, as it would start a service now. */
+  #holder(c: StandCaller = {}): StartedBy {
+    const root = this.#ctx.root;
+    const pid = c.pid && Number.isInteger(c.pid) && c.pid > 0 ? c.pid : undefined;
+    const session = c.session?.trim() || undefined;
+    return {owner: `stand:${root}`, label: sessionLabel(root, {PITBOX_SESSION: session}), root, ...(session ? {session} : {}), ...(pid ? {pid, pidStart: processStart(pid)} : {}), heartbeat: Date.now(), ttlMs: SESSION_TTL_MS};
+  }
+
+  /**
+   * A call of a session to the daemon: the services it started and that still count as its own are renewed — never a
+   * record whose session had already gone, which a call of a session of the same name does not bring back.
+   */
+  seen(caller: StandCaller = {}) {
+    const me = this.#holder(caller);
+    for (const [name, by] of this.#by) {
+      if (!sameSession(by, me) || staleReason(by)) continue;
+      this.#by.set(name, {...by, heartbeat: me.heartbeat, ...(me.pid ? {pid: me.pid, pidStart: me.pidStart} : {})});
+    }
+    // Written at most once a minute: a heartbeat is minutes long.
+    if (this.#by.size && me.heartbeat - this.#savedBeat > 60_000) {
+      this.#savedBeat = me.heartbeat;
+      this.#savePids();
+    }
   }
 
   #set(name: string, patch: Partial<ServiceState>) {
@@ -268,7 +316,8 @@ export class ServiceManager {
   }
 
   /** Brings services up (all autostart ones when `names` is empty), dependencies first. */
-  async up(names: string[] = []): Promise<ServiceState[]> {
+  async up(names: string[] = [], ask: StandAsk = {}): Promise<ServiceState[]> {
+    const me = this.#holder(ask.caller);
     const requested = names.length ? names : this.names().filter(n => this.#services[n]!.autostart !== false);
     const order = orderServices(this.#services, requested);
     const results: ServiceState[] = [];
@@ -282,22 +331,37 @@ export class ServiceManager {
         results.push(this.#set(name, {status: 'stopped', detail: `skipped: ${cause} failed`}));
         continue;
       }
-      const result = await this.#upOne(name);
+      const result = await this.#upOne(name, me);
       results.push(result);
       if (result.status === 'failed' || result.status === 'down') blocked.set(name, name);
     }
     return results;
   }
 
-  async #upOne(name: string): Promise<ServiceState> {
+  async #upOne(name: string, me: StartedBy): Promise<ServiceState> {
     const svc = this.#services[name]!;
     const cwd = this.#cwd(svc);
     let known = this.#state.get(name);
-    // A start in the background recorded by an earlier daemon (an earlier stand, maybe another session's, that never
-    // went down): what runs of it now ran before this stand came up, and is not this stand's to stop at `down`.
-    if (this.#recovered.delete(name) && known?.detached) {
-      known = this.#set(name, {status: 'stopped', pid: undefined, startedAt: undefined, detached: false, own: undefined, kept: undefined, detail: undefined});
-      this.#savePids();
+    const by = this.#by.get(name);
+    const recovered = this.#recovered.delete(name);
+    if (known?.startedAt !== undefined && (known.detached || known.pid !== undefined)) {
+      const live = by !== undefined && !staleReason(by);
+      const mine = by !== undefined && sameSession(by, me);
+      if (live && !mine) {
+        // Another session started it and is still at work: neither taken nor started again by this one.
+        const st = (await this.status()).find(s => s.name === name)!;
+        return {...st, note: `started by ${who(by)}, still at work: left to it`};
+      }
+      if (!live && known.detached && (recovered || !mine)) {
+        // A start in the background whose session is gone (an earlier stand that never went down; a record of an older
+        // pitbox): what runs of it now ran before this stand came up, and is not this stand's to stop at `down`.
+        known = this.#set(name, {status: 'stopped', pid: undefined, startedAt: undefined, detached: false, own: undefined, kept: undefined, detail: undefined});
+        this.#by.delete(name);
+        this.#savePids();
+      } else {
+        // This session's own, or a process pitbox started for a session that is gone: this one takes it over.
+        this.#by.set(name, me);
+      }
     }
     const target = composeTarget(svc.start, cwd);
     const first = await this.#check(svc);
@@ -314,7 +378,7 @@ export class ServiceManager {
       // down comes up (`--no-recreate`), and the rest stays as it is.
       const whole = ours && known !== undefined && claimOf(known) === 'whole';
       if (target && first.stack?.running.length && !whole) {
-        if (first.stack.down.length) return this.#upMissing(name, svc, target, first.stack, ours ? known?.own : undefined);
+        if (first.stack.down.length) return this.#upMissing(name, svc, target, first.stack, ours ? known?.own : undefined, me);
         return this.#runningStack(name, svc, ours);
       }
       // The start command runs over a stack none of which runs, or one this stand started whole: all of it is its own.
@@ -373,6 +437,7 @@ export class ServiceManager {
     });
     this.#children.set(name, child);
     this.#set(name, {status: 'starting', pid: child.pid, startedAt: t0, detail: undefined, detached: false, ...claim});
+    this.#by.set(name, me);
     this.#savePids();
 
     if (!first) {
@@ -425,7 +490,7 @@ export class ServiceManager {
    * already running are neither stopped nor recreated, and they stay someone else's at `down`. The rest of the start
    * command (a bucket init after the `up`) does not run — the detail says so.
    */
-  async #upMissing(name: string, svc: ServiceConfig, target: ComposeTarget, stack: StackVerdict, ownBefore: string[] | undefined): Promise<ServiceState> {
+  async #upMissing(name: string, svc: ServiceConfig, target: ComposeTarget, stack: StackVerdict, ownBefore: string[] | undefined, me: StartedBy): Promise<ServiceState> {
     const logFile = this.logFile(name);
     const t0 = Date.now();
     fs.appendFileSync(logFile, `\n--- pitbox start ${new Date().toISOString()} :: docker compose up -d --wait --no-recreate ${stack.down.join(' ')} (kept running: ${stack.running.join(', ')})\n`);
@@ -435,6 +500,7 @@ export class ServiceManager {
     const own = [...new Set([...(ownBefore ?? []), ...stack.down])];
     const kept = stack.running.filter(s => !own.includes(s));
     this.#set(name, {own, kept});
+    this.#by.set(name, me);
     const probe = r.code === 0 ? await waitForProbe(async () => (await this.#check(svc))!, 30_000) : {ok: false, detail: `docker compose up exited with ${r.timedOut ? 'a timeout' : r.code}`};
     // What pitbox started is its own even when the probe then fails: `down` must stop it.
     this.#set(name, {detached: true});
@@ -460,6 +526,7 @@ export class ServiceManager {
   /** `down`, and the services it refused to stop: `restart` does not start those again. */
   async #down(names: string[], ask: StandAsk): Promise<{results: ServiceState[]; refused: Set<string>}> {
     const refused = new Set<string>();
+    const me = this.#holder(ask.caller);
     const leave = (name: string, patch: Partial<ServiceState>, note: string) => {
       if (names.includes(name)) refused.add(name);
       return {...this.#set(name, patch), note};
@@ -469,6 +536,13 @@ export class ServiceManager {
     for (const name of targets) {
       const svc = this.#services[name]!;
       const known = this.#state.get(name);
+      const by = known?.startedAt !== undefined ? this.#by.get(name) : undefined;
+      if (by && !sameSession(by, me) && !staleReason(by) && !ask.force) {
+        // Another session started it and is still at work: its own `down` stops it, or this one when it has gone.
+        results.push(leave(name, {}, `left running: started by ${who(by)}, still at work; ${FORCE_HINT}`));
+        continue;
+      }
+      const gone = by && !sameSession(by, me) ? `; ${who(by)} that started it is gone` : '';
       let detail: string;
       const target = known?.startedAt !== undefined ? composeTarget(svc.start, this.#cwd(svc)) : undefined;
       const claim = target && known ? claimOf(known) : undefined;
@@ -488,7 +562,9 @@ export class ServiceManager {
               ? `stopped ${own.join(', ')}; left ${left} running (running before stand up)`
               : `left ${left} running (running before stand up)`;
         if (r && r.code !== 0) detail += `; stop exited ${r.code}: ${r.stderr.trim().split('\n').pop() ?? ''}`;
+        detail += gone;
         if (names.includes(name)) detail += `; ${FORCE_HINT}`;
+        this.#by.delete(name);
         const patch = {status: claim === 'unknown' || !own.length ? ('external' as const) : ('stopped' as const), pid: undefined, detached: false, own: undefined, kept: undefined, startedAt: undefined, detail};
         // What it stopped comes back with a `restart`; a service it stopped none of is refused.
         results.push(patch.status === 'external' ? leave(name, patch, detail) : {...this.#set(name, patch), note: detail});
@@ -513,7 +589,8 @@ export class ServiceManager {
         const r = await runShell(svc.stop, {cwd: this.#cwd(svc), shell: this.#ctx.shell, timeoutMs: 60000});
         if (r.code !== 0) detail += `; stop exited ${r.code}: ${r.stderr.trim().split('\n').pop() ?? ''}`;
       }
-      results.push(this.#set(name, {status: 'stopped', pid: undefined, detached: false, own: undefined, kept: undefined, detail}));
+      this.#by.delete(name);
+      results.push(this.#set(name, {status: 'stopped', pid: undefined, detached: false, own: undefined, kept: undefined, detail: detail + gone}));
     }
     this.#savePids();
     return {results, refused};
@@ -524,7 +601,7 @@ export class ServiceManager {
     // `down` would not stop (not this stand's) is not started again either: its answer says why.
     const running = new Set((await this.status()).filter(s => s.status === 'up' || s.status === 'external').map(s => s.name));
     const {results, refused} = await this.#down(names, ask);
-    const again = await this.up(restartOrder(this.#services, names, running).filter(n => !refused.has(n)));
+    const again = await this.up(restartOrder(this.#services, names, running).filter(n => !refused.has(n)), ask);
     return [...results.filter(r => refused.has(r.name)), ...again];
   }
 

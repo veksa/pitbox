@@ -13,8 +13,9 @@ import {reapOrphanBrowsers} from '../drivers/web/orphans.ts';
 import {withLockAsync} from '../lease/lease.ts';
 import {tokenMatches} from '../util/net.ts';
 import {IDLE_MS, watchLoop} from './activity.ts';
-import {DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION, VERSION_HEADER, type DaemonInfo} from './info.ts';
+import {CALLER_HEADER, DAEMON_ACTIVITY, DAEMON_STOP, daemonFile, VERSION, VERSION_HEADER, type DaemonInfo} from './info.ts';
 import {writeWhole} from '../util/files.ts';
+import type {StandCaller} from '../stand/services.ts';
 
 export {DAEMON_STOP, daemonFile, VERSION, type DaemonInfo};
 
@@ -42,6 +43,17 @@ const onlyDaemon = async (file: string, stateDir: string) => {
   if (r.stopped.length) process.stderr.write(`${stamp} stopped ${r.stopped.length} other daemon${r.stopped.length > 1 ? 's' : ''} of this config nobody could reach: pid ${r.stopped.join(', ')}\n`);
   if (r.left.length) process.stderr.write(`${stamp} another daemon of this config did not stop on SIGTERM: pid ${r.left.join(', ')}\n`);
   if (r.starting.length) process.stderr.write(`${stamp} another daemon of this config is still starting, left alone: pid ${r.starting.join(', ')}\n`);
+};
+
+/** The caller's session from its header; undefined from an older client, which sends none. */
+export const parseCaller = (header: string | string[] | undefined): StandCaller | undefined => {
+  if (typeof header !== 'string') return undefined;
+  try {
+    const c = JSON.parse(decodeURIComponent(header)) as {session?: unknown; pid?: unknown};
+    return {...(typeof c.session === 'string' && c.session ? {session: c.session} : {}), ...(typeof c.pid === 'number' ? {pid: c.pid} : {})};
+  } catch {
+    return undefined;
+  }
 };
 
 /**
@@ -173,7 +185,7 @@ const start = async (configFile: string | undefined, project: {file: string; sta
       if (logged) log(`${method} started`);
       let result: unknown;
       try {
-        result = await engine.call(method, body.params ?? {});
+        result = await engine.call(method, body.params ?? {}, parseCaller(req.headers[CALLER_HEADER]));
         if (logged) log(`${method} done in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
       } catch (e) {
         if (logged) log(`${method} failed after ${((Date.now() - t0) / 1000).toFixed(1)} s: ${String((e as Error)?.message ?? e).split('\n')[0]}`);

@@ -20,3 +20,5 @@ export const DAEMON_ACTIVITY = '__daemonActivity';
 
 /** The header in which a client names its pitbox version. */
 export const VERSION_HEADER = 'x-pitbox-version';
+/** The session a client calls from (`{session, pid}`, JSON, URI-encoded): whose the stand's services are. */
+export const CALLER_HEADER = 'x-pitbox-caller';

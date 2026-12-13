@@ -33,7 +33,7 @@ import {LlmMock} from '../stand/llmMock.ts';
 import {PushCenter, type TapExpect} from '../push/push.ts';
 import {PushGateway} from '../push/gateway.ts';
 import {fromPayloadFile} from '../push/payload.ts';
-import {projectRoot, ServiceManager, type ServiceState} from '../stand/services.ts';
+import {projectRoot, ServiceManager, type ServiceState, type StandCaller} from '../stand/services.ts';
 import {describeTool, runTool, toolDevicePlaceholders} from '../stand/tools.ts';
 import {androidAppData, browserStorage, type DeviceSnapshot, emulatorSnapshot, StateStore} from '../stand/states.ts';
 import {runFlow, type FlowHost} from '../flows/run.ts';
@@ -110,6 +110,11 @@ export const bool = (p: Params, k: string): boolean | undefined => {
   if (v === false || v === 'false' || v === '0' || v === 0) return false;
   throw new Error(`parameter ${k} must be true or false, got ${JSON.stringify(v)}`);
 };
+/** Where `call` puts the caller's session among a method's params: no client sends a param of this name. */
+const CALLER = '\u0000caller';
+const callerOf = (p: Params): StandCaller | undefined => p[CALLER] as StandCaller | undefined;
+const STAND_METHODS = new Set(['up', 'down', 'restart']);
+
 const list = (p: Params, k: string): string[] => {
   const v = p[k];
   if (v === undefined) return [];
@@ -2465,12 +2470,14 @@ export class Engine {
   }
 
   /** RPC entry point. */
-  async call(method: string, p: Params = {}): Promise<unknown> {
+  /** A call of a client; `caller` is the session it comes from (the client's header), for the stand's records. */
+  async call(method: string, p: Params = {}, caller?: StandCaller): Promise<unknown> {
     await this.refresh();
     const fn = (this.methods as Record<string, (p: Params) => Promise<unknown>>)[method];
     if (!fn) throw new Error(`unknown method: ${method}`);
     checkAppIds(p);
-    return fn(p);
+    this.services.seen(caller);
+    return fn(caller && STAND_METHODS.has(method) ? {...p, [CALLER]: caller} : p);
   }
 
   readonly methods = {
@@ -2503,7 +2510,7 @@ export class Engine {
       const blocked = !names.length || names.includes(DEVSERVER) ? await this.#claimDevPort() : undefined;
       // An empty list means every autostart service to `services.up`, the dev server included: none is asked for.
       const rest = blocked ? this.#withoutDev(names) : names;
-      const services = blocked && !rest.length ? [] : await this.services.up(rest);
+      const services = blocked && !rest.length ? [] : await this.services.up(rest, {caller: callerOf(p)});
       if (blocked) services.push(blocked);
       const prewarm = !blocked && (!names.length || names.includes(DEVSERVER)) ? await this.#devUp(true) : undefined;
       // A stand the device cannot reach is up only on the Mac: said, not shown as no forwards at all.
@@ -2521,7 +2528,7 @@ export class Engine {
         this.#pushes.cancelScheduled();
         await this.#gateway?.stop();
       }
-      const services = await this.services.down(names, {force: bool(p, 'force')});
+      const services = await this.services.down(names, {force: bool(p, 'force'), caller: callerOf(p)});
       if (this.#dev && services.some(s => s.name === DEVSERVER && s.status === 'stopped')) await this.#dev.stop();
       // The whole stand down: the devices go back too (those pitbox booted shut down).
       const devices = names.length ? undefined : await this.#releaseAll();
@@ -2533,7 +2540,7 @@ export class Engine {
       if (names.includes(DEVSERVER)) await this.#dev?.stop();
       const blocked = names.includes(DEVSERVER) ? await this.#claimDevPort() : undefined;
       const rest = blocked ? this.#withoutDev(names) : names;
-      const services = blocked && !rest.length ? [] : await this.services.restart(rest, {force: bool(p, 'force')});
+      const services = blocked && !rest.length ? [] : await this.services.restart(rest, {force: bool(p, 'force'), caller: callerOf(p)});
       if (blocked) services.push(blocked);
       const prewarm = !blocked && names.includes(DEVSERVER) ? await this.#devUp(true) : undefined;
       return {services, prewarm};

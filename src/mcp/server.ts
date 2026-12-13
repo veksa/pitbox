@@ -293,7 +293,8 @@ export const startMcp = async (opts: {config?: string; slim?: boolean} = {}) => 
   const {config} = await loadConfig({file});
   const server = new McpServer({name: 'pitbox', version: VERSION});
   let client: DaemonClient | undefined;
-  registerTools(server as unknown as ToolServer, config, async () => (client ??= await connect({config: file})), () => (client = undefined), {
+  // The session lives as this server: what its stand starts is its own while the server runs.
+  registerTools(server as unknown as ToolServer, config, async () => (client ??= await connect({config: file, sessionPid: process.pid})), () => (client = undefined), {
     stopDaemon: async () => {
       const r = await stopProjectDaemon({config: file}, 'stop');
       return r.lines.join('\n');
