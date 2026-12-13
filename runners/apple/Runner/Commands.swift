@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 22
+let runnerVersion = 23
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -839,14 +839,16 @@ final class Commands {
         erase = String(repeating: XCUIKeyboardKey.delete.rawValue, count: held.count)
       }
     }
-    let before = req["append"] as? Bool ?? false ? ((field.value as? String) ?? "") : ""
+    // What the field holds, never its placeholder: an empty field reports the placeholder as its value, and the
+    // check after the keys then wanted placeholder + text, and the retype typed the placeholder into the field.
+    let before = req["append"] as? Bool ?? false ? shown(field) : ""
     // `field` can be the query for the focused element, which types into whichever field holds the focus when the
     // keys go: a retype first checks that the focus is still on this field — by what the field is, not where it is,
     // as a form scrolled to show the field above the keyboard moves it while it is typed into.
     let (a, _) = front(req)
     let mark = FieldMark(try field.snapshot())
     if field.elementType == .secureTextField {
-      return try secureText(field, text, held: before == (field.placeholderValue ?? "") ? 0 : before.count, mark: mark, in: a)
+      return try secureText(field, text, held: before.count, mark: mark, in: a)
     }
     let issued = Self.issues.count
     // Typed without XCUITest's waits for the app between the keys, which cost 1.5–2 s for an app that keeps busy

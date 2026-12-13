@@ -22,7 +22,7 @@ import {hid, hidChord} from './hid.ts';
 import {writeWhole} from '../../util/files.ts';
 
 /** Must match `runnerVersion` in runners/apple/Runner/Commands.swift. */
-export const RUNNER_VERSION = 22;
+export const RUNNER_VERSION = 23;
 
 const DESTINATIONS: Record<SimKind, string> = {phone: 'iOS Simulator', foldable: 'iOS Simulator', tablet: 'iOS Simulator', tv: 'tvOS Simulator', xr: 'visionOS Simulator', watch: 'watchOS Simulator'};
 

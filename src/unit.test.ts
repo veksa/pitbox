@@ -388,6 +388,16 @@ describe('the apple runner before a touch', () => {
   });
 });
 
+describe('the apple runner typing', () => {
+  it('appends to what a field holds, not to its placeholder', () => {
+    // An empty field reports its placeholder as its value: read raw, `type` into an empty field checked for
+    // placeholder + text and retyped exactly that, so the placeholder landed in the field.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    expect(swift).toMatch(/let before = req\["append"\] as\? Bool \?\? false \? shown\(field\) : ""/);
+    expect(swift).not.toMatch(/let before = [^\n]*field\.value/);
+  });
+});
+
 describe('the apple runner tree', () => {
   it('turns frames into points only through the clamping helper', () => {
     // Int(_:) traps on an infinite or NaN edge, and the system shell reports such frames (lock-screen
