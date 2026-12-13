@@ -222,7 +222,7 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
   const bin = path.join(dir, 'fake-docker-bin');
   const savedPath = process.env.PATH;
   const long = {restart: 'unless-stopped', healthcheck: {test: ['CMD', 'true']}, ports: [{target: 1}]};
-  const stack = (running: string[], n: number, then = '') => {
+  const stack = (running: string[], n: number, then = '', o: {health?: (root: string) => string; record?: Record<string, unknown>} = {}) => {
     const root = path.join(dir, `compose-${n}`);
     fs.mkdirSync(root, {recursive: true});
     const file = path.join(root, 'docker.json');
@@ -231,9 +231,14 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     process.env.PITBOX_FAKE_DOCKER = file;
     const read = () => JSON.parse(fs.readFileSync(file, 'utf8')) as {containers: Record<string, {state: string}>; calls: string[]};
     const marker = path.join(root, 'bootstrap-ran');
+    // What an earlier daemon left of its stand: read when the manager starts.
+    if (o.record) {
+      fs.mkdirSync(path.join(root, '.pitbox'), {recursive: true});
+      fs.writeFileSync(path.join(root, '.pitbox', 'pids.json'), JSON.stringify({docker: o.record}));
+    }
     // The way a product declares its compose stack: a start that brings it up and makes a bucket, a probe on one container.
     const m = new ServiceManager({root, stateDir: path.join(root, '.pitbox')}, {
-      docker: {start: `docker compose up -d --wait && ${then}touch ${JSON.stringify(marker)}`, stop: 'docker compose stop', health: 'docker:shop_postgres', startTimeout: 20},
+      docker: {start: `docker compose up -d --wait && ${then}touch ${JSON.stringify(marker)}`, stop: 'docker compose stop', health: o.health?.(root) ?? 'docker:shop_postgres', startTimeout: 20},
     });
     managers.push(m);
     return {m, read, bootstrapped: () => fs.existsSync(marker)};
@@ -262,12 +267,12 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     const {m, read, bootstrapped} = stack(['postgres'], 2);
     expect((await m.status())[0]).toMatchObject({status: 'stopped', detail: 'shop_redis stopped, shop_minio stopped'});
     const [up] = await m.up();
-    expect(up).toMatchObject({status: 'up', own: ['redis', 'minio']});
+    expect(up).toMatchObject({status: 'up', own: ['redis', 'minio'], kept: ['postgres']});
     expect(up?.detail).toBe('started redis, minio; kept postgres running (not started by pitbox); the rest of the start command did not run');
     expect(read().calls).toEqual(['up -d --wait --no-recreate redis minio']);
     expect(bootstrapped()).toBe(false);
     expect((await m.status())[0]?.status).toBe('up');
-    expect((await m.down())[0]?.detail).toBe('stopped redis, minio; left the rest running (not started by pitbox)');
+    expect((await m.down())[0]?.detail).toBe('stopped redis, minio; left postgres running (running before stand up)');
     expect(read().calls).toEqual(['up -d --wait --no-recreate redis minio', 'stop redis minio']);
     expect(read().containers.postgres?.state).toBe('running');
   }, 30_000);
@@ -276,11 +281,47 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     // The rest of the command takes a moment after the containers run: up waits for it, not only for the probe.
     const {m, read, bootstrapped} = stack([], 3, 'sleep 1 && ');
     expect((await m.status())[0]?.status).toBe('stopped');
-    expect((await m.up())[0]).toMatchObject({status: 'up', own: undefined});
+    expect((await m.up())[0]).toMatchObject({status: 'up', own: ['postgres', 'redis', 'minio'], kept: []});
     expect(read().calls).toEqual(['up -d --wait']);
     expect(bootstrapped()).toBe(true);
+    // Up again in the same daemon: still the stack this stand started.
+    expect((await m.up())[0]?.status).toBe('up');
     expect((await m.down())[0]?.status).toBe('stopped');
     expect(read().calls).toEqual(['up -d --wait', 'stop']);
+  }, 30_000);
+
+  it('leaves running at down the containers that ran before up, when a failing probe made it run the start command', async () => {
+    // The probe (a file the start command makes) fails while every container runs: the whole command runs again.
+    const {m, read, bootstrapped} = stack(['postgres', 'redis', 'minio'], 5, '', {health: root => `cmd:test -f ${JSON.stringify(path.join(root, 'bootstrap-ran'))}`});
+    expect((await m.up())[0]).toMatchObject({status: 'up', own: [], kept: ['postgres', 'redis', 'minio']});
+    expect(bootstrapped()).toBe(true);
+    expect((await m.down())[0]?.detail).toBe('left postgres, redis, minio running (running before stand up)');
+    expect(read().calls).toEqual(['up -d --wait']);
+    expect(Object.values(read().containers).map(c => c.state)).toEqual(['running', 'running', 'running']);
+  }, 30_000);
+
+  it("does not take an earlier daemon's record for its own: a stack running before up stays up at down", async () => {
+    // An earlier stand started the stack and never went down; its daemon is gone, its record is still there.
+    const {m, read} = stack(['postgres', 'redis', 'minio'], 6, '', {record: {startedAt: Date.now() - 86_400_000, detached: true, own: ['postgres', 'redis', 'minio'], kept: []}});
+    expect((await m.up())[0]).toMatchObject({status: 'external'});
+    expect((await m.down())[0]?.detail).toBe('left running (not started by pitbox)');
+    expect(read().calls).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'compose-6', '.pitbox', 'pids.json'), 'utf8'))).toEqual({});
+  }, 30_000);
+
+  it("stops at down what an earlier daemon's record shows this stand started, when no up came between", async () => {
+    // The daemon restarted between this stand's up and its down: the record on disk says what it started.
+    const {m, read} = stack(['postgres', 'redis', 'minio'], 7, '', {record: {startedAt: Date.now() - 60_000, detached: true, own: ['redis', 'minio'], kept: ['postgres']}});
+    expect((await m.down())[0]?.detail).toBe('stopped redis, minio; left postgres running (running before stand up)');
+    expect(read().calls).toEqual(['stop redis minio']);
+  }, 30_000);
+
+  it("stops nothing of an older pitbox's record, which does not say what it started, and says so", async () => {
+    const {m, read} = stack(['postgres', 'redis', 'minio'], 8, '', {record: {startedAt: Date.now() - 60_000, detached: true}});
+    const [d] = await m.down();
+    expect(d).toMatchObject({status: 'external'});
+    expect(d?.detail).toMatch(/^left running: no record of which containers this stand started/);
+    expect(read().calls).toEqual([]);
   }, 30_000);
 
   it('fails a start whose command fails after the containers came up', async () => {
