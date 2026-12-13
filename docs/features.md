@@ -1,7 +1,10 @@
 # Features
 
 What pitbox does, by area. Each tool is also described by the MCP server itself; the CLI prints the same
-compact text.
+compact text. The CLI refuses a flag the command does not take (`pitbox visual home --maks id=clock`: `unknown
+flag --maks — did you mean --mask?`, exit 1) instead of dropping it; `pitbox help` lists each command's flags, and
+`--config`, `--device`, `--json` and `--help` work with every command. A word that starts with `--` goes after a
+lone `--` (`pitbox type -- --verbose`).
 
 ## The stand
 

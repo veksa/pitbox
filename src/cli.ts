@@ -21,7 +21,7 @@ stand                           (also as the MCP tool names it: stand up, stand 
   restart <service…> [--force]  stop and start again, with the running services that depend on them
   status                        services, actors, mock, devices, forwarded ports
   logs <service|actor> [-n 40] [--grep re]
-  llm [log [-n 10]] | llm reply <text> [--match re] [--once] | llm fail [status] | llm delay <ms> | llm clear | llm reload   the LLM mock
+  llm [log [-n 10]] | llm reply <text> [--match re] [--once] | llm fail [status] [--text t] | llm delay <ms> | llm clear | llm reload   the LLM mock
   trace [id] [-n 20]            what the services and actors logged for an action (its trace id; the last action by default)
   tools                         project tools from the config
   tool <name> [param=value…]    run a project tool
@@ -44,12 +44,12 @@ android
   network full|lte|umts|edge|gsm|offline|online
   screenshot [file]
   reverse                       forward every exposed port to every device now
-  pair [wait | <ip:port> <code>]   a phone on Wi-Fi: a QR for Wireless debugging (then pair wait), or its pairing code
+  pair [wait | <ip:port> <code>] [--timeout s]   a phone on Wi-Fi: a QR for Wireless debugging (then pair wait), or its pairing code
   info
-  perf [reset [trace]]          since reset: frames, memory, the JS thread, React commits, the JS heap; trace adds the platform's trace (Android)
+  perf [reset] [trace|--trace]  since reset: frames, memory, the JS thread, React commits, the JS heap; trace adds the platform's trace (Android)
 
 ui (through the on-device runner; every action waits for the UI to settle and prints what changed)
-  snapshot [--system] [--since <hash>] [--grep w] [--in sel] [--interactive]  the screen as short lines with refs (@e12);
+  snapshot [--system] [--bounds] [--since <hash>] [--grep w] [--in sel] [--interactive]  the screen as short lines with refs (@e12);
                                 since a screen: unchanged or its changes; grep/in/interactive: only those lines
   press|longpress|doubletap <@ref | id=… | text=… | label=… | words | x,y>
   fill <selector> <text> · type <text> · key back|home|up|down|left|right|center|enter|…|<keycode> …
@@ -67,7 +67,7 @@ ui (through the on-device runner; every action waits for the UI to settle and pr
   wait [gone] <selector> [--timeout s] · wait <n>s (a plain pause) · focus · shot [name] [--scale 0.4] [--marks]
   focusmap [--max 150]           walk the screen with the D-pad: unreachable nodes, focus traps, moves that do not reverse
   visual <name> [--of <selector>] [--update] [--mask <selector>]   compare the screen (or one node) with a baseline
-  media [selector]              is it playing? motion and brightness of a region, compared on the device
+  media [selector] [--count n] [--interval ms]   is it playing? motion and brightness of a region, compared on the device
 
 media (Android emulators boot with --audio for sound; iOS simulators: screen capture, the photo library, permissions)
   mic <file|tone [hz] [2s] [-12dB]|noise [white|pink|brown] [2s] [-30dB]|silence [2s]> [+ …] [noise=pink|<file> snr=10] [gain=-6dB] [repeat=n gap=1s] [wait=10s] [bg] [force]
@@ -91,8 +91,8 @@ push (no credentials: simctl push on simulators, the app's own FCM service on An
 
 flows
   run <flow> [param=value…] [--from line] | run --steps "press id=a"   run a flow in the daemon, get one verdict
-  matrix <flow> [param=value…]  run a flow over the config's variants (devices, font scale, dark, locale)
-  suite [folder] [--tags a,b] [--exclude c] [--devices d1,d2] [--junit report.xml] [param=value…]   every flow of a folder, split over devices
+  matrix <flow> [param=value…] | matrix --steps "…"   run a flow over the config's variants (devices, font scale, dark, locale)
+  suite [folder] [--tags a,b] [--exclude c] [--devices d1,d2] [--junit report.xml] [--fresh] [param=value…]   every flow of a folder, split over devices
   goto <route> [param=value…] · as <user>
   record start | record stop [name]
   state save|restore|rm <name> · state list   device snapshot + backend dump, back in seconds
@@ -105,7 +105,7 @@ devserver
   app-log [-n 30]               the app's recent network requests and socket events
   app-errors [-n 5]             the app's recent JS errors, stacks mapped to source files
   app-console [-n 30] [--level warn|error] [--grep re]   the app's console, warnings with their source line
-  js eval <expr…>               evaluate in the app's JS runtime (statements and promises fine)
+  js eval <expr…> [--timeout s] evaluate in the app's JS runtime (statements and promises fine)
   js log <file:line> [expr…]    a logpoint: the values each time the line runs, without stopping the app
   js hits [id] [-n 20] · js clear [id]
   net fail|mock|delay|freeze <match> [--kind http|ws] [--status 503] [--body '{…}'] [--ms 3000]
@@ -113,18 +113,125 @@ devserver
 
 support
   doctor [--fix] [--only rule,…]
-  docs [name [toc|section|grep|lines] [query] [--context n] [--from a --to b]]
+  docs [name [toc|section|grep|lines] [query] [--context n] [--from a --to b] [--depth n]]
   daemon status|stop|restart
-  mcp                           MCP server on stdio
+  mcp [--slim]                  MCP server on stdio (--slim: one line per tool)
 
 leases (no daemon: for scripts and skills that drive a device with simctl or adb)
   lease acquire <device> --as "<label>" [--ttl 30m] [--purpose text] [--pid n] [--wait 5m]   take a device or renew; exits 1 naming the holder when someone else has it
   lease release <device> --as "<label>" [--force] · lease list
 
-global: --config <file>  --device <serial|avd>  --json`;
+global: --config <file>  --device <serial|avd>  --json  --help
+  a flag the command does not take is refused (did you mean …?); a word that starts with -- goes after a lone --: type -- --verbose`;
 
 /** Flags that take a list: given again, they add to it. */
 const LIST_FLAGS = new Set(['mask', 'tags', 'exclude', 'devices', 'only']);
+
+/** Flags that take no value: the word after one stays a positional. */
+const BOOLEAN_FLAGS = new Set(['wipe', 'headless', 'audio', 'slim', 'stock', 'twin', 'clear-twin', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon', 'interactive', 'once', 'trace', 'help']);
+
+/** Flags every command takes. */
+const GLOBAL_FLAGS = ['config', 'device', 'json', 'help'];
+
+/**
+ * The flags each command reads (besides the global ones); `lines` is `-n`. A flag a command does not read is refused,
+ * never dropped: `visual home --maks x` would otherwise compare the region it meant to blank.
+ */
+const COMMAND_FLAGS: Record<string, string[]> = {
+  '': [],
+  help: [],
+  init: ['dry-run', 'force'],
+  'serve-devices': ['listen'],
+  mcp: ['slim'],
+  daemon: [],
+  lease: ['as', 'ttl', 'purpose', 'pid', 'wait', 'force'],
+  stand: ['keep', 'keep-daemon', 'force', 'lines', 'grep'],
+  up: [],
+  down: ['keep-daemon', 'force'],
+  restart: ['force'],
+  status: [],
+  logs: ['lines', 'grep'],
+  llm: ['match', 'once', 'text', 'lines'],
+  trace: ['lines'],
+  tools: [],
+  tool: [],
+  actors: [],
+  actor: ['port'],
+  devices: ['all'],
+  boot: ['wipe', 'headless', 'audio', 'camera', 'stock', 'slim', 'twin', 'clear-twin'],
+  shutdown: ['force', 'pkg'],
+  device: ['purpose', 'keep', 'force', 'watch'],
+  install: ['replace', 'pkg'],
+  build: ['no-install', 'replace', 'pkg'],
+  open: ['relaunch', 'fresh', 'pkg'],
+  'stop-app': ['pkg'],
+  'clear-app': ['pkg'],
+  uninstall: ['pkg'],
+  apps: [],
+  'app-logs': ['lines', 'grep', 'level', 'all', 'pkg'],
+  settings: ['pkg'],
+  downloads: ['lines', 'wait'],
+  network: [],
+  screenshot: [],
+  reverse: [],
+  pair: ['timeout'],
+  info: [],
+  perf: ['trace', 'pkg'],
+  snapshot: ['system', 'bounds', 'since', 'grep', 'in', 'interactive'],
+  press: [],
+  longpress: [],
+  doubletap: [],
+  fill: [],
+  type: [],
+  key: [],
+  swipe: ['hold'],
+  scroll: [],
+  mouse: [],
+  rotary: [],
+  touchpad: [],
+  posture: [],
+  rotate: [],
+  window: ['pkg'],
+  wear: [],
+  widget: ['app', 'size'],
+  car: [],
+  xr: [],
+  touch: [],
+  wait: ['timeout'],
+  focus: [],
+  shot: ['scale', 'marks'],
+  focusmap: ['max'],
+  visual: ['of', 'update', 'mask'],
+  media: ['count', 'interval'],
+  mic: [],
+  capture: [],
+  camera: [],
+  library: [],
+  call: [],
+  audio: [],
+  push: ['app', 'pkg', 'expect', 'lines', 'wait'],
+  run: ['steps', 'from'],
+  matrix: ['steps'],
+  suite: ['tags', 'exclude', 'devices', 'junit', 'fresh'],
+  goto: [],
+  as: [],
+  record: [],
+  state: [],
+  dev: [],
+  fresh: [],
+  qr: ['lan'],
+  'app-tree': ['lines'],
+  'app-log': ['lines'],
+  'app-errors': ['lines'],
+  'app-console': ['lines', 'level', 'grep'],
+  js: ['timeout', 'lines'],
+  net: ['kind', 'status', 'body', 'ms'],
+  doctor: ['fix', 'only'],
+  docs: ['context', 'from', 'to', 'depth'],
+};
+
+/** `device boot|list|clean|shutdown|info …`, the MCP tool's actions, are those commands. */
+const DEVICE_ALIASES: Record<string, string[]> = {boot: ['boot'], list: ['devices'], clean: ['devices', 'clean'], shutdown: ['shutdown'], info: ['info']};
 
 type Args = {positional: string[]; flags: Record<string, string | boolean | string[]>};
 
@@ -139,18 +246,68 @@ export const parseArgs = (argv: string[]): Args => {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === '-n') {
+    if (a === '--') {
+      // Everything after `--` is a positional, even a word that starts with `--` (`type -- --verbose`).
+      positional.push(...argv.slice(i + 1));
+      break;
+    } else if (a === '-n') {
       flags.lines = argv[++i] ?? '';
     } else if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=', 2) as [string, string | undefined];
       if (v !== undefined) set(k, v);
-      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !['wipe', 'headless', 'audio', 'slim', 'stock', 'twin', 'clear-twin', 'no-install', 'replace', 'relaunch', 'fresh', 'all', 'fix', 'json', 'lan', 'system', 'bounds', 'update', 'marks', 'force', 'dry-run', 'keep', 'keep-daemon', 'interactive'].includes(k)) set(k, argv[++i]!);
+      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--') && !BOOLEAN_FLAGS.has(k)) set(k, argv[++i]!);
       else flags[k] = true;
     } else {
       positional.push(a);
     }
   }
   return {positional, flags};
+};
+
+/** Edit distance with a swap of two neighbours as one edit (`devcie` is one edit from `device`). */
+const distance = (a: string, b: string): number => {
+  const d = Array.from({length: a.length + 1}, (_, i) => Array.from({length: b.length + 1}, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  }
+  return d[a.length]![b.length]!;
+};
+
+/** The known flag an unknown one most likely meant: close in spelling, or one starts with the other; none if nothing is. */
+const closestFlag = (flag: string, known: string[]): string | undefined => {
+  const near = known
+    .map(k => ({k, d: k.startsWith(flag) || (k.length >= 3 && flag.startsWith(k)) ? Math.min(1, distance(flag, k)) : distance(flag, k)}))
+    .sort((x, y) => x.d - y.d)[0];
+  const limit = flag.length <= 3 ? 1 : flag.length <= 6 ? 2 : 3;
+  return near && near.d <= limit ? near.k : undefined;
+};
+
+const shown = (flag: string) => (flag === 'lines' ? '-n' : `--${flag}`);
+
+/**
+ * Refuses a flag the command does not read, naming the command, the flag and the flag it most likely meant; an
+ * unknown command is left to the command's own error.
+ */
+export const checkFlags = ({positional, flags}: Args): void => {
+  const [cmd = '', sub = ''] = positional;
+  const alias = cmd === 'device' ? DEVICE_ALIASES[sub] : undefined;
+  const name = alias ? alias[0]! : cmd;
+  const own = COMMAND_FLAGS[name];
+  if (!own) return;
+  const known = [...own, ...GLOBAL_FLAGS];
+  const unknown = Object.keys(flags).filter(f => !known.includes(f));
+  if (!unknown.length) return;
+  const label = alias ? `device ${sub}` : cmd || '(no command)';
+  const lines = unknown.map(f => {
+    const meant = closestFlag(f, known);
+    return `pitbox ${label}: unknown flag ${shown(f)}${meant ? ` — did you mean ${shown(meant)}?` : ''}`;
+  });
+  const takes = own.length ? `${label} takes ${own.map(shown).join(', ')}` : `${label} takes no flags of its own`;
+  throw new Error(`${lines.join('\n')}\n${takes}; every command: ${GLOBAL_FLAGS.map(shown).join(', ')} (a word that starts with -- goes after a lone --)`);
 };
 
 const kv = (items: string[]) => Object.fromEntries(items.map(s => {
@@ -218,7 +375,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
       return {method: 'shutdown', params: {...common, force: flags.force}};
     case 'device': {
       // The MCP tool's actions work here too (`device boot <avd>`, `device list`), so a hint that names one can be pasted.
-      const alias = ({boot: ['boot'], list: ['devices'], clean: ['devices', 'clean'], shutdown: ['shutdown'], info: ['info']} as Record<string, string[]>)[rest[0] ?? ''];
+      const alias = DEVICE_ALIASES[rest[0] ?? ''];
       if (alias) return toCall({positional: [...alias, ...rest.slice(1)], flags});
       if (rest[0] === 'lease') return {method: 'lease', params: {device: device ?? rest[1], purpose: flags.purpose}};
       if (rest[0] === 'release') return {method: 'release', params: {device: device ?? rest[1], keep: flags.keep, force: flags.force}};
@@ -443,6 +600,7 @@ export const standStop = (args: Args): Args =>
 
 export const main = async () => {
   const args = standStop(parseArgs(process.argv.slice(2)));
+  checkFlags(args);
   const [cmd, sub] = args.positional;
   const config = args.flags.config as string | undefined;
   if (!cmd || cmd === 'help' || args.flags.help) {

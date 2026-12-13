@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {describe, expect, it, vi} from 'vitest';
-import {failed, parseArgs, standStop, toCall} from './cli.ts';
+import {checkFlags, failed, parseArgs, standStop, toCall} from './cli.ts';
 import {bool, num} from './daemon/engine.ts';
 import {loadConfig} from './config/load.ts';
 import {configSchema, exposedPorts} from './config/schema.ts';
@@ -338,6 +338,105 @@ describe('cli', () => {
     expect(toCall(parseArgs(['device', 'clean'])).method).toBe('cleanDevices');
     expect(toCall(parseArgs(['device', 'shutdown', '--device', 'emulator-5554'])).method).toBe('shutdown');
     expect(() => toCall(parseArgs(['device', 'nope']))).toThrow(/device boot/);
+  });
+
+  const check = (...argv: string[]) => () => checkFlags(standStop(parseArgs(argv)));
+
+  it('refuses a flag the command does not take, naming the command, the flag and the one it meant', () => {
+    expect(check('visual', 'home', '--maks', 'id=clock')).toThrow(/^pitbox visual: unknown flag --maks — did you mean --mask\?\nvisual takes --of, --update, --mask; every command: --config, --device, --json, --help/);
+    expect(check('press', 'text=OK', '--devcie', 'web:ui')).toThrow(/pitbox press: unknown flag --devcie — did you mean --device\?\npress takes no flags of its own/);
+    expect(check('boot', '--hedless')).toThrow(/unknown flag --hedless — did you mean --headless\?/);
+    expect(check('wait', 'id=a', '--timout=5')).toThrow(/unknown flag --timout — did you mean --timeout\?/);
+    expect(check('suite', 'flows', '--tag', 'smoke')).toThrow(/unknown flag --tag — did you mean --tags\?/);
+    expect(check('snapshot', '--jsno')).toThrow(/did you mean --json\?/);
+    expect(check('lease', 'acquire', 'emulator-5554', '--ass', 'me')).toThrow(/pitbox lease: unknown flag --ass — did you mean --as\?/);
+    // A flag of another command is refused too, and -n where no lines are read is named as -n.
+    expect(check('snapshot', '--timeout', '5')).toThrow(/pitbox snapshot: unknown flag --timeout\n/);
+    expect(check('press', 'id=a', '-n', '5')).toThrow(/pitbox press: unknown flag -n\n/);
+    // Nothing close: no guess, the flags the command takes instead.
+    expect(check('visual', 'home', '--zzzzzz')).toThrow(/unknown flag --zzzzzz\nvisual takes/);
+    // Every unknown flag at once; the device aliases are checked as the command they are.
+    expect(check('open', '--relanch', '--frsh')).toThrow(/--relanch — did you mean --relaunch\?\n.*--frsh — did you mean --fresh\?/);
+    expect(check('device', 'boot', '--wpie')).toThrow(/pitbox device boot: unknown flag --wpie — did you mean --wipe\?/);
+    expect(check('device', 'lease', '--purpse', 'x')).toThrow(/pitbox device: unknown flag --purpse — did you mean --purpose\?/);
+    expect(check('--verison')).toThrow(/pitbox \(no command\): unknown flag --verison/);
+    // An unknown command keeps its own error.
+    expect(check('nope', '--x')).not.toThrow();
+  });
+
+  it('takes every flag the help and the docs give each command, and the global ones everywhere', () => {
+    const valid: string[][] = [
+      ['init', '--dry-run', '--force'], ['serve-devices', '--listen', '0.0.0.0:7700'], ['mcp', '--slim'], ['daemon', 'status'],
+      ['lease', 'acquire', 'emulator-5554', '--as', 'ci', '--ttl', '30m', '--purpose', 'x', '--pid', '1', '--wait', '5m'], ['lease', 'release', 'emulator-5554', '--as', 'ci', '--force'],
+      ['up', 'api'], ['down', 'api', '--keep-daemon', '--force'], ['restart', 'api', '--force'], ['status'], ['logs', 'api', '-n', '40', '--grep', 'err'],
+      ['stand', 'down', '--keep', '--keep-daemon', '--force'], ['stand', 'logs', 'api', '-n', '5', '--grep', 'x'], ['stand', 'stop'],
+      ['llm', 'reply', 'hi', '--match', 'x', '--once'], ['llm', 'fail', '500', '--text', 'boom'], ['llm', 'log', '-n', '10'], ['trace', '-n', '20'],
+      ['tools'], ['tool', 'sql', 'q=1'], ['actors'], ['actor', 'start', 't', 'n', '--port', '9'],
+      ['devices', 'clean', '--all'], ['boot', 'Pixel_8', '--wipe', '--headless', '--audio', '--camera', 'emulated', '--stock', '--slim', '--twin', '--clear-twin'],
+      ['shutdown', '--force'], ['device', 'lease', '--purpose', 'x'], ['device', 'release', '--keep', '--force'], ['device', 'pair', 'watch', '--watch', 'w'],
+      ['device', 'boot', '--wipe', '--twin'], ['device', 'clean', '--all'], ['device', 'shutdown', '--force'], ['device', 'info'], ['device', 'unpair', 'watch'],
+      ['install', 'a.apk', '--replace', '--pkg', 'p'], ['build', 'ios', '--no-install', '--replace'], ['open', '--relaunch', '--fresh', '--pkg', 'p'],
+      ['stop-app', '--pkg', 'p'], ['clear-app', '--pkg', 'p'], ['uninstall', '--pkg', 'p'], ['apps', 'x'], ['app-logs', '-n', '50', '--grep', 'x', '--level', 'E', '--all'],
+      ['settings', 'dark=true', '--pkg', 'p'], ['downloads', 'x', '-n', '10', '--wait', '5'], ['network', 'lte'], ['screenshot', 'a.png'], ['reverse'], ['pair', 'wait', '--timeout', '9'],
+      ['info'], ['perf', 'reset', '--trace'],
+      ['snapshot', '--system', '--bounds', '--since', 'abc', '--grep', 'x', '--in', 'id=a', '--interactive'], ['press', 'id=a'], ['longpress', 'id=a'], ['doubletap', 'id=a'],
+      ['fill', 'id=a', 'x'], ['type', 'x'], ['key', 'back'], ['swipe', 'up', '--hold', '500'], ['scroll', 'down', 'until', 'id=a'], ['mouse', 'hover', 'id=a'],
+      ['rotary', 'up'], ['touchpad', 'tap'], ['posture', 'half'], ['rotate', '90'], ['window', 'fullscreen', '--pkg', 'p'], ['wear', 'home'],
+      ['widget', 'add', 'Clock', '--app', 'Clock', '--size', '4x2'], ['car', 'night'], ['xr', 'recenter'], ['touch', 'up'], ['wait', 'id=a', '--timeout', '5'],
+      ['focus'], ['shot', 'a', '--scale', '0.4', '--marks'], ['focusmap', '--max', '150'], ['visual', 'home', '--of', 'id=a', '--update', '--mask', 'id=b', '--mask', 'id=c'],
+      ['media', 'id=a', '--count', '3', '--interval', '200'], ['mic', 'tone'], ['capture', 'status'], ['camera', 'status'], ['library', 'clear'], ['call', 'end'], ['audio', 'status'],
+      ['push', 'title=a', '--app', 'com.example.app'], ['push', 'tap', 'Sale', '--expect', 'away', '--pkg', 'p'], ['push', 'log', '-n', '10', '--wait', '500'],
+      ['run', 'smoke', '--from', '3'], ['run', '--steps', 'press id=a'], ['matrix', 'smoke', '--steps', 'press id=a'],
+      ['suite', 'flows', '--tags', 'a,b', '--exclude', 'c', '--devices', 'd1,d2', '--junit', 'r.xml', '--fresh'],
+      ['goto', 'home'], ['as', 'u'], ['record', 'start'], ['state', 'list'], ['dev', 'status'], ['fresh'], ['qr', '--lan'],
+      ['app-tree', '-n', '5'], ['app-log', '-n', '30'], ['app-errors', '-n', '5'], ['app-console', '-n', '30', '--level', 'warn', '--grep', 'x'],
+      ['js', 'eval', '1', '--timeout', '5'], ['js', 'hits', '-n', '20'], ['net', 'fail', 'x', '--kind', 'http', '--status', '503', '--body', '{}', '--ms', '3000'],
+      ['doctor', '--fix', '--only', 'a,b'], ['docs', 'flows', 'lines', '--context', '2', '--from', '1', '--to', '9', '--depth', '2'], ['help'],
+    ];
+    for (const argv of valid) {
+      expect(check(...argv), argv.join(' ')).not.toThrow();
+      expect(check(...argv, '--config', 'p.config.ts', '--device', 'emulator-5554', '--json', '--help'), `${argv.join(' ')} + global`).not.toThrow();
+    }
+  });
+
+  it('accepts every flag toCall, main and the lease command read, so none is refused that a command uses', () => {
+    // The flags each `case` of toCall reads, the ones main reads by command, and the lease command's.
+    const source = fs.readFileSync(path.join(import.meta.dirname, 'cli.ts'), 'utf8');
+    const body = source.slice(source.indexOf('export const toCall'), source.indexOf('/** `stand stop`'));
+    const reads = (text: string) => [...text.matchAll(/flags(?:\.([\w]+)|\['([\w-]+)'\])/g)].map(m => m[1] ?? m[2]!);
+    // Fall-through labels (`case 'press': case 'longpress':`) share the code that follows them.
+    let labels: string[] = [];
+    let code = false;
+    let seen = 0;
+    for (const line of body.split('\n')) {
+      const label = /^\s+case '([\w-]+)':/.exec(line)?.[1];
+      if (label) {
+        labels = code ? [label] : [...labels, label];
+        code = false;
+        seen++;
+        continue;
+      }
+      code = true;
+      for (const flag of reads(line)) for (const cmd of labels) expect(check(cmd, `--${flag}`), `${cmd} --${flag}`).not.toThrow();
+    }
+    expect(seen).toBeGreaterThan(60);
+    for (const [cmd, flag] of [['init', 'force'], ['init', 'dry-run'], ['serve-devices', 'listen'], ['mcp', 'slim']]) expect(check(cmd!, `--${flag}`)).not.toThrow();
+    const lease = fs.readFileSync(path.join(import.meta.dirname, 'lease/cli.ts'), 'utf8');
+    for (const flag of reads(lease)) expect(check('lease', `--${flag}`), `lease --${flag}`).not.toThrow();
+  });
+
+  it('keeps a word after a lone -- as a positional, and a value-less flag off the word after it', () => {
+    expect(parseArgs(['type', '--', '--verbose', 'x'])).toEqual({positional: ['type', '--verbose', 'x'], flags: {}});
+    expect(check('type', '--', '--verbose')).not.toThrow();
+    expect(toCall(parseArgs(['perf', '--trace', 'reset'])).params).toMatchObject({reset: true, trace: true});
+    expect(toCall(parseArgs(['llm', 'reply', '--once', 'hello'])).params).toMatchObject({once: true, text: 'hello'});
+  });
+
+  it('exits non-zero on an unknown flag before it reaches a daemon', () => {
+    const r = spawnSync(process.execPath, [path.join(import.meta.dirname, 'bin.ts'), 'visual', 'home', '--maks', 'id=clock', '--config', path.join(os.tmpdir(), 'pitbox-none', 'pitbox.config.ts')], {encoding: 'utf8'});
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/^pitbox visual: unknown flag --maks — did you mean --mask\?/);
+    expect(r.stdout).toBe('');
   });
 });
 
