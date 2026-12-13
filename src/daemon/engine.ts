@@ -2521,7 +2521,7 @@ export class Engine {
         this.#pushes.cancelScheduled();
         await this.#gateway?.stop();
       }
-      const services = await this.services.down(names);
+      const services = await this.services.down(names, {force: bool(p, 'force')});
       if (this.#dev && services.some(s => s.name === DEVSERVER && s.status === 'stopped')) await this.#dev.stop();
       // The whole stand down: the devices go back too (those pitbox booted shut down).
       const devices = names.length ? undefined : await this.#releaseAll();
@@ -2533,7 +2533,7 @@ export class Engine {
       if (names.includes(DEVSERVER)) await this.#dev?.stop();
       const blocked = names.includes(DEVSERVER) ? await this.#claimDevPort() : undefined;
       const rest = blocked ? this.#withoutDev(names) : names;
-      const services = blocked && !rest.length ? [] : await this.services.restart(rest);
+      const services = blocked && !rest.length ? [] : await this.services.restart(rest, {force: bool(p, 'force')});
       if (blocked) services.push(blocked);
       const prewarm = !blocked && names.includes(DEVSERVER) ? await this.#devUp(true) : undefined;
       return {services, prewarm};

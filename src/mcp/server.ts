@@ -104,8 +104,8 @@ export const registerTools = (server: ToolServer, config: PitboxConfig, daemon: 
   tool('status', 'Services, dev server, devices, forwarded ports.', {}, 'status');
   tool(
     'stand',
-    "Services: up (all autostart, or named; running ones are adopted), down (all: also gives the devices back and stops the project's daemon with the browsers it started; keep=true keeps the daemon), restart, logs <name>, stop (the project's daemon now, with its browsers; devices given back).",
-    {action: z.enum(['up', 'down', 'restart', 'logs', 'stop']), services: opt.list(), name: opt.str(), lines: opt.num(), grep: opt.str(), keep: opt.bool()},
+    "Services: up (all autostart, or named; running ones are adopted), down (only what this stand started; all: also gives the devices back and stops the project's daemon with the browsers it started; keep=true keeps the daemon), restart, logs <name>, stop (the project's daemon now, with its browsers; devices given back). force=true: down or restart a named service this stand did not start.",
+    {action: z.enum(['up', 'down', 'restart', 'logs', 'stop']), services: opt.list(), name: opt.str(), lines: opt.num(), grep: opt.str(), keep: opt.bool(), force: opt.bool()},
     a => ({up: 'up', down: 'down', restart: 'restart', logs: 'logs', stop: STOP_DAEMON})[a.action as string]!,
     a => (a.action === 'down' && a.keep ? {...a, keepDaemon: true} : a),
   );

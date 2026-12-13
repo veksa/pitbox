@@ -31,8 +31,8 @@ export const fmtServices = (services: ServiceState[]): string[] => {
     if (s.pid) bits.push(`pid ${s.pid}`);
     if (s.startMs !== undefined && s.status === 'up') bits.push(`in ${seconds(s.startMs)}`);
     if (s.expose.length) bits.push(`expose ${s.expose.join(',')}`);
-    const first = s.detail?.split('\n')[0];
-    if (first && s.status !== 'up' && s.status !== 'external') bits.push(`— ${first}`);
+    const first = (s.note ?? s.detail)?.split('\n')[0];
+    if (first && (s.note || (s.status !== 'up' && s.status !== 'external'))) bits.push(`— ${first}`);
     const rest = s.status === 'failed' ? s.detail?.split('\n').slice(1) : undefined;
     return [bits.join('  '), ...(rest?.length ? clipLines(rest).map(l => `    ${l}`) : [])].join('\n');
   });

@@ -316,6 +316,9 @@ describe('cli', () => {
     expect(toCall(parseArgs(['stand', 'action=up', 'services=api,db']))).toEqual({method: 'up', params: {services: ['api', 'db']}});
     expect(toCall(parseArgs(['stand', 'restart', 'api']))).toEqual({method: 'restart', params: {services: ['api']}});
     expect(toCall(parseArgs(['stand', 'action=down', 'keep=true']))).toEqual({method: 'down', params: {services: [], keepDaemon: true}});
+    expect(toCall(parseArgs(['stand', 'action=down', 'services=api', 'force=true']))).toEqual({method: 'down', params: {services: ['api'], force: true}});
+    expect(toCall(parseArgs(['down', 'api', '--force']))).toEqual({method: 'down', params: {services: ['api'], force: true}});
+    expect(toCall(parseArgs(['restart', 'api', '--force']))).toEqual({method: 'restart', params: {services: ['api'], force: true}});
     expect(toCall(parseArgs(['stand', 'logs', 'api', '-n', '20'])).params).toMatchObject({name: 'api', lines: '20'});
     expect(() => toCall(parseArgs(['stand']))).toThrow(/stand up\|down/);
     expect(standStop(parseArgs(['stand', 'action=stop'])).positional).toEqual(['daemon', 'stop']);

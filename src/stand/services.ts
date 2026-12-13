@@ -37,8 +37,15 @@ export type ServiceState = {
    * started the whole stack (`down` then runs the `stop` command); unset in a record of an older pitbox.
    */
   kept?: string[];
+  /** Said by a `down` that left the service running: why (not this stand's, another session's). */
+  note?: string;
   expose: number[];
 };
+
+/** How a stand action is asked: `force` stops a service named outright though this stand did not start it. */
+export type StandAsk = {force?: boolean};
+
+const FORCE_HINT = 'force=true (--force) stops it';
 
 type Saved = {pid?: number; startedAt: number; detached?: boolean; own?: string[]; kept?: string[]};
 
@@ -446,7 +453,17 @@ export class ServiceManager {
   }
 
   /** Stops what pitbox started; runs `stop` commands for those and for services named outright; leaves external ones alone. */
-  async down(names: string[] = []): Promise<ServiceState[]> {
+  async down(names: string[] = [], ask: StandAsk = {}): Promise<ServiceState[]> {
+    return (await this.#down(names, ask)).results;
+  }
+
+  /** `down`, and the services it refused to stop: `restart` does not start those again. */
+  async #down(names: string[], ask: StandAsk): Promise<{results: ServiceState[]; refused: Set<string>}> {
+    const refused = new Set<string>();
+    const leave = (name: string, patch: Partial<ServiceState>, note: string) => {
+      if (names.includes(name)) refused.add(name);
+      return {...this.#set(name, patch), note};
+    };
     const targets = names.length ? stopOrder(this.#services, names) : orderServices(this.#services, this.names()).reverse();
     const results: ServiceState[] = [];
     for (const name of targets) {
@@ -455,7 +472,9 @@ export class ServiceManager {
       let detail: string;
       const target = known?.startedAt !== undefined ? composeTarget(svc.start, this.#cwd(svc)) : undefined;
       const claim = target && known ? claimOf(known) : undefined;
-      if (target && known && claim !== 'whole') {
+      // Forced, a service named outright goes down with its stop command, the containers it found running too.
+      const forced = !!ask.force && names.includes(name);
+      if (target && known && claim !== 'whole' && !forced) {
         // pitbox started only part of this stack, or cannot show what it started: it stops what it can show, never
         // the containers that ran before its stand came up. A start command still running is ended first.
         if (known.pid !== undefined && startedThen(known.pid, known.startedAt) && (await liveTree(known.pid, known.startedAt ?? 0)).length) await killTreeAndWait(known.pid, 8000, known.startedAt ?? 0);
@@ -469,21 +488,25 @@ export class ServiceManager {
               ? `stopped ${own.join(', ')}; left ${left} running (running before stand up)`
               : `left ${left} running (running before stand up)`;
         if (r && r.code !== 0) detail += `; stop exited ${r.code}: ${r.stderr.trim().split('\n').pop() ?? ''}`;
-        results.push(this.#set(name, {status: claim === 'unknown' || !own.length ? 'external' : 'stopped', pid: undefined, detached: false, own: undefined, kept: undefined, startedAt: undefined, detail}));
+        if (names.includes(name)) detail += `; ${FORCE_HINT}`;
+        const patch = {status: claim === 'unknown' || !own.length ? ('external' as const) : ('stopped' as const), pid: undefined, detached: false, own: undefined, kept: undefined, startedAt: undefined, detail};
+        // What it stopped comes back with a `restart`; a service it stopped none of is refused.
+        results.push(patch.status === 'external' ? leave(name, patch, detail) : {...this.#set(name, patch), note: detail});
         continue;
       }
       if (known?.pid !== undefined && startedThen(known.pid, known.startedAt) && (await liveTree(known.pid, known.startedAt ?? 0)).length) {
         this.#set(name, {status: 'stopped'});
         const gone = await killTreeAndWait(known.pid, 8000, known.startedAt ?? 0);
         detail = gone ? `killed pid ${known.pid}` : `pid ${known.pid} did not exit`;
-      } else if (svc.stop && (names.includes(name) || known?.startedAt !== undefined)) {
-        // A stop command only for what pitbox started here (or a service named outright): a full `down` used to
+      } else if (svc.stop && (known?.startedAt !== undefined || forced)) {
+        // A stop command only for what pitbox started here, or a service named outright with force: a `down` used to
         // run `docker compose stop` under another session's or project's stand that pitbox had only found running.
         detail = 'ran stop';
       } else {
         const st = (await this.status()).find(s => s.name === name);
         detail = st?.status === 'external' ? 'left running (not started by pitbox)' : st?.detail?.includes('from another project') ? "left running (another project's)" : 'not running';
-        results.push(this.#set(name, {detail}));
+        if (detail === 'not running') results.push(this.#set(name, {detail}));
+        else results.push(leave(name, {detail}, names.includes(name) && svc.stop ? `${detail}; ${FORCE_HINT}` : detail));
         continue;
       }
       if (svc.stop) {
@@ -493,14 +516,16 @@ export class ServiceManager {
       results.push(this.#set(name, {status: 'stopped', pid: undefined, detached: false, own: undefined, kept: undefined, detail}));
     }
     this.#savePids();
-    return results;
+    return {results, refused};
   }
 
-  async restart(names: string[]): Promise<ServiceState[]> {
-    // `down` also stops what depends on the named services; those that were running come back with them.
+  async restart(names: string[], ask: StandAsk = {}): Promise<ServiceState[]> {
+    // `down` also stops what depends on the named services; those that were running come back with them. A service
+    // `down` would not stop (not this stand's) is not started again either: its answer says why.
     const running = new Set((await this.status()).filter(s => s.status === 'up' || s.status === 'external').map(s => s.name));
-    await this.down(names);
-    return this.up(restartOrder(this.#services, names, running));
+    const {results, refused} = await this.#down(names, ask);
+    const again = await this.up(restartOrder(this.#services, names, running).filter(n => !refused.has(n)));
+    return [...results.filter(r => refused.has(r.name)), ...again];
   }
 
   logTail(name: string, lines = 40, grep?: string): string[] {

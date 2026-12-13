@@ -15,9 +15,10 @@ setup
 
 stand                           (also as the MCP tool names it: stand up, stand action=up services=a,b)
   up [service…]                 start the stand (all autostart services, the LLM mock) or the named services
-  down [service…] [--keep-daemon]   stop what pitbox started; the whole stand down also gives the devices back and stops
-                                the project's daemon with the browsers it started (--keep-daemon keeps it)
-  restart <service…>            stop and start again, with the running services that depend on them
+  down [service…] [--keep-daemon] [--force]   stop what pitbox started; the whole stand down also gives the devices back
+                                and stops the project's daemon with the browsers it started (--keep-daemon keeps it);
+                                --force stops a named service this stand did not start
+  restart <service…> [--force]  stop and start again, with the running services that depend on them
   status                        services, actors, mock, devices, forwarded ports
   logs <service|actor> [-n 40] [--grep re]
   llm [log [-n 10]] | llm reply <text> [--match re] [--once] | llm fail [status] | llm delay <ms> | llm clear | llm reload   the LLM mock
@@ -179,15 +180,18 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
       const action = given.action ?? bare.shift();
       const list = (v?: string) => (v ? v.split(',').map(x => x.trim()).filter(Boolean) : []);
       const keep = given.keep === 'true' || !!flags.keep;
-      if (action === 'up' || action === 'restart') return {method: action, params: {services: [...list(given.services), ...bare]}};
-      if (action === 'down') return {method: 'down', params: {services: [...list(given.services), ...bare], ...(keep || flags['keep-daemon'] ? {keepDaemon: true} : {})}};
+      const force = given.force === 'true' || !!flags.force ? {force: true} : {};
+      if (action === 'up') return {method: action, params: {services: [...list(given.services), ...bare]}};
+      if (action === 'restart') return {method: action, params: {services: [...list(given.services), ...bare], ...force}};
+      if (action === 'down') return {method: 'down', params: {services: [...list(given.services), ...bare], ...(keep || flags['keep-daemon'] ? {keepDaemon: true} : {}), ...force}};
       if (action === 'logs') return {method: 'logs', params: {name: given.name ?? bare[0], lines: given.lines ?? flags.lines, grep: given.grep ?? flags.grep}};
       throw new Error('stand up|down|restart|logs|stop [<services…>] (also stand action=up services=a,b)');
     }
     case 'down':
-      return {method: cmd, params: {services: rest, ...(flags['keep-daemon'] ? {keepDaemon: true} : {})}};
-    case 'up':
+      return {method: cmd, params: {services: rest, ...(flags['keep-daemon'] ? {keepDaemon: true} : {}), ...(flags.force ? {force: true} : {})}};
     case 'restart':
+      return {method: cmd, params: {services: rest, ...(flags.force ? {force: true} : {})}};
+    case 'up':
       return {method: cmd, params: {services: rest}};
     case 'status':
       return {method: 'status', params: {}};

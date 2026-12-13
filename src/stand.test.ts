@@ -81,7 +81,7 @@ describe('services', () => {
     await outside.down();
   }, 30_000);
 
-  it('runs a stop command only for what it started or was named, never under a stand it found running', async () => {
+  it('runs a stop command only for what it started, or a service named with force, never under a stand it found running', async () => {
     const port = await freePort();
     const outside = new ServiceManager(ctx, {x: {start: server(port), health: `tcp:${port}`}});
     managers.push(outside);
@@ -92,7 +92,12 @@ describe('services', () => {
     expect((await m.up())[0]?.status).toBe('external');
     expect((await m.down())[0]?.detail).toMatch(/left running/);
     expect(fs.existsSync(marker)).toBe(false);
-    expect((await m.down(['x']))[0]?.detail).toBe('ran stop');
+    // Named outright, it is refused all the same, saying how to insist; a restart neither stops nor starts it.
+    const [named] = await m.down(['x']);
+    expect(named).toMatchObject({status: 'external', note: 'left running (not started by pitbox); force=true (--force) stops it'});
+    expect((await m.restart(['x']))[0]?.note).toMatch(/force=true/);
+    expect(fs.existsSync(marker)).toBe(false);
+    expect((await m.down(['x'], {force: true}))[0]?.detail).toBe('ran stop');
     expect(fs.existsSync(marker)).toBe(true);
     await outside.down();
   }, 30_000);
@@ -302,6 +307,18 @@ describe.skipIf(process.platform === 'win32')('compose stacks', () => {
     expect((await m.down())[0]?.detail).toBe('not running');
     expect(read().calls).toEqual([]);
     expect(Object.values(read().containers).map(c => c.state)).toEqual(['running', 'running', 'running']);
+  }, 30_000);
+
+  it('stops only its own services of a stack named outright, and the whole stack with force', async () => {
+    const {m, read} = stack(['postgres'], 10);
+    await m.up();
+    const [named] = await m.down(['docker']);
+    expect(named?.note).toBe('stopped redis, minio; left postgres running (running before stand up); force=true (--force) stops it');
+    expect(read().containers.postgres?.state).toBe('running');
+    await m.up();
+    expect((await m.down(['docker'], {force: true}))[0]?.detail).toBe('ran stop');
+    expect(read().calls.at(-1)).toBe('stop');
+    expect(read().containers.postgres?.state).toBe('exited');
   }, 30_000);
 
   it('runs the start command again over a stack it started whole, all of whose containers are its own', async () => {
