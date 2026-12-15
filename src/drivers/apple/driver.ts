@@ -961,7 +961,7 @@ export class AppleDriver {
     if (r.code !== 0) throw new AppleError(`fold failed: ${(r.stderr || r.stdout).trim().split('\n').pop()}`);
     const deadline = Date.now() + 8000;
     while (want !== undefined && (await folded()) !== want) {
-      if (Date.now() > deadline) throw new AppleError(`the hinge moved but the simulator stayed ${want ? 'open' : 'folded'}`, posture === 'swap' ? 'its reason is in the simulator log: SBDisplayToolService' : 'the motion service did not take the hinge angle: see locationd in the simulator log');
+      if (Date.now() > deadline) throw new AppleError(`the hinge moved but the simulator stayed ${want ? 'open' : 'folded'}`, posture === 'swap' ? 'its reason is in the simulator log: SBDisplayToolService' : 'the simulator log says whether the angle came (locationd) and why the screens did not change (SpringBoard, category DisplayContentMode)');
       await new Promise(res => setTimeout(res, 300));
     }
     const screen = foldState(await this.displays(udid));

@@ -134,8 +134,22 @@ case "hinge":
   let from = state.angle ?? (args.count > 2 ? Double(args[2]) ?? to : to)
   let seconds = args.count > 3 ? Double(args[3]) ?? 0.8 : 0.8
   // Eased like Xcode's pose buttons, so the system sees a hinge in motion rather than a jump.
+  // A longer swing crosses the last `edge` degrees at either end in one step, which the motion service smooths itself:
+  // step by step it lingers there, where the system takes the phone for flat and for half open by turns. Each turn
+  // cancels the change of screens, and after a few SpringBoard no longer makes it.
   let steps = from == to ? 0 : max(1, Int(seconds / 0.02))
-  let angles = (0...steps).map { i in steps == 0 ? to : from + (to - from) * (0.5 - 0.5 * cos(Double.pi * Double(i) / Double(steps))) }
+  let edge = 20.0
+  let angles = (0...steps).map { i -> Double in
+    if steps == 0 { return to }
+    let t = Double(i) / Double(steps)
+    let angle = from + (to - from) * (0.5 - 0.5 * cos(Double.pi * t))
+    if seconds <= 1 || i == 0 { return angle }
+    for end in [0.0, 180.0] where abs(angle - end) < edge && abs(to - from) > 2 * edge {
+      if from == end { return abs(end - edge) }
+      if to == end { return i == steps ? to : abs(end - edge) }
+    }
+    return angle
+  }
   waitOutSwapLock()
   send(angles.map { input("hinge-slider-control", "range", $0) })
   state.angle = to
