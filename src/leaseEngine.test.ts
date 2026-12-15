@@ -88,6 +88,14 @@ class FakeApple {
     this.clearedApps.push(udid);
     return {apps: ['com.example.app']};
   };
+  /** The simulators whose notification answers were forgotten, with the state each was in then. */
+  forgotNotifications: string[] = [];
+  forgetFails = new Set<string>();
+  forgetNotificationAnswers = async (udid: string) => {
+    if (this.forgetFails.has(udid)) throw new Error('forgetting the notification answer of com.example.app failed: plutil exited 1');
+    this.forgotNotifications.push(`${udid} ${this.sims.find(x => x.udid === udid)!.state}`);
+    return ['com.example.app'];
+  };
   packages = async () => ['com.example.app'];
   screenshot = async (_udid: string, file: string) => ({file});
   /** What the app-data copies of named states did, as `save|restore <udid> <name>`. */
@@ -362,8 +370,29 @@ describe('simulators', () => {
       const r = (await a.methods.boot({avd: 'iPhone 17', twin: true, clearTwin: true})) as {udid: string; instead: string; cleared: string};
       expect(r.udid).toBe('U2');
       expect(r.instead).toMatch(/took iPhone 17 \(pitbox 2\) instead/);
-      expect(r.cleared).toBe('com.example.app taken off with their data and privacy grants; keychain reset');
+      expect(r.cleared).toBe('com.example.app taken off with their data and privacy grants; keychain reset; notification answers forgotten: com.example.app');
       expect(apple.clearedApps).toEqual(['U2']);
+    });
+
+    it("forgets the apps' notification answers while the twin is still shut down, so the next install asks again", async () => {
+      const apple = leftTwin();
+      const a = await session('alice', {apple});
+      await a.methods.boot({avd: 'iPhone 17', twin: true, clearTwin: true});
+      expect(apple.forgotNotifications).toEqual(['U2 Shutdown']);
+      // Not when the twin is not cleared.
+      const b = await session('bob', {apple: leftTwin()});
+      await b.methods.boot({avd: 'iPhone 17', twin: true});
+      expect(apple.forgotNotifications).toEqual(['U2 Shutdown']);
+    });
+
+    it('gives back unbooted a twin whose notification answers cannot be forgotten, and fails the boot', async () => {
+      const apple = leftTwin();
+      apple.forgetFails.add('U2');
+      const a = await session('alice', {apple});
+      await expect(a.methods.boot({avd: 'iPhone 17', twin: true, clearTwin: true})).rejects.toThrow(/iPhone 17 \(pitbox 2\) could not be cleared: forgetting the notification answer.*given back/);
+      expect(apple.sims.find(s => s.udid === 'U2')?.state).toBe('Shutdown');
+      expect(readLease('apple', 'U2')).toBeUndefined();
+      expect(apple.clearedApps).toEqual([]);
     });
 
     it('leaves a twin taken again as it is unless asked', async () => {

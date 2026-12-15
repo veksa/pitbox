@@ -64,7 +64,8 @@ left to each agent's discipline.
   wish on through the environment. **A clean twin:** a simulator twin taken again (one pitbox created, shut down and
   held by nobody) still holds what its last session left — an installed app with its data, a sign-in in the
   keychain. `boot --clear-twin` (`device action=boot clearTwin=true`, `devices.clearTwin: true`) clears such a twin
-  once it is booted: every app taken off with its data, app groups and privacy grants, the keychain reset; pitbox's
+  as it boots: every app taken off with its data, app groups and privacy grants, its answer to the notification
+  prompt forgotten (an uninstall keeps it; done while the twin is still shut down), the keychain reset; pitbox's
   runner stays. A shut-down simulator pitbox did not create is then not taken as a twin, a new one is made instead;
   the named device, a twin the session already holds and a new twin are never cleared. Android twins need no
   clearing: each is a new copy of the AVD with no data. Boots of emulators take one

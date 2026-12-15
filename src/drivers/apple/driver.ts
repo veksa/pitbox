@@ -735,6 +735,31 @@ export class AppleDriver {
     return {apps};
   }
 
+  /**
+   * A shut-down simulator's answers to the notification prompt forgotten, for every app but Apple's and pitbox's
+   * runner: the next install of an app asks again. iOS keeps them in SpringBoard's BulletinBoard settings, not with
+   * the app: an uninstall keeps them and `simctl privacy` has no notifications service. Only while the simulator is
+   * shut down: a running one holds the file and writes it back. Answers the apps whose answer was forgotten.
+   */
+  async forgetNotificationAnswers(udid: string): Promise<string[]> {
+    if (physicalUdid(udid)) throw new AppleError('a physical device is never cleared', 'clear a simulator twin instead');
+    const sim = (await this.simulators()).find(s => s.udid === udid);
+    if (!sim) throw new AppleError(`unknown simulator ${udid}`);
+    if (sim.state !== 'Shutdown') throw new AppleError(`${sim.name} is ${sim.state.toLowerCase()}: its notification answers are forgotten only while it is shut down`);
+    const file = path.join(this.deviceSet, udid, 'data', 'Library', 'BulletinBoard', 'VersionedSectionInfo.plist');
+    if (!fs.existsSync(file)) return [];
+    const plutil = async (args: string[], what: string) => {
+      const r = await run('plutil', args, {timeoutMs: 10_000});
+      if (r.code !== 0) throw new AppleError(`${what} failed: ${failureText(r)}`);
+      return r.stdout;
+    };
+    // Each app's settings are an archived blob (<data>) under its bundle id, the only keys followed by one.
+    const xml = await plutil(['-convert', 'xml1', '-o', '-', file], 'reading the notification settings');
+    const apps = [...xml.matchAll(/<key>([\w.-]+)<\/key>\s*<data>/g)].map(m => m[1]!).filter(id => !id.startsWith('com.apple.') && !id.startsWith('dev.pitbox.'));
+    for (const id of apps) await plutil(['-remove', `sectionInfo.${id.replaceAll('.', '\\.')}`, file], `forgetting the notification answer of ${id}`);
+    return apps;
+  }
+
   /** The app's data container on this Mac (its Documents, Library, tmp); throws when the app is not installed. */
   dataContainer(udid: string, bundleId: string): Promise<string> {
     if (physicalUdid(udid)) throw new AppleError('an app\'s data container on a device is not on this Mac', 'use a simulator to read the app\'s files');

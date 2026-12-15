@@ -332,7 +332,7 @@ export const configSchema = z.object({
       /**
        * Clear a simulator twin `boot` takes again (one pitbox created, shut down and held by nobody: another
        * session's or an earlier run's), so the session starts from no app's state: every app taken off with its
-       * data, app group and privacy grants, the keychain reset. A simulator pitbox did not create is then never
+       * data, app group and privacy grants, its notification answer forgotten, the keychain reset. A simulator pitbox did not create is then never
        * taken as a twin. Never the named device. Default false; `boot --clear-twin`, `device action=boot
        * clearTwin=true` for one boot.
        */

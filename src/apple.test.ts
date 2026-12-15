@@ -902,9 +902,32 @@ describe('simulator install and uninstall', () => {
     expect(formatResult('boot', {name: 'iPhone 17 (pitbox 2)', udid: 'AAA', ms: 2000, cleared: 'com.example.app taken off with their data and privacy grants; keychain reset'})).toMatch(/\ncleared: com\.example\.app taken off/);
   });
 
+  it.runIf(process.platform === 'darwin')("forgets a shut-down twin's notification answers of every app but Apple's and pitbox's runner", async () => {
+    const set = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-bulletin-'));
+    const dir = path.join(set, 'AAA', 'data', 'Library', 'BulletinBoard');
+    fs.mkdirSync(dir, {recursive: true});
+    const file = path.join(dir, 'VersionedSectionInfo.plist');
+    const section = (id: string) => `<key>${id}</key><data>${Buffer.from(`settings of ${id}`).toString('base64')}</data>`;
+    const ids = ['com.apple.MobileSMS', 'com.example.app', 'com.example.other', 'dev.pitbox.runner.xctrunner'];
+    fs.writeFileSync(file, `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>sectionInfo</key><dict>${ids.map(section).join('')}</dict><key>sectionInfoVersionNumber</key><integer>3</integer></dict></plist>`);
+    execFileSync('plutil', ['-convert', 'binary1', file]);
+    let state = 'Booted';
+    const d = Object.assign(Object.create(AppleDriver.prototype) as AppleDriver, {deviceSet: set, simulators: async () => [{udid: 'AAA', name: 'iPhone 17 (pitbox 2)', state}]});
+    // A running simulator holds the file and writes it back: refused.
+    await expect(d.forgetNotificationAnswers('AAA')).rejects.toThrow(/only while it is shut down/);
+    state = 'Shutdown';
+    expect(await d.forgetNotificationAnswers('AAA')).toEqual(['com.example.app', 'com.example.other']);
+    const left = execFileSync('plutil', ['-convert', 'xml1', '-o', '-', file]).toString();
+    expect([...left.matchAll(/<key>([\w.-]+)<\/key>\s*<data>/g)].map(m => m[1])).toEqual(['com.apple.MobileSMS', 'dev.pitbox.runner.xctrunner']);
+    expect(left).toContain('<key>sectionInfoVersionNumber</key>');
+    expect(await d.forgetNotificationAnswers('AAA')).toEqual([]);
+    fs.rmSync(set, {recursive: true, force: true});
+  });
+
   it('never clears a physical device', async () => {
     const d = Object.create(AppleDriver.prototype) as AppleDriver;
     await expect(d.clearApps('00008110-001A2B3C4D5E6F70')).rejects.toThrow(/a physical device is never cleared/);
+    await expect(d.forgetNotificationAnswers('00008110-001A2B3C4D5E6F70')).rejects.toThrow(/a physical device is never cleared/);
   });
 });
 

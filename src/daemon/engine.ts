@@ -1176,9 +1176,10 @@ export class Engine {
    * deleted again when the session gives it back). Asked for a twin (`twin`: `boot --twin`, `devices.twin: always`), the
    * named simulator itself is never taken, free or this session's: a twin of it is, as when another session holds it.
    * Asked to clear a twin (`clearTwin`: `boot --clear-twin`, `devices.clearTwin`), a twin pitbox created and takes
-   * again — shut down, held by nobody, so another session's or an earlier run's — is cleared once booted (every app
-   * off with its data and grants, the keychain reset), and a shut-down simulator pitbox did not create is not taken
-   * as a twin: it cannot be cleared, so a new one is made instead. The named simulator itself is never cleared.
+   * again — shut down, held by nobody, so another session's or an earlier run's — is cleared (every app off with
+   * its data and grants, its answer to the notification prompt forgotten, the keychain reset), and a shut-down
+   * simulator pitbox did not create is not taken as a twin: it cannot be cleared, so a new one is made instead. The
+   * named simulator itself is never cleared.
    */
   async #bootSimulator(s: AppleDriver, name: string, opts: {wipe?: boolean; headless?: boolean; slim?: boolean; twin?: boolean; clearTwin?: boolean}) {
     const sims = await s.simulators();
@@ -1242,12 +1243,14 @@ export class Engine {
     try {
       const cfg = this.config.apple?.slim;
       const slim = (opts.slim ?? cfg !== false) ? (typeof cfg === 'object' ? cfg : true) : false;
+      // The answers to the notification prompt are forgotten before the boot: SpringBoard holds them once it runs.
+      const forgot = again && opts.clearTwin ? await this.#forgetNotificationAnswers(s, pick) : undefined;
       // A simulator pitbox made starts in the project's language, not the Mac's; one of the user's is left alone.
       const r = await s.boot(pick.udid, {...opts, slim, ...(created ? {prefs: simPrefs(this.config.apple?.locale)} : {})});
       // The boot pitbox made, on the lease: only while the simulator still runs it may a release or the reaper shut
       // it down (not one booted again later by hand or by Xcode on the same udid).
       if (!r.already && this.#leases.holderOf('apple', pick.udid)?.lease.booted) await this.#markAppleBoot(pick.udid);
-      const cleared = again && opts.clearTwin ? await this.#clearTwin(s, pick) : undefined;
+      const cleared = again && opts.clearTwin ? await this.#clearTwin(s, pick, forgot ?? []) : undefined;
       // The UI runner takes 15–20 s to start (xcodebuild test-without-building): started now, it is up by the time
       // the agent has installed and opened its app, instead of holding up the first action. A failure here is
       // said by that action, which starts it again. Only on this Mac's own simulators: a stand-in driver (a test's)
@@ -1276,13 +1279,26 @@ export class Engine {
    * cleared is shut down and given back, and the boot fails: a caller that asked for a clean twin never gets one
    * holding an earlier run's sign-in.
    */
-  async #clearTwin(s: AppleDriver, pick: Simulator): Promise<string> {
+  async #clearTwin(s: AppleDriver, pick: Simulator, forgot: string[]): Promise<string> {
     try {
       const {apps} = await s.clearApps(pick.udid);
-      return `${apps.length ? `${apps.join(', ')} taken off with their data and privacy grants` : 'no app on it'}; keychain reset`;
+      return `${apps.length ? `${apps.join(', ')} taken off with their data and privacy grants` : 'no app on it'}; keychain reset${forgot.length ? `; notification answers forgotten: ${forgot.join(', ')}` : ''}`;
     } catch (e) {
       await s.shutdown(pick.udid).catch(() => undefined);
       throw new Error(`${pick.name} could not be cleared: ${(e as Error).message.split('\n')[0]} — shut down and given back; boot again`);
+    }
+  }
+
+  /**
+   * Before a twin taken again boots (`clearTwin`): every app's answer to the notification prompt forgotten, which an
+   * uninstall keeps (AppleDriver.forgetNotificationAnswers). A twin whose answers cannot be forgotten is given back
+   * unbooted, and the boot fails, as one that cannot be cleared.
+   */
+  async #forgetNotificationAnswers(s: AppleDriver, pick: Simulator): Promise<string[]> {
+    try {
+      return await s.forgetNotificationAnswers(pick.udid);
+    } catch (e) {
+      throw new Error(`${pick.name} could not be cleared: ${(e as Error).message.split('\n')[0]} — given back; boot again`);
     }
   }
 
