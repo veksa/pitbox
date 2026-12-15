@@ -10,7 +10,7 @@
 
 import path from 'node:path';
 import type {CdpEvent, CdpPage} from './cdp.ts';
-import {CdpSession, listPages, pageMatches, pickPage} from './cdp.ts';
+import {CdpSession, devicePage, listPages, namedPages, pageMatches, pickPage} from './cdp.ts';
 import type {DevProxy} from './proxy.ts';
 import {bundleCandidates, indexMap, sourceOf, type BundlePos, type MapIndex, type RawSourceMap} from './sourcemap.ts';
 import {isHostFn, summarizeProfile, type CpuProfile, type ProfiledFn} from './jsprofile.ts';
@@ -225,9 +225,11 @@ export class JsDebugger {
     const cur = this.#session;
     // The open session serves a named device only when it is that device's page: by its name, or as the page
     // the device's name picks out of the list now (a serial is in no page's name; with one device it is that one).
-    if (cur && !cur.closed && (!device || pageMatches(cur.page, device))) return cur;
+    if (cur && !cur.closed && !device) return cur;
     // An app that was just opened lists its runtime a few seconds later, once its JS has started.
     let pages = await listPages(this.#port);
+    // A name the page only holds may be another device's in full (a simulator and its twin): the list decides.
+    if (cur && !cur.closed && device && pageMatches(cur.page, device) && (!pages.length || namedPages([...pages.filter(p => p.id !== cur.page.id), cur.page], device).includes(cur.page))) return cur;
     if (cur && !cur.closed && pickPage(pages, device)?.id === cur.page.id) return cur;
     for (const end = Date.now() + waitMs; !pages.length && Date.now() < end; ) {
       await new Promise(r => setTimeout(r, 300));
@@ -312,7 +314,7 @@ export class JsDebugger {
    */
   async readOn<T>(device: string, expression: string, timeoutMs = 5000): Promise<{value: T; app: string}> {
     const pages = await listPages(this.#port);
-    const page = pages.filter(p => pageMatches(p, device)).at(-1);
+    const page = namedPages(pages, device).at(-1);
     if (!page) {
       throw new Error(
         `${device} has no app on the dev server to inspect: no JS runtime of a dev build runs there${pages.length ? ` (debuggable apps: ${[...new Set(pages.map(p => p.deviceName ?? p.title))].join(', ')})` : ''}`,
@@ -332,6 +334,22 @@ export class JsDebugger {
     }
     const s = await this.#open(app);
     return {value: await this.#value<T>(s, expression, timeoutMs), app: s.page.deviceName ?? s.page.title};
+  }
+
+  /**
+   * When the app on `device` started, as its in-app script said in its hello: what tells the device's app from the
+   * same app on another one. Read in a session of its own, so a profile or logpoints elsewhere stay. Undefined when
+   * the device runs no dev build, or shares its name with another that does.
+   */
+  async startedOn(device: string): Promise<number | undefined> {
+    const page = devicePage(await listPages(this.#port), device);
+    if (!page) return undefined;
+    const s = await CdpSession.open(page, this.#port, 5000, this.#origins);
+    try {
+      return await this.#value<number | undefined>(s, 'globalThis.__pitbox ? globalThis.__pitbox.startedAt : undefined', 3000);
+    } finally {
+      s.close();
+    }
   }
 
   /** Evaluates `expr` in the app's global scope (statements allowed); a promise is awaited up to `timeoutMs`. */

@@ -28,7 +28,7 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
   var g: any = globalThis as any;
   if (g.__pitbox) return;
   var scriptStart = Date.now();
-  var state: any = {rules: [], trace: null, inflight: 0, last: Date.now(), log: [], sockets: [], frozenAll: false, errors: [], ch: null, fromSource: !!cfg.fromSource, console: [], consoleSeq: 0};
+  var state: any = {rules: [], trace: null, inflight: 0, last: Date.now(), log: [], sockets: [], frozenAll: false, errors: [], ch: null, fromSource: !!cfg.fromSource, console: [], consoleSeq: 0, startedAt: scriptStart};
   g.__pitbox = state;
   var seq = 0;
   var hex = function (n: number) {

@@ -37,9 +37,24 @@ const normalName = (name: string) => name.toLowerCase().replace(/[\s_]+/g, ' ').
 export const pageMatches = (page: CdpPage, device: string): boolean =>
   normalName(`${page.deviceName ?? ''} ${page.title}`).includes(normalName(device));
 
+/**
+ * The pages of the named device. A page whose device name is exactly it goes before one that only holds it: a
+ * simulator and its twin (`iPhone 17`, `iPhone 17 (pitbox 2)`) are two devices.
+ */
+export const namedPages = (pages: CdpPage[], device: string): CdpPage[] => {
+  const exact = pages.filter(p => p.deviceName !== undefined && normalName(p.deviceName) === normalName(device));
+  return exact.length ? exact : pages.filter(p => pageMatches(p, device));
+};
+
+/** The newest page of the one device of that name; undefined with none, or when several devices share the name. */
+export const devicePage = (pages: CdpPage[], device: string): CdpPage | undefined => {
+  const named = namedPages(pages, device);
+  return new Set(named.map(p => p.reactNative?.logicalDeviceId ?? p.deviceName ?? p.title)).size === 1 ? named[named.length - 1] : undefined;
+};
+
 export const pickPage = (pages: CdpPage[], device?: string): CdpPage | undefined => {
   if (!device) return pages[pages.length - 1];
-  const named = pages.filter(p => pageMatches(p, device));
+  const named = namedPages(pages, device);
   // A device serial (emulator-5554) is not in the page's name. With every page on one device (one app, or a
   // relaunch whose old runtime is still listed) the newest is the one; across devices there is no guessing.
   if (named.length) return named[named.length - 1];

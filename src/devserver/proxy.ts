@@ -415,8 +415,8 @@ export class DevProxy {
   }
 
   /** Asks every connected app; resolves with the answers that arrive within `timeoutMs`. */
-  async query<T = unknown>(what: 'idle' | 'log' | 'tree' | 'console' | 'renders', extra: Record<string, unknown> = {}, timeoutMs = 2000): Promise<{app: AppInfo; data: T}[]> {
-    const asks = [...this.#apps.values()].map(
+  async query<T = unknown>(what: 'idle' | 'log' | 'tree' | 'console' | 'renders', extra: Record<string, unknown> = {}, timeoutMs = 2000, appId?: number): Promise<{app: AppInfo; data: T}[]> {
+    const asks = [...this.#apps.values()].filter(a => appId === undefined || a.id === appId).map(
       app =>
         new Promise<{app: AppInfo; data: T} | undefined>(resolve => {
           const reqId = ++this.#reqSeq;

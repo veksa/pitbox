@@ -296,6 +296,8 @@ export class Engine {
   #pairing?: {name: string; file: string; startedAt: number; result?: {serial?: string; error?: string}; done: Promise<void>};
   /** The trace id stamped on the requests of the last action (W3C `traceparent`). */
   #lastTrace?: {id: string; at: number};
+  /** The connected app (its id at the dev server) whose React commits a device's perf window records. */
+  readonly #measured = new Map<string, number | undefined>();
   /** Devices with a platform trace running for the current perf window. */
   readonly #tracing = new Set<string>();
   /** The devices this daemon holds (lease/devices.ts): it drives no other session's device. */
@@ -545,7 +547,7 @@ export class Engine {
         this.#lastTrace = {id, at: Date.now()};
         return id;
       },
-      jsErrors: since => this.#jsErrors(since),
+      jsErrors: since => this.#jsErrors(since, t ? [t.id] : []),
       ...(t?.platform === 'apple' && this.#isLocalApple(t.s) ? {appQuiet: (quietMs: number, timeoutMs: number) => (t.s as AppleDriver).appQuiet(t.id, quietMs, timeoutMs)} : {}),
       networkIdle: async timeoutMs => {
         const proxy = this.#dev?.proxy;
@@ -650,11 +652,11 @@ export class Engine {
     return name === undefined ? undefined : path.relative(this.#loaded.root, this.#flowFile(name));
   }
 
-  /** JS errors from the apps on the dev server, as crash events. */
-  async #jsErrors(since: number) {
+  /** JS errors from the apps on the dev server, as crash events: those of the apps on `devices` when given. */
+  async #jsErrors(since: number, devices: string[] = []) {
     const proxy = this.#dev?.proxy;
     if (!proxy) return [];
-    return (await proxy.errorsSince(since)).map(e => ({
+    return (await this.#errorsOn(await proxy.errorsSince(since), devices)).map(e => ({
       at: e.at,
       kind: 'js-error' as const,
       summary: `${e.message}${e.fatal ? ' (fatal)' : ''}`,
@@ -685,11 +687,11 @@ export class Engine {
    * `nested()`, whose device is its parent's: the one the parent resolved, or resolves at the sub-flow's first step
    * that needs one. A `device X` in the sub-flow moves the rest of the sub-flow only; its parent goes on where it was.
    */
-  #flowHost(device?: string, variant?: string, parent?: {at: () => Promise<string>; any: () => boolean}): FlowHost {
+  #flowHost(device?: string, variant?: string, parent?: {at: () => Promise<string>; any: () => boolean}, used = new Set<string>()): FlowHost {
     let pinned: Promise<string> | undefined;
     const at = (): Promise<string> => {
       if (!pinned && parent) return parent.at();
-      pinned ??= this.#pinDevice(device).catch(e => {
+      pinned ??= this.#pinDevice(device).then(id => (used.add(id), id)).catch(e => {
         // Not kept when it fails: the step that asked reports why, and the next one asks again.
         pinned = undefined;
         // A run that names no device meets it at its first step that needs one, wherever that step is (in a sub-flow
@@ -704,8 +706,8 @@ export class Engine {
     // For steps that also run with no device at all (a tool, a backend-only state): the run's device once it has one.
     const ifAny = async (): Promise<string | undefined> => (any() ? at() : undefined);
     return {
-      nested: () => this.#flowHost(undefined, variant, {at, any}),
-      jsErrors: since => this.#jsErrors(since),
+      nested: () => this.#flowHost(undefined, variant, {at, any}, used),
+      jsErrors: since => this.#jsErrors(since, [...used].filter(d => !/^(web|mac):/.test(d))),
       log: line => this.#log(line),
       perf: async (reset, trace) => {
         const data = await this.methods.perf({device: await at(), reset, trace});
@@ -727,6 +729,7 @@ export class Engine {
       setDevice: async name => {
         const id = await this.#pinDevice(name);
         device = id;
+        used.add(id);
         pinned = Promise.resolve(id);
       },
       ui: async () => this.ui(await at()),
@@ -820,6 +823,37 @@ export class Engine {
     if (a) return a.model ?? device;
     const sims = await this.apple?.simulators().catch(() => []);
     return sims?.find(s => s.udid === device || s.name === device)?.name ?? device;
+  }
+
+  /**
+   * The app connected to the dev server from `device` (a serial or udid), by its id there. The only one of the
+   * platform is it; among several it is the one whose start time the device's own runtime gives. Undefined when they
+   * cannot be told apart.
+   */
+  async #appOn(device: string, platform: string): Promise<number | undefined> {
+    const apps = this.#dev?.proxy.apps().filter(a => a.hello?.platform === platform) ?? [];
+    if (apps.length < 2) return apps[0]?.id;
+    const name = await this.#jsDevice(device);
+    const started = name ? await this.#dev!.js.startedOn(name).catch(() => undefined) : undefined;
+    return started === undefined ? undefined : apps.find(a => a.hello?.startedAt === started)?.id;
+  }
+
+  /**
+   * The errors without those of apps known to run on other devices. One from an app that is gone, or on a device that
+   * cannot be told from another, stays: an error shown twice is better than one lost.
+   */
+  async #errorsOn<E extends {app: number}>(errors: E[], devices: string[]): Promise<E[]> {
+    const apps = this.#dev?.proxy.apps() ?? [];
+    if (!errors.length || !devices.length || apps.length < 2) return errors;
+    const own = new Set<number>();
+    for (const d of devices) {
+      const t = await this.#target(d, {observe: true}).catch(() => undefined);
+      if (!t) return errors;
+      const id = await this.#appOn(t.id, t.platform === 'apple' ? 'ios' : 'android');
+      if (id === undefined) return errors;
+      own.add(id);
+    }
+    return errors.filter(x => own.has(x.app) || !apps.some(a => a.id === x.app));
   }
 
   /** The local simulators, or a remote Mac's when `apple.remote` names one. */
@@ -2633,7 +2667,10 @@ export class Engine {
       if (!this.#dev) throw new Error('no devserver in the config');
       const proxy = this.#dev.proxy;
       type Entry = {n: number; l: string; at: number; m: string; stack?: string};
-      const answers = await proxy.query<Entry[]>('console', {}, 3000);
+      // A named device: its own app's console, when it can be told from the same app on another device.
+      const device = str(p, 'device');
+      const t = device ? await this.#target(device, {observe: true}) : undefined;
+      const answers = await proxy.query<Entry[]>('console', {}, 3000, t ? await this.#appOn(t.id, t.platform === 'apple' ? 'ios' : 'android') : undefined);
       const apps = await Promise.all(
         answers.map(async a => {
           const all = Array.isArray(a.data) ? a.data : [];
@@ -2655,7 +2692,8 @@ export class Engine {
         return {errors: errors.slice(-(num(p, 'limit') ?? 5))};
       }
       if (!this.#dev) throw new Error('no devserver in the config');
-      const errors = await this.#dev.proxy.errorsSince(since);
+      const device = str(p, 'device');
+      const errors = await this.#errorsOn(await this.#dev.proxy.errorsSince(since), device ? [device] : []);
       return {errors: errors.slice(-(num(p, 'limit') ?? 5))};
     },
 
@@ -3867,18 +3905,24 @@ export class Engine {
       if (!dev) return device;
       // React commits come from the in-app script of the target's app: with apps on two platforms, its own.
       const platform = t.platform === 'apple' ? 'ios' : 'android';
-      const renders = async (q: Record<string, unknown>) => {
-        if (!dev.proxy.listening) return undefined;
-        const answers = await dev.proxy.query<Record<string, unknown>>('renders', q, 2000);
-        return (answers.find(a => a.app.hello?.platform === platform) ?? answers[0])?.data;
-      };
+      // With the app on several devices of the platform, this device's own: never another's commits.
+      const renders = async (q: Record<string, unknown>, app: number | undefined) =>
+        app === undefined ? undefined : (await dev.proxy.query<Record<string, unknown>>('renders', q, 2000, app))[0]?.data;
+      const reactNote = `React commits not read: the app runs on several ${platform} devices and this one's could not be told apart\nhint: measure with the app open on one ${platform} device`;
       if (reset) {
-        const [jsProfiling, react] = await Promise.all([dev.js.profileStart(await this.#jsDevice(str(p, 'device'))).catch(() => false), renders({start: true}).catch(() => undefined)]);
+        // Told apart before the profiler starts: on older runtimes a second debugger session would end it.
+        const app = dev.proxy.listening ? await this.#appOn(t.id, platform) : undefined;
+        this.#measured.set(t.id, app);
+        const severalApps = app === undefined && dev.proxy.apps().some(a => a.hello?.platform === platform);
+        if (severalApps) device.note = [device.note, reactNote].filter(Boolean).join(' · ');
+        const [jsProfiling, react] = await Promise.all([dev.js.profileStart(await this.#jsDevice(str(p, 'device') ?? t.id)).catch(() => false), renders({start: true}, app).catch(() => undefined)]);
         return {...device, jsProfiling, reactRecording: !!react?.started && react.react !== false};
       }
+      const app = this.#measured.get(t.id);
+      this.#measured.delete(t.id);
       const [js, react] = await Promise.all([
         dev.js.profileStop().catch(e => ({ms: 0, busyMs: 0, samples: 0, self: [], app: [], note: `no JS profile: ${(e as Error).message}`})),
-        renders({stop: true}).catch(() => undefined),
+        renders({stop: true}, app).catch(() => undefined),
       ]);
       return {...device, js, react: react && !react.error ? react : undefined};
     },

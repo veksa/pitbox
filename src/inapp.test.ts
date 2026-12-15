@@ -400,6 +400,9 @@ describe('proxy with the in-app script', () => {
     await new Promise(r => setTimeout(r, 100));
     expect(proxy.apps()[0]?.hello?.bundle).toBe(bundle);
     expect((await proxy.query<{inflight: number}>('idle'))[0]?.data.inflight).toBe(2);
+    const id = proxy.apps()[0]!.id;
+    expect((await proxy.query('idle', {}, 2000, id)).map(a => a.app.id)).toEqual([id]);
+    expect(await proxy.query('idle', {}, 2000, id + 1)).toEqual([]);
 
     // Frames: one above the in-app script, one inside it (pitbox's own, dropped), one below it (shifted back).
     const scriptLines = inAppScript({...cfg, bundle, http: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}/pitbox/app`}).split('\n').length - 1;

@@ -2103,7 +2103,7 @@ SPEC CHECKSUMS:
   React-bridging: 48b96b1b423710103381dd90478513fff84456c4
   React-callinvoker: 8eb02682e7fc3ddc0e25a8d96eb5733c367436e8
   React-Core: 4cce9d3d50bd1544f33379cde3ae22175f6a1bcb
-  React-Core-prebuilt: dbd0bf94bbe1a1714bd4e27bc4f1bf33c02bb7b3
+  React-Core-prebuilt: 6d54f52ab5491f5c294aceb9615ec97ad179415c
   React-CoreModules: c96f14c068269b233fcabc8add64963132a371a2
   React-cxxreact: 2956b35d64e2e5594607d359df31454a999acbed
   React-cxxstableapi: 7019410c5d74d0a60cae97b5a636cd42017370a3
@@ -2176,4 +2176,4 @@ SPEC CHECKSUMS:
 
 PODFILE CHECKSUM: 04a6ca9ab5f7d51f155012cb30e18619a92cd327
 
-COCOAPODS: 1.16.2
+COCOAPODS: 1.17.0

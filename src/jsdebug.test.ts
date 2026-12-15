@@ -5,7 +5,7 @@ import http from 'node:http';
 import vm from 'node:vm';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {WebSocketServer} from 'ws';
-import {pickPage, type CdpPage} from './devserver/cdp.ts';
+import {devicePage, namedPages, pickPage, type CdpPage} from './devserver/cdp.ts';
 import {checkExprs, conditionFor, JsDebugger, mapPathOf, parseAt} from './devserver/jsdebug.ts';
 import type {DevProxy} from './devserver/proxy.ts';
 import {summarizeProfile, type CpuProfile} from './devserver/jsprofile.ts';
@@ -140,6 +140,19 @@ describe('logpoint inputs', () => {
     expect(pickPage([two[0]!], 'emulator-5554')?.id).toBe('a');
     // A relaunch: the old runtime of the same device is still listed next to the new one.
     expect(pickPage([page('old', 'Pixel 9 - API 36'), page('new', 'Pixel 9 - API 36')], 'emulator-5554')?.id).toBe('new');
+  });
+
+  it('tells a simulator from its twin, and says nothing when two devices share a name', () => {
+    const page = (id: string, deviceName: string, logicalDeviceId?: string): CdpPage => ({id, title: `app (${deviceName})`, deviceName, webSocketDebuggerUrl: `ws://x/${id}`, reactNative: {logicalDeviceId}});
+    const twins = [page('base', 'iPhone 17', 'd1'), page('twin', 'iPhone 17 (pitbox 2)', 'd2')];
+    expect(pickPage(twins, 'iPhone 17')?.id).toBe('base');
+    expect(pickPage(twins, 'iPhone 17 (pitbox 2)')?.id).toBe('twin');
+    expect(namedPages([twins[1]!], 'iPhone 17').map(p => p.id)).toEqual(['twin']);
+    expect(devicePage(twins, 'iPhone 17')?.id).toBe('base');
+    // A relaunch lists two runtimes of one device; two emulators of one model are two devices.
+    expect(devicePage([page('old', 'sdk_gphone64', 'd1'), page('new', 'sdk_gphone64', 'd1')], 'sdk gphone64')?.id).toBe('new');
+    expect(devicePage([page('a', 'sdk_gphone64', 'd1'), page('b', 'sdk_gphone64', 'd2')], 'sdk gphone64')).toBeUndefined();
+    expect(devicePage(twins, 'Pixel 9')).toBeUndefined();
   });
 
   it('matches the model adb spells with underscores to the page that spells it with spaces', () => {
