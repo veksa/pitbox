@@ -11,14 +11,31 @@ enum Images {
   /// would always match. Set for each command that takes an image.
   static var window: XCUIElement?
 
+  /// The screen the app is on when it is not the main one (an open foldable). Set for each command that takes an image.
+  static var lit: XCUIScreen?
+
   /// visionOS reports element bounds in a space of its own, not as places on the window's image.
   static func checkRegions(_ any: Bool) throws {
     if any && window != nil { throw RunnerError("a part of the window cannot be picked out on visionOS: element bounds are not places on its image — check the whole window") }
   }
 
+  /// The bitmap the way it is looked at: a foldable's inner screen hands it over lying on its side, with the turn only
+  /// in the image's orientation, which `cgImage` leaves out.
+  private static func upright(_ image: UIImage) -> UIImage {
+    #if os(iOS)
+    guard image.imageOrientation != .up else { return image }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = image.scale
+    format.opaque = true
+    return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
+    #else
+    return image
+    #endif
+  }
+
   private static func screen() -> (cg: CGImage, points: CGSize) {
-    let image = window?.screenshot().image ?? XCUIScreen.main.screenshot().image
-    guard let cg = image.cgImage else { fatalError("screenshot has no bitmap") }
+    let image = window?.screenshot().image ?? (lit ?? XCUIScreen.main).screenshot().image
+    guard let cg = upright(image).cgImage else { fatalError("screenshot has no bitmap") }
     return (cg, image.size)
   }
 

@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 23
+let runnerVersion = 24
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -181,7 +181,8 @@ final class Commands {
       let hold = cmd == "longpress" ? double(req, "hold", 800) / 1000 : 0
       let (target, frontId) = front(req)
       Quiescence.beforeEvent(target, animations: req["animations"] as? Bool ?? true)
-      if Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
+      // On a foldable's inner screen the touch goes through the window there: the record below is for the main screen.
+      if Screens.window(of: target) == nil, Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
       #endif
       let c = coordinate(req)
       let started = Date()
@@ -207,6 +208,8 @@ final class Commands {
     case "screenshot", "fingerprint", "frames":
       #if os(visionOS)
       Images.window = front(req).0.windows.firstMatch
+      #elseif os(iOS)
+      Images.lit = Screens.window(of: front(req).0)?.screen
       #endif
       return try image(cmd, req)
     case "relays": return ["relayed": [Int]()]
@@ -278,7 +281,11 @@ final class Commands {
   }
 
   private func info(_ req: [String: Any]) -> [String: Any] {
-    var size = XCUIScreen.main.screenshot().image.size
+    var screen = XCUIScreen.main
+    #if os(iOS)
+    if let lit = Screens.window(of: front(req).0)?.screen { screen = lit }
+    #endif
+    var size = screen.screenshot().image.size
     // visionOS has no screen to capture (a 1x1 image): the app's frame is the space its windows live in.
     if size.width < 10 { size = front(req).0.frame.size }
     #if os(tvOS)
@@ -382,6 +389,9 @@ final class Commands {
     #if os(visionOS)
     screen = CGRect(x: -100_000, y: -100_000, width: 200_000, height: 200_000)
     #else
+    #if os(iOS)
+    if let lit = Screens.frame(in: root) { screen = lit }
+    #endif
     if screen.width < 10 { screen = CGRect(x: -100_000, y: -100_000, width: 200_000, height: 200_000) }
     #endif
     windows.append(["type": "app", "title": root.label, "pkg": id])
@@ -734,6 +744,10 @@ final class Commands {
     let under = a.windows.allElementsBoundByIndex.filter { $0.frame.contains(point) }
     if let w = under.min(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
       return w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: x - w.frame.minX, dy: y - w.frame.minY))
+    }
+    #elseif os(iOS)
+    if let w = Screens.window(of: a)?.element {
+      return w.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x - w.frame.minX, dy: y - w.frame.minY))
     }
     #endif
     return a.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: x, dy: y))

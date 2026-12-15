@@ -16,10 +16,24 @@ expect text="landscape"
 expect id=title
 posture open
 expect text="landscape"
+# The inner screen is not XCUITest's main one: a touch, a swipe and an image have to reach the screen that is lit.
+fill id=name "Ada"
+# The wide screen is low: the button is under the keyboard, which the tree has to know of.
+key enter
+press id=greet
+expect text="Hello, Ada"
+scroll down until text="Row 40"
+expect id=row_40
+scroll up until id=greet
 rotate 90
 expect text="portrait"
+fill id=name "Eve"
+key enter
+press id=greet
+expect text="Hello, Eve"
 rotate 0
 posture closed slow
+scroll up until id=orientation
 expect text="portrait"
 posture swap
 expect text="landscape"
