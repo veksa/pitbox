@@ -959,11 +959,23 @@ export class AppleDriver {
     const args = posture === 'swap' ? ['swap', '0.5'] : ['hinge', String(angle), was ? '0' : '180', String(seconds)];
     const r = await this.simctl(['spawn', udid, await foldTool(), ...args], {timeoutMs: 60_000});
     if (r.code !== 0) throw new AppleError(`fold failed: ${(r.stderr || r.stdout).trim().split('\n').pop()}`);
-    const deadline = Date.now() + 8000;
-    while (want !== undefined && (await folded()) !== want) {
-      if (Date.now() > deadline) throw new AppleError(`the hinge moved but the simulator stayed ${want ? 'open' : 'folded'}`, posture === 'swap' ? 'its reason is in the simulator log: SBDisplayToolService' : 'the simulator log says whether the angle came (locationd) and why the screens did not change (SpringBoard, category DisplayContentMode)');
-      await new Promise(res => setTimeout(res, 300));
+    const reached = async (ms: number) => {
+      const deadline = Date.now() + ms;
+      while (want !== undefined && (await folded()) !== want) {
+        if (Date.now() > deadline) return false;
+        await new Promise(res => setTimeout(res, 300));
+      }
+      return true;
+    };
+    let changed = await reached(posture === 'swap' ? 8000 : 5000);
+    if (!changed && posture !== 'swap') {
+      // SpringBoard can cancel the change of screens twice within a moment as the swing begins, and then makes none
+      // however the hinge moves: the hinge is where it was sent and the other screen is lit. Changed over directly,
+      // the screens agree with the hinge again.
+      const s = await this.simctl(['spawn', udid, await foldTool(), 'swap', '0.5'], {timeoutMs: 60_000});
+      changed = s.code === 0 && (await reached(8000));
     }
+    if (!changed) throw new AppleError(`the hinge moved but the simulator stayed ${want ? 'open' : 'folded'}`, posture === 'swap' ? 'its reason is in the simulator log: SBDisplayToolService' : 'the simulator log says whether the angle came (locationd) and why the screens did not change (SpringBoard, category DisplayContentMode)');
     const screen = foldState(await this.displays(udid));
     return {udid, posture, states, ...(angle !== undefined ? {angle} : {}), ...(screen ? {screen} : {}), ms: Date.now() - t0};
   }
