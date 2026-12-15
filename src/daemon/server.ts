@@ -184,8 +184,14 @@ const start = async (configFile: string | undefined, project: {file: string; sta
       const t0 = Date.now();
       if (logged) log(`${method} started`);
       let result: unknown;
+      // The client gone before its answer (its process ended, Ctrl-C, its own timeout): a boot under way for it is
+      // cancelled, never left running with no lease (Engine.call).
+      const gone = new AbortController();
+      res.on('close', () => {
+        if (!res.writableFinished) gone.abort(new Error('the client that asked for it went away'));
+      });
       try {
-        result = await engine.call(method, body.params ?? {}, parseCaller(req.headers[CALLER_HEADER]));
+        result = await engine.call(method, body.params ?? {}, parseCaller(req.headers[CALLER_HEADER]), gone.signal);
         if (logged) log(`${method} done in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
       } catch (e) {
         if (logged) log(`${method} failed after ${((Date.now() - t0) / 1000).toFixed(1)} s: ${String((e as Error)?.message ?? e).split('\n')[0]}`);

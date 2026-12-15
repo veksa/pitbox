@@ -6,6 +6,7 @@ import {codeFingerprint, flowCovers, flowsRun, passKey, PassedFlows} from '../fl
 import {parseLocation, routeSummary, RouteMover, type LatLon} from '../drivers/location.ts';
 import {simPrefs} from '../drivers/apple/simPrefs.ts';
 import {WebRunner, type WebDialogs} from '../drivers/web/runner.ts';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import fs from 'node:fs';
@@ -1212,6 +1213,41 @@ export class Engine {
   /** Devices on their way up for this session: not online yet, and not to be dropped by the heartbeat. */
   readonly #booting = new Set<string>();
 
+  /** Aborted when the daemon stops: every boot under way is cancelled (#bootSignal). */
+  readonly #stopBoots = new AbortController();
+  /** The signal of the client call running now: aborted when the client goes away before its answer (server.ts). */
+  readonly #callSignal = new AsyncLocalStorage<AbortSignal | undefined>();
+  /** Boots under way, with the undoing of a cancelled one: a stop waits for them before it gives devices back. */
+  readonly #bootsUnderWay = new Set<Promise<unknown>>();
+
+  /** What cancels a boot: the daemon stopping, and the client that asked for it going away. */
+  #bootSignal(): AbortSignal {
+    const call = this.#callSignal.getStore();
+    return call ? AbortSignal.any([this.#stopBoots.signal, call]) : this.#stopBoots.signal;
+  }
+
+  /** Counts a boot as under way until it settles, its clean-up included. */
+  #track<T>(boot: Promise<T>): Promise<T> {
+    this.#bootsUnderWay.add(boot);
+    void boot.catch(() => undefined).finally(() => this.#bootsUnderWay.delete(boot));
+    return boot;
+  }
+
+  /**
+   * The wait for a boot, given up as soon as `signal` is aborted: the boot is then cancelled, and the caller undoes
+   * what it started (the emulator killed, the simulator shut down, its lease and its copy given back).
+   */
+  static untilCancelled<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+    void work.catch(() => undefined);
+    const cancelled = () => new Error(`boot cancelled: ${String((signal.reason as Error)?.message ?? signal.reason ?? 'cancelled')}`);
+    if (signal.aborted) return Promise.reject(cancelled());
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(cancelled());
+      signal.addEventListener('abort', onAbort, {once: true});
+      work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    });
+  }
+
   /**
    * Boots a simulator for this session: the named one when it is shut down and nobody holds it, or already this
    * session's. When another session holds it, or it runs with no lease (another tool or an older pitbox may drive
@@ -1282,6 +1318,8 @@ export class Engine {
     }
     const starting = pick.state !== 'Booted';
     const warning = starting ? bootWarning('apple', await this.#runningDevices()) : undefined;
+    const signal = this.#bootSignal();
+    let booting: ReturnType<AppleDriver['boot']> | undefined;
     this.#booting.add(pick.udid);
     try {
       const cfg = this.config.apple?.slim;
@@ -1289,7 +1327,8 @@ export class Engine {
       // The answers to the notification prompt are forgotten before the boot: SpringBoard holds them once it runs.
       const forgot = again && opts.clearTwin ? await this.#forgetNotificationAnswers(s, pick) : undefined;
       // A simulator pitbox made starts in the project's language, not the Mac's; one of the user's is left alone.
-      const r = await s.boot(pick.udid, {...opts, slim, ...(created ? {prefs: simPrefs(this.config.apple?.locale)} : {})});
+      booting = s.boot(pick.udid, {...opts, slim, ...(created ? {prefs: simPrefs(this.config.apple?.locale)} : {})});
+      const r = await Engine.untilCancelled(booting, signal);
       // The boot pitbox made, on the lease: only while the simulator still runs it may a release or the reaper shut
       // it down (not one booted again later by hand or by Xcode on the same udid).
       if (!r.already && this.#leases.holderOf('apple', pick.udid)?.lease.booted) await this.#markAppleBoot(pick.udid);
@@ -1307,6 +1346,13 @@ export class Engine {
         ...(warning ? {warning} : {}),
       };
     } catch (e) {
+      // A boot cancelled (the daemon stopping, the client gone) is shut down: once given back it would be nobody's.
+      // Shut down at once, which ends simctl's wait, and again once its boot settled, in case it came up after.
+      if (starting && booting && signal.aborted) {
+        await s.shutdown(pick.udid).catch(() => undefined);
+        await Promise.race([booting.catch(() => undefined), new Promise(r => setTimeout(r, 20_000))]);
+        await s.shutdown(pick.udid).catch(() => undefined);
+      }
       if (starting) {
         this.#leases.release('apple', pick.udid);
         if (created) await this.#deleteCreated(s, pick.udid);
@@ -1787,6 +1833,7 @@ export class Engine {
       own = await findOwn();
     }
     if (own) return this.#answerOwn(a, own, ownLease!.name, opts.audio, opts.camera);
+    const signal = this.#bootSignal();
     const warning = bootWarning('android', await this.#runningDevices());
     let launch: Launch | undefined;
     let twin: string | undefined;
@@ -1798,6 +1845,8 @@ export class Engine {
       // From the decision until the new emulator shows (in adb, or on the AVD's lock), one boot at a time on the
       // machine: two sessions booting one AVD at once would both find it free, and each take the other's emulator.
       await machineLock('android-boot', async () => {
+        // Cancelled while it waited for the lock: nothing launched.
+        if (signal.aborted) await Engine.untilCancelled(Promise.resolve(), signal);
         const all = await a.devices();
         // Any state: an instance still starting (seen by its discovery file before adb lists it), or offline.
         const listed = all.filter(d => d.emulator && d.avd === avd);
@@ -1827,7 +1876,7 @@ export class Engine {
         // and deleting it never waits on a snapshot being written.
         const copy = made ? (made.snapshot ? {snapshot: made.snapshot, timeoutMs: 600_000} : {noSnapshot: true, timeoutMs: 600_000}) : {};
         launch = await a.launch(twin ?? avd, {...opts, newInstance: newInstance && !twin, ...copy}, all);
-        await a.untilListed(launch);
+        await Engine.untilCancelled(a.untilListed(launch), signal);
         // Held for seconds per boot (until the new emulator writes its discovery file): a queue of boots waits its
         // turn instead of being refused.
       }, 15 * 60_000);
@@ -1841,9 +1890,10 @@ export class Engine {
     const l = launch!;
     let r: Awaited<ReturnType<AndroidDriver['untilBooted']>>;
     try {
-      r = await a.untilBooted(l);
+      r = await Engine.untilCancelled(a.untilBooted(l), signal);
     } catch (e) {
-      // Not left running behind the session's back, nor its copy left on disk.
+      // Not left running behind the session's back, nor its copy left on disk: also a boot cancelled (the daemon
+      // stopping, the client gone), whose emulator has no lease yet and would be nobody's.
       await a.abort(l);
       if (twin) await this.#deleteCreatedAvd(a, twin);
       throw e;
@@ -2009,8 +2059,20 @@ export class Engine {
     let serial: string | undefined;
     let l: Launch | undefined;
     try {
-      l = await a.launch(name, {headless: opts.headless, gpu: opts.gpu, audio: opts.audio, camera: opts.camera, noSnapshot: true, timeoutMs: 600_000});
-      serial = (await a.untilBooted(l)).serial;
+      // A daemon that stops cancels the template's boot too: its emulator is killed below (catch), and the stop
+      // waits for that.
+      const signal = this.#stopBoots.signal;
+      if (signal.aborted) throw new Error('the daemon is stopping');
+      const launched = await a.launch(name, {headless: opts.headless, gpu: opts.gpu, audio: opts.audio, camera: opts.camera, noSnapshot: true, timeoutMs: 600_000});
+      l = launched;
+      serial = (
+        await this.#track(
+          Engine.untilCancelled(a.untilBooted(launched), signal).catch(async e => {
+            await a.abort(launched).catch(() => undefined);
+            throw e;
+          }),
+        )
+      ).serial;
       // Held apart from every session (whose devices the agent picks from): nobody takes it while it is made.
       acquireLease('android', serial, TEMPLATE_HOLDER(), {name, ttlMs: DAEMON_TTL_MS});
       await this.#slimEmulator(a, serial, opts.slim);
@@ -2456,6 +2518,10 @@ export class Engine {
   }
 
   async stopAll(opts: {release?: boolean} = {}) {
+    // A boot under way has no lease yet that the next daemon could adopt: it is cancelled, its emulator or simulator
+    // stopped and given back, before anything else goes. A boot that finished is a device like any other below.
+    this.#stopBoots.abort(new Error('the daemon is stopping'));
+    await Promise.allSettled([...this.#bootsUnderWay]);
     if (this.#watchTimer) clearTimeout(this.#watchTimer);
     if (this.#beatTimer) clearTimeout(this.#beatTimer);
     this.actors.stopAll();
@@ -2530,13 +2596,14 @@ export class Engine {
 
   /** RPC entry point. */
   /** A call of a client; `caller` is the session it comes from (the client's header), for the stand's records. */
-  async call(method: string, p: Params = {}, caller?: StandCaller): Promise<unknown> {
+  /** `signal`: aborted when the client goes away before its answer; a boot under way for the call is then cancelled. */
+  async call(method: string, p: Params = {}, caller?: StandCaller, signal?: AbortSignal): Promise<unknown> {
     await this.refresh();
     const fn = (this.methods as Record<string, (p: Params) => Promise<unknown>>)[method];
     if (!fn) throw new Error(`unknown method: ${method}`);
     checkAppIds(p);
     this.services.seen(caller);
-    return fn(caller && STAND_METHODS.has(method) ? {...p, [CALLER]: caller} : p);
+    return this.#callSignal.run(signal, () => fn(caller && STAND_METHODS.has(method) ? {...p, [CALLER]: caller} : p));
   }
 
   readonly methods = {
@@ -2960,12 +3027,12 @@ export class Engine {
       if (s && !(a?.avds().some(x => x.name === name)) && (!a || pickSimulator(await s.simulators(), name))) {
         // A twin taken again cleared first: asked for this boot (`--clear-twin`, `clearTwin=true`), else the config's.
         const clearTwin = bool(p, 'clearTwin') ?? this.config.devices?.clearTwin === true;
-        if (this.#isLocalApple(s)) return this.#bootSimulator(s, name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), slim: bool(p, 'slim'), twin, clearTwin});
+        if (this.#isLocalApple(s)) return this.#track(this.#bootSimulator(s, name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), slim: bool(p, 'slim'), twin, clearTwin}));
         const r = await s.boot(name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless')});
         return {...r, platform: 'apple'};
       }
       const camera = str(p, 'camera') ?? this.config.android?.camera;
-      return this.#bootEmulator(this.#needAndroid(), name, {
+      return this.#track(this.#bootEmulator(this.#needAndroid(), name, {
         twin,
         wipe: bool(p, 'wipe'),
         headless: bool(p, 'headless'),
@@ -2974,7 +3041,7 @@ export class Engine {
         slim: bool(p, 'slim'),
         ...((bool(p, 'slim') ?? this.config.android?.slim !== false) && bool(p, 'headless') ? {gpu: 'host'} : {}),
         ...(camera ? {camera: cameraArg(camera, {root: this.#loaded.root, stateDir: this.#loaded.stateDir, avd: name})} : {}),
-      });
+      }));
     },
 
     // Only a device this session holds: another session's device, or one nobody leased, stays up unless forced —

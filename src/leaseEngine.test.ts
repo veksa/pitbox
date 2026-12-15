@@ -49,17 +49,23 @@ class FakeApple {
   };
   /** udid -> the preferences its boot was asked to set before it started. */
   prefs = new Map<string, unknown>();
+  /** Simulators whose boot starts them and then waits (simctl bootstatus) until they are shut down. */
+  slow = new Set<string>();
+  #stuck = new Map<string, (e: Error) => void>();
   boot = async (sel: string, opts: {prefs?: unknown} = {}) => {
     const s = this.sims.find(x => x.udid === sel || x.name === sel)!;
     if (opts.prefs) this.prefs.set(s.udid, opts.prefs);
     const already = s.state === 'Booted';
     s.state = 'Booted';
     if (!already) this.marks.set(s.udid, `launchd_sim:${100 + ++this.#boots}@1700000000`);
+    if (!already && this.slow.has(s.name)) await new Promise((_, reject) => this.#stuck.set(s.udid, reject));
     return {udid: s.udid, name: s.name, ms: 1, already};
   };
   shutdown = async (udid: string) => {
     this.sims.find(x => x.udid === udid)!.state = 'Shutdown';
     this.marks.delete(udid);
+    this.#stuck.get(udid)?.(new Error('bootstatus: the simulator shut down'));
+    this.#stuck.delete(udid);
     return {ms: 1, gone: true};
   };
   createLike = async (like: Sim, name: string) => {
@@ -184,8 +190,13 @@ class FakeAndroid {
     return {avd, serial, readOnly: !!opts.newInstance} as unknown as Launch;
   };
   untilListed = async () => undefined;
+  /** AVDs whose next boot is under way until `finish` (or forever). */
+  slow = new Set<string>();
+  #finish: (() => void)[] = [];
+  finish = () => this.#finish.splice(0).forEach(f => f());
   untilBooted = async (l: Launch) => {
     if (this.hang.has(l.avd)) throw new Error(`${l.avd} did not finish booting in 600s`);
+    if (this.slow.has(l.avd)) await new Promise<void>(r => this.#finish.push(r));
     return {serial: l.serial!, ms: 1, already: false, ...(l.readOnly ? {readOnly: true} : {})};
   };
   abort = async (l: Launch) => {
@@ -888,6 +899,98 @@ describe('emulators', () => {
     android.devs.push({serial: 'emulator-5580', state: 'device', avd: 'Other', emulator: true, instance: 'pid:x'});
     const r = (await b.methods.devices({})) as {devices: {serial: string; holder?: string}[]};
     expect(r.devices.map(d => `${d.serial} ${d.holder}`)).toEqual([expect.stringMatching(/^emulator-5554 held by "pitbox-alice-/), 'emulator-5580 running, unleased']);
+  });
+});
+
+describe('a boot under way', () => {
+  /** Waits until the fake shows the boot started. */
+  const until = async (ok: () => boolean) => {
+    for (let i = 0; i < 200 && !ok(); i++) await new Promise(r => setTimeout(r, 5));
+    expect(ok()).toBe(true);
+  };
+
+  it('is cancelled when the daemon stops, even on a stop that keeps the devices: its emulator killed, no lease left', async () => {
+    const android = new FakeAndroid();
+    android.slow.add('Test_Phone_Lease');
+    const a = await session('alice', {android});
+    const boot = a.methods.boot({avd: 'Test_Phone_Lease'});
+    await until(() => android.devs.length === 1);
+    await a.stopAll();
+    await expect(boot).rejects.toThrow(/boot cancelled: the daemon is stopping/);
+    expect(android.aborted).toEqual(['emulator-5554']);
+    expect(android.devs).toEqual([]);
+    expect(readLease('android', 'emulator-5554')).toBeUndefined();
+  });
+
+  it('deletes the copy of an AVD it was booting when the daemon stops, and leaves the other session\'s emulator', async () => {
+    const android = new FakeAndroid();
+    const a = await session('alice', {android});
+    const b = await session('bob', {android});
+    await a.methods.boot({avd: 'Test_Phone_Lease'});
+    android.slow.add('Test_Phone_Lease_pitbox_2');
+    const boot = b.methods.boot({avd: 'Test_Phone_Lease'});
+    await until(() => android.devs.length === 2);
+    await b.stopAll({release: true});
+    await expect(boot).rejects.toThrow(/boot cancelled/);
+    expect(android.aborted).toEqual(['emulator-5556']);
+    expect(android.devs.map(d => d.serial)).toEqual(['emulator-5554']);
+    expect(android.deletedAvds).toEqual(['Test_Phone_Lease_pitbox_2']);
+    expect(listCreated()).toEqual([]);
+    expect(readLease('android', 'emulator-5554')).toMatchObject({label: expect.stringMatching(/alice/)});
+  });
+
+  it('is cancelled when the client that asked for it goes away', async () => {
+    const android = new FakeAndroid();
+    android.slow.add('Test_Phone_Lease');
+    const a = await session('alice', {android});
+    const gone = new AbortController();
+    const boot = a.call('boot', {avd: 'Test_Phone_Lease'}, undefined, gone.signal);
+    await until(() => android.devs.length === 1);
+    gone.abort(new Error('the client that asked for it went away'));
+    await expect(boot).rejects.toThrow(/boot cancelled: the client that asked for it went away/);
+    expect(android.aborted).toEqual(['emulator-5554']);
+    expect(android.devs).toEqual([]);
+    expect(readLease('android', 'emulator-5554')).toBeUndefined();
+  });
+
+  it('leaves a boot that finished as before: leased, kept on a stop that keeps the devices, whatever its client does after', async () => {
+    const android = new FakeAndroid();
+    const a = await session('alice', {android});
+    const gone = new AbortController();
+    await a.call('boot', {avd: 'Test_Phone_Lease'}, undefined, gone.signal);
+    gone.abort(new Error('the client that asked for it went away'));
+    await a.stopAll();
+    expect(android.aborted).toEqual([]);
+    expect(android.devs.map(d => d.serial)).toEqual(['emulator-5554']);
+    expect(readLease('android', 'emulator-5554')).toMatchObject({booted: true});
+  });
+
+  it('shuts a simulator down and gives it back when the daemon stops during its boot', async () => {
+    const apple = new FakeApple([{}]);
+    apple.slow.add('iPhone 17');
+    const a = await session('alice', {apple});
+    const boot = a.methods.boot({avd: 'iPhone 17'});
+    await until(() => apple.sims[0]!.state === 'Booted');
+    await a.stopAll();
+    await expect(boot).rejects.toThrow(/boot cancelled: the daemon is stopping/);
+    expect(apple.sims[0]!.state).toBe('Shutdown');
+    expect(readLease('apple', 'U1')).toBeUndefined();
+  });
+
+  it('shuts down and deletes a simulator it created when the client goes away during its boot', async () => {
+    const apple = new FakeApple([{}]);
+    const a = await session('alice', {apple});
+    const b = await session('bob', {apple});
+    await a.methods.boot({avd: 'iPhone 17'});
+    apple.slow.add('iPhone 17 (pitbox 2)');
+    const gone = new AbortController();
+    const boot = b.call('boot', {avd: 'iPhone 17'}, undefined, gone.signal);
+    await until(() => apple.sims.length === 2 && apple.sims[1]!.state === 'Booted');
+    gone.abort(new Error('the client that asked for it went away'));
+    await expect(boot).rejects.toThrow(/boot cancelled: the client/);
+    expect(apple.deleted).toEqual(['NEW2']);
+    expect(apple.sims.map(x => `${x.udid} ${x.state}`)).toEqual(['U1 Booted']);
+    expect(readLease('apple', 'NEW2')).toBeUndefined();
   });
 });
 
