@@ -11,7 +11,7 @@ enum Images {
   /// would always match. Set for each command that takes an image.
   static var window: XCUIElement?
 
-  /// The screen the app is on when it is not the main one (an open foldable). Set for each command that takes an image.
+  /// The screen the app is on, on a device with several (a foldable). Set for each command that takes an image.
   static var lit: XCUIScreen?
 
   /// visionOS reports element bounds in a space of its own, not as places on the window's image.

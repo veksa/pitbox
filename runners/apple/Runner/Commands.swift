@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 24
+let runnerVersion = 25
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -181,7 +181,7 @@ final class Commands {
       let hold = cmd == "longpress" ? double(req, "hold", 800) / 1000 : 0
       let (target, frontId) = front(req)
       Quiescence.beforeEvent(target, animations: req["animations"] as? Bool ?? true)
-      // On a foldable's inner screen the touch goes through the window there: the record below is for the main screen.
+      // On a device with two screens the touch goes through the window: the record below names no screen.
       if Screens.window(of: target) == nil, Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
       #endif
       let c = coordinate(req)
