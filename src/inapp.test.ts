@@ -285,7 +285,8 @@ describe('react commits', () => {
     expect(commits).toHaveLength(2);
 
     const r = ask({stop: true});
-    expect(r).toMatchObject({commits: 2, renderMs: 6, components: 3});
+    expect(r).toMatchObject({commits: 2, renderMs: 6, components: 3, counts: {Main: 1, Button: 2, Row: 1}});
+    expect(r.mounts).toEqual({Row: 1});
     const by = Object.fromEntries((r.shown as {name: string; n: number; ms: number; why: [string, number][]}[]).map(c => [c.name, c]));
     expect(by.Main).toEqual({name: 'Main', n: 1, ms: 2.5, why: [['state', 1]]});
     expect(by.Button).toMatchObject({n: 2, ms: 1.5});

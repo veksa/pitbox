@@ -149,7 +149,7 @@ lone `--` (`pitbox type -- --verbose`).
 - `perf` — janky frames, frame-time percentiles, memory; the JS thread's profile (the functions that took the
   time, mapped to source lines); React's commits (which components rendered, their own time and why); the JS
   heap; and on Android the platform's trace (time per thread, the long slices and what took the time).
-  Budgets in flows: `expect perf janky<5 js<300 renders:Row<=40`.
+  Budgets in flows: `expect perf janky<5 js<300 renders:Row<=40 mounts:Home<=1`.
 - `app_tree` — the React tree from inside the app.
 - Crashes, ANRs and JS errors come back with the step they happened in; JS stacks are mapped to source files
   and lines by the bundler, bytecode included. A simulator app's crash is read from the Mac's crash report, found

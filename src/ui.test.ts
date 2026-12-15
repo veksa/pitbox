@@ -425,7 +425,7 @@ describe('flows', () => {
       reshape: async (op, v) => void calls.push(`${op} ${v}`),
       perf: async reset => {
         calls.push(`perf${reset ? ' reset' : ''}`);
-        return {data: {janky: 7.5, js: {busyMs: 120}, react: {commits: 2, renderMs: 9, counts: {Row: 41}, heap: {liveBefore: 4 * 1048576, liveAfter: 5.5 * 1048576, allocated: 20 * 1048576}}}, text: 'frames 100 · janky 7.5%'};
+        return {data: {janky: 7.5, js: {busyMs: 120}, react: {commits: 2, renderMs: 9, counts: {Row: 41}, mounts: {Row: 3}, heap: {liveBefore: 4 * 1048576, liveAfter: 5.5 * 1048576, allocated: 20 * 1048576}}}, text: 'frames 100 · janky 7.5%'};
       },
     };
     return {host, calls};
@@ -782,9 +782,9 @@ describe('flows', () => {
     expect(ok.ok).toBe(true);
     expect(calls).toEqual(['perf reset', 'press text=Home', 'perf']);
     expect(ok.notes).toContain('perf: js 120ms ✓ < 300ms · commits 2 ✓ <= 2 · heap 1.5MB ✓ < 2MB · allocated 20MB ✓ <= 20MB');
-    const over = await runFlow(host, 'perf\nexpect perf janky<5 js<1s renders:Row<=40 renders:Cell<1');
+    const over = await runFlow(host, 'perf\nexpect perf janky<5 js<1s renders:Row<=40 renders:Cell<1 mounts:Row<=1 mounts:Cell<1');
     expect(over.ok).toBe(false);
-    expect(over.failed?.error).toMatch(/^over budget: janky 7\.5% ✗ < 5%; renders:Row 41 ✗ <= 40\nframes 100 · janky 7\.5%/);
+    expect(over.failed?.error).toMatch(/^over budget: janky 7\.5% ✗ < 5%; renders:Row 41 ✗ <= 40; mounts:Row 3 ✗ <= 1\nframes 100 · janky 7\.5%/);
   });
 
   it('suggests the step with the closest control when its selector matches nothing, and never runs it', async () => {
