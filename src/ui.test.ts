@@ -444,6 +444,30 @@ describe('flows', () => {
     expect((await runFlow(host, 'settings reduceMotion=true')).failed?.error).toMatch(/settings is not available here/);
   });
 
+  it('sets network rules and opens a push from a flow, and takes the rules off once, when the outermost run ends, failed or not', async () => {
+    const {host} = fakeHost([['Home']]);
+    const asked: unknown[] = [];
+    const full: FlowHost = {
+      ...host,
+      loadFlow: () => 'net fail /feed status=503',
+      net: async p => void asked.push(p),
+      push: async p => void asked.push(p),
+      done: async () => void asked.push('done'),
+    };
+    expect((await runFlow(full, 'net fail * kind=ws\nrun inner\npush tap "Anna B" expect=app\nnet offline')).ok).toBe(true);
+    expect(asked).toEqual([
+      {action: 'fail', match: '*', kind: 'ws'},
+      {action: 'fail', match: '/feed', status: '503'},
+      {action: 'tap', title: 'Anna B', expect: 'app'},
+      {action: 'offline', match: undefined},
+      'done',
+    ]);
+    asked.length = 0;
+    expect((await runFlow(full, 'net offline\nexpect text=broken')).ok).toBe(false);
+    expect(asked.at(-1)).toBe('done');
+    expect(validateFlow(parseFlow('net\npush soon'))).toEqual([expect.stringMatching(/^line 1: net fail/), expect.stringMatching(/^line 2: push send/)]);
+  });
+
   it('checks a settings step before the run: key=value pairs, at least one', () => {
     expect(validateFlow(parseFlow('settings reduceMotion=true dark=false\nsettings fontScale=1.3'))).toEqual([]);
     expect(validateFlow(parseFlow('settings\nsettings reduceMotion\nsettings reduceMotion= dark=true'))).toEqual([

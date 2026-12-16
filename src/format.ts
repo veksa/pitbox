@@ -553,9 +553,10 @@ export const formatResult = (method: string, r: unknown): string => {
     case 'appLog':
       return fmtAppLog(x as Parameters<typeof fmtAppLog>[0]);
     case 'net': {
-      const rules = x.rules as {id: string; kind: string; match: string; action: string; status?: number; ms?: number}[];
-      const lines = rules.map(r => `${r.id}: ${r.action} ${r.kind} matching "${r.match}"${r.status ? ` → ${r.status}` : ''}${r.ms ? ` ${r.ms} ms` : ''}`);
-      return [...(lines.length ? lines : ['no network rules']), `apps connected: ${x.apps}`].join('\n');
+      const rules = x.rules as {id: string; kind: string; match: string; action: string; status?: number; ms?: number; device?: string}[];
+      const waiting = (x.waiting as string[] | undefined) ?? [];
+      const lines = rules.map(r => `${r.id}: ${r.action} ${r.kind} matching "${r.match}"${r.status ? ` → ${r.status}` : ''}${r.ms ? ` ${r.ms} ms` : ''}${r.device ? ` · only ${r.device}` : ''}`);
+      return [...(lines.length ? lines : ['no network rules']), `apps connected: ${x.apps}`, ...(waiting.length ? [`not applied yet on ${waiting.join(', ')}: its app is not connected, it gets them when it starts`] : [])].join('\n');
     }
     case 'stateList':
       return (x.states as {name: string; savedAt: number; avd?: string; device?: string; backend: boolean}[]).map(s => `${s.name} · ${new Date(s.savedAt).toISOString().slice(0, 16).replace('T', ' ')} · ${[s.avd ?? s.device, s.backend && 'backend'].filter(Boolean).join(' + ') || 'empty'}`).join('\n') || 'no states saved';

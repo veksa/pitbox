@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {WebSocket as WsClient} from 'ws';
 import {BytecodeCache} from './devserver/hermes.ts';
 import {DevProxy, eagerUrl, isNativeBundleRequest, trustedHost, trustedOrigin} from './devserver/proxy.ts';
 import {freePort} from './util/net.ts';
@@ -157,6 +158,33 @@ describe('proxy', () => {
     expect((await get('/pitbox/mock/f2')).status).toBe(404);
     expect(await get('/pitbox/mock/m1')).toEqual({status: 200, body: 'mocked'});
     proxy.setRules([]);
+  });
+
+  it('gives a device its own network rules, and leaves the apps on other devices theirs', async () => {
+    const apps = await Promise.all(
+      [1, 2].map(async n => {
+        const ws = new WsClient(`ws://127.0.0.1:${port}/pitbox/app`);
+        const got: string[][] = [];
+        ws.on('message', raw => {
+          const m = JSON.parse(String(raw)) as {type: string; rules?: {id: string}[]};
+          if (m.type === 'rules') got.push(m.rules!.map(r => r.id));
+        });
+        await new Promise(r => ws.on('open', r));
+        ws.send(JSON.stringify({type: 'hello', bundle: 'x', gen: 0, platform: 'ios', startedAt: n}));
+        return {ws, got};
+      }),
+    );
+    try {
+      await expect.poll(() => proxy.apps().filter(a => a.hello).length).toBe(2);
+      const appOf = async (device: string) => proxy.apps().find(a => String(a.hello?.startedAt) === device)?.id;
+      expect(await proxy.setRules([{id: 'all', match: '/a', action: 'fail'}, {id: 'one', match: '*', action: 'fail', device: '1', platform: 'ios'}], appOf)).toEqual([]);
+      await expect.poll(() => apps.map(a => a.got.at(-1))).toEqual([['all', 'one'], ['all']]);
+      // A device whose app is not running is named: it gets the rules when it connects.
+      expect(await proxy.setRules([{id: 'late', match: '*', action: 'fail', device: 'D-3', platform: 'android'}])).toEqual(['D-3']);
+    } finally {
+      await proxy.setRules([]);
+      for (const a of apps) a.ws.terminate();
+    }
   });
 
   it('never makes the device wait for a compile: source first, bytecode from cache once it is ready', async () => {

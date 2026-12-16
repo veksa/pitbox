@@ -33,6 +33,12 @@ export type FlowHost = {
   reshape: (op: 'posture' | 'rotate' | 'window' | 'wear' | 'xr' | 'car' | 'widget' | 'mic' | 'camera' | 'library' | 'call' | 'audio' | 'location', value: string) => Promise<unknown>;
   /** Changes the device's settings as the settings tool does (`reduceMotion=true`): what it did, one line each. */
   settings?: (params: Record<string, string>) => Promise<string[]>;
+  /** Network rules for the app on the run's device (`fail`, `offline`, `clear`…). */
+  net?: (params: Record<string, string | undefined>) => Promise<unknown>;
+  /** Sends, taps or clears a push notification on the run's device. */
+  push?: (params: Record<string, string | undefined>) => Promise<unknown>;
+  /** Puts back what the run's steps changed for its own time (network rules); called once, when the outermost run ends. */
+  done?: () => Promise<void>;
   /** Records the screen or the sound (`start`, `stop`, `frames`), or checks the last recording's sound (`check`). */
   capture?: (action: string, params: Record<string, string | boolean | undefined>) => Promise<Record<string, unknown>>;
   /** Starts a perf window (`reset`), or ends it with the numbers and their text as `perf` prints it. */
@@ -286,6 +292,21 @@ const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, 
       if (!host.settings) throw new Error('settings is not available here');
       const applied = await host.settings(kvArgs(a));
       if (applied.length) notes.push(`line ${s.line} (${s.text}): ${applied.join(', ')}`);
+      return;
+    }
+    case 'net': {
+      if (!host.net) throw new Error('net is not available here');
+      const opts = a.slice(1).filter(x => /^(kind|status|ms|body)=/.test(x));
+      const match = a.slice(1).filter(x => !opts.includes(x)).map(unquote).join(' ') || undefined;
+      await host.net({action: a[0], match, ...kvArgs(opts)});
+      return;
+    }
+    case 'push': {
+      if (!host.push) throw new Error('push is not available here');
+      const [action, ...rest] = a;
+      const opts = rest.filter(x => /^\w+=/.test(x));
+      const title = rest.filter(x => !opts.includes(x)).map(unquote).join(' ') || undefined;
+      await host.push({action, ...(title ? {title} : {}), ...kvArgs(opts)});
       return;
     }
     case 'capture': {
@@ -612,6 +633,14 @@ export const suggestFix = (step: Step, error: string, snap: Snapshot): string | 
 
 /** `file`: the flow's file, named in what fails validation (an inline flow has none). */
 export const runFlow = async (host: FlowHost, source: string, params: Record<string, string> = {}, depth = 0, from = 0, file?: string): Promise<FlowResult> => {
+  try {
+    return await runSteps(host, source, params, depth, from, file);
+  } finally {
+    if (depth === 0) await host.done?.().catch(e => host.log?.(`after the run: ${(e as Error).message}`));
+  }
+};
+
+const runSteps = async (host: FlowHost, source: string, params: Record<string, string>, depth: number, from: number, file?: string): Promise<FlowResult> => {
   const t0 = Date.now();
   const notes: string[] = [];
   const all = parseFlow(source, params);

@@ -252,7 +252,8 @@ at once, quoting it, when a SecurityAgent prompt (a keychain item, a password) i
 ## Network and backend
 
 - `net action=fail|mock|delay|freeze|offline|clear` — rules applied inside the app (a WebSocket can be frozen
-  open).
+  open; `fail` with `kind=ws` closes the open ones and refuses new ones). With `device` they are that device's app's
+  alone, so a session with several devices can take one offline; without it, every app's on the dev server.
 - Project tools from the config appear as `tool_<name>` (an SQL query, a protocol call, a seed script).
 - `stand action=logs name=<service>` — the tail of a stand service's log, with `grep`.
 - `llm` (with `mocks.llm` in the config) — the LLM mock: `action=log` shows each request's prompt and where its

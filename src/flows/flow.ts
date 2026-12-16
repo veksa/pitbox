@@ -23,7 +23,7 @@
 //   widget add "Clock" app="MyApp" size=4x2 | widget remove "Clock"   (home-screen widgets)
 //   mic speech.wav [noise=pink snr=10] [bg] | mic tone 440 2s | mic wait | mic stop   (an emulator's microphone, or a simulator's through the Mac's loopback input, once the app records)
 //   capture start [screen|audio] [fps=30] [touches] | capture stop | expect sound min=1s | expect silence | expect said "hi"
-//   camera image card.png | library add photo.jpg | library clear | call incoming | call end | audio volume music max
+//   camera image card.png | library add photo.jpg | library clear | net offline | net fail /feed status=503 | net clear | push tap "Anna" | call incoming | call end | audio volume music max
 //   location 52.52,13.405 | location route 52.52,13.405 52.51,13.39 speed=15 | location clear
 //   device Pixel_8               the following steps run on another device (several devices in one flow)
 //   visual home mask id=player   compare with a stored baseline (stored on the first run); `of <sel>` one node
@@ -280,7 +280,7 @@ export const sleepMs = (arg: string | undefined): number => {
   return m[2] === 's' ? n * 1000 : n;
 };
 
-export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'location', 'settings', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
+export const STEP_COMMANDS = ['open', 'open!', 'goto', 'as', 'press', 'press?', 'longpress', 'doubletap', 'fill', 'type', 'key', 'touch', 'swipe', 'scroll', 'mouse', 'rotary', 'touchpad', 'posture', 'rotate', 'window', 'wear', 'xr', 'car', 'mic', 'camera', 'library', 'call', 'audio', 'location', 'settings', 'net', 'push', 'capture', 'widget', 'wait', 'expect', 'perf', 'tool', 'copy', 'retry', 'state', 'device', 'visual', 'sleep', 'screenshot', 'run'];
 
 /** Static check before running: unknown commands and missing arguments fail with the line, not mid-run. */
 export const validateFlow = (steps: Step[]): string[] => {
@@ -336,6 +336,12 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'settings':
         // `settings key=value…`: what the settings tool takes, as the CLI writes it.
         if (!s.args.length || s.args.some(t => !/^\w+=./.test(t))) errors.push(`line ${s.line}: settings key=value…, like settings reduceMotion=true dark=true`);
+        break;
+      case 'net':
+        if (!['fail', 'mock', 'delay', 'freeze', 'offline', 'clear'].includes(s.args[0] ?? '')) errors.push(`line ${s.line}: net fail|mock|delay|freeze <match> [kind=http|ws] [status=503] [ms=3000] [body=…] | net offline | net clear`);
+        break;
+      case 'push':
+        if (!['send', 'tap', 'clear', 'grant'].includes(s.args[0] ?? '')) errors.push(`line ${s.line}: push send title=… [body=…] [data=…] | push tap [title] [expect=app|away|any] | push clear | push grant`);
         break;
       case 'mouse':
         if (!['right', 'hover', 'wheel'].includes(s.args[0] ?? '') || (s.args[0] !== 'wheel' && s.args.length < 2)) errors.push(`line ${s.line}: mouse right|hover <selector> or mouse wheel up|down [steps] [selector]`);

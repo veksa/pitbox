@@ -688,7 +688,7 @@ export class Engine {
    * `nested()`, whose device is its parent's: the one the parent resolved, or resolves at the sub-flow's first step
    * that needs one. A `device X` in the sub-flow moves the rest of the sub-flow only; its parent goes on where it was.
    */
-  #flowHost(device?: string, variant?: string, parent?: {at: () => Promise<string>; any: () => boolean}, used = new Set<string>()): FlowHost {
+  #flowHost(device?: string, variant?: string, parent?: {at: () => Promise<string>; any: () => boolean}, used = new Set<string>(), offline = new Set<string>()): FlowHost {
     let pinned: Promise<string> | undefined;
     const at = (): Promise<string> => {
       if (!pinned && parent) return parent.at();
@@ -707,7 +707,7 @@ export class Engine {
     // For steps that also run with no device at all (a tool, a backend-only state): the run's device once it has one.
     const ifAny = async (): Promise<string | undefined> => (any() ? at() : undefined);
     return {
-      nested: () => this.#flowHost(undefined, variant, {at, any}, used),
+      nested: () => this.#flowHost(undefined, variant, {at, any}, used, offline),
       jsErrors: since => this.#jsErrors(since, [...used].filter(d => !/^(web|mac):/.test(d))),
       log: line => this.#log(line),
       perf: async (reset, trace) => {
@@ -727,6 +727,17 @@ export class Engine {
         return applied;
       },
       capture: async (action, params) => this.methods.capture({device: await at(), action, ...params}) as Promise<Record<string, unknown>>,
+      net: async params => {
+        const d = await at();
+        if (/^(web|mac):/.test(d)) throw new Error('net rules work in an app on the dev server, not in a web or Mac app');
+        await this.methods.net({...params, device: d});
+        offline.add(d);
+      },
+      push: async params => this.methods.push({device: await at(), ...params}) as Promise<Record<string, unknown>>,
+      // The outermost run takes its network rules off, however it ended: the next flow starts with a network.
+      ...(parent ? {} : {done: async () => {
+        for (const d of offline) await this.methods.net({action: 'clear', device: d});
+      }}),
       setDevice: async name => {
         const id = await this.#pinDevice(name);
         device = id;
@@ -751,7 +762,7 @@ export class Engine {
       goto: async (route, params) => {
         await this.#goto(await at(), route, params);
       },
-      signIn: async user => runFlow(this.#flowHost(undefined, variant, {at, any}), this.#loadFlow(this.#needSignIn()), {user}),
+      signIn: async user => runFlow(this.#flowHost(undefined, variant, {at, any}, used, offline), this.#loadFlow(this.#needSignIn()), {user}),
       // A tool's {apple_device} / {android_device} is the run's device on its platform.
       tool: async (name, params) => this.methods.tool({name, params, device: await ifAny()}) as Promise<{code: number | null; output: string}>,
       loadFlow: name => this.#loadFlow(name),
@@ -2775,12 +2786,21 @@ export class Engine {
       if (!this.#dev) throw new Error('no devserver in the config');
       const proxy = this.#dev.proxy;
       const action = str(p, 'action') ?? 'list';
-      if (action === 'clear') proxy.setRules([]);
+      // With a device the rules are its app's alone; other devices on the same dev server go on undisturbed.
+      const named = str(p, 'device');
+      const t = named ? await this.#target(named) : undefined;
+      const scope = t ? {device: t.id, platform: t.platform === 'apple' ? 'ios' : 'android'} : {};
+      const others = t ? proxy.rules.filter(r => r.device !== t.id) : [];
+      let waiting: string[] = [];
+      const appOf = (device: string, platform: string) => this.#appOn(device, platform);
+      if (action === 'clear') waiting = await proxy.setRules(others, appOf);
       else if (action === 'offline') {
-        proxy.setRules([
-          {id: 'offline-http', kind: 'http', match: '*', action: 'fail'},
-          {id: 'offline-ws', kind: 'ws', match: '*', action: 'freeze'},
-        ]);
+        const id = t ? `-${crypto.randomBytes(2).toString('hex')}` : '';
+        waiting = await proxy.setRules([
+          ...others,
+          {id: `offline-http${id}`, kind: 'http', match: '*', action: 'fail', ...scope},
+          {id: `offline-ws${id}`, kind: 'ws', match: '*', action: 'freeze', ...scope},
+        ], appOf);
       } else if (action !== 'list') {
         if (!['fail', 'mock', 'delay', 'freeze'].includes(action)) throw new Error('net action: fail | mock | delay | freeze | offline | clear | list');
         let body: unknown = p.body;
@@ -2799,10 +2819,11 @@ export class Engine {
           status: num(p, 'status'),
           body,
           ms: num(p, 'ms'),
+          ...scope,
         };
-        proxy.setRules([...proxy.rules, rule]);
+        waiting = await proxy.setRules([...proxy.rules, rule], appOf);
       }
-      return {rules: proxy.rules, apps: proxy.apps().length};
+      return {rules: proxy.rules, apps: proxy.apps().length, ...(waiting.length ? {waiting} : {})};
     },
 
     jsEval: async (p: Params) => {

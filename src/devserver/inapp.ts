@@ -482,11 +482,19 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
       if (msg.type === 'rules') {
         state.rules = msg.rules || [];
         state.frozenAll = false;
+        var cut: any[] = [];
         for (var i = 0; i < state.sockets.length; i++) {
           var s = state.sockets[i];
           var r = match(s.url, 'ws');
           s.frozen = !!(r && r.action === 'freeze');
+          // A socket already open under a fail rule is a connection lost: closed, and its next one is refused.
+          if (r && r.action === 'fail') cut.push(s.ws);
         }
+        cut.forEach(function (ws: any) {
+          try {
+            ws.close();
+          } catch (x) {}
+        });
       } else if (msg.type === 'trace') {
         state.trace = msg.id || null;
       } else if (msg.type === 'query') {

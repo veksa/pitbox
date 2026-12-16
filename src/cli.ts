@@ -109,7 +109,7 @@ devserver
   js log <file:line> [expr…]    a logpoint: the values each time the line runs, without stopping the app
   js hits [id] [-n 20] · js clear [id]
   net fail|mock|delay|freeze <match> [--kind http|ws] [--status 503] [--body '{…}'] [--ms 3000]
-  net offline | net clear | net
+  net offline | net clear | net            with --device: the app on that device alone
 
 support
   doctor [--fix] [--only rule,…]
@@ -564,7 +564,7 @@ export const toCall = ({positional, flags}: Args): {method: string; params: Reco
       throw new Error('js eval <expr> | js log <file:line> [expr…] | js hits [id] | js clear [id]');
     }
     case 'net':
-      return {method: 'net', params: {action: rest[0] ?? 'list', match: rest[1], kind: flags.kind, status: flags.status, body: flags.body, ms: flags.ms}};
+      return {method: 'net', params: {device, action: rest[0] ?? 'list', match: rest[1], kind: flags.kind, status: flags.status, body: flags.body, ms: flags.ms}};
     case 'push': {
       const sub = ['tap', 'respond', 'clear', 'grant', 'status', 'log', 'bind', 'send', 'activity', 'activities'].includes(rest[0] ?? '') ? rest[0]! : 'send';
       const args = sub === 'send' && rest[0] !== 'send' ? rest : rest.slice(1);

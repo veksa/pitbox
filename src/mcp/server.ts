@@ -145,8 +145,8 @@ export const registerTools = (server: ToolServer, config: PitboxConfig, daemon: 
     );
     tool(
       'net',
-      'Network rules inside the app: fail, mock (status/body), delay (ms), freeze (WebSocket silent but open), offline, clear, list. match: URL substring or *.',
-      {action: z.enum(['fail', 'mock', 'delay', 'freeze', 'offline', 'clear', 'list']), match: opt.str(), kind: z.enum(['http', 'ws']).optional(), status: opt.num(), body: z.unknown().optional(), ms: opt.num()},
+      'Network rules inside the app: fail, mock (status/body), delay (ms), freeze (WebSocket silent but open), offline, clear, list. match: URL substring or *. kind=ws fail drops open sockets too. device: that device\'s app alone (default: every connected app).',
+      {action: z.enum(['fail', 'mock', 'delay', 'freeze', 'offline', 'clear', 'list']), match: opt.str(), kind: z.enum(['http', 'ws']).optional(), status: opt.num(), body: z.unknown().optional(), ms: opt.num(), device},
       'net',
     );
   }

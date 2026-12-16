@@ -90,6 +90,9 @@ export type NetRule = {
   status?: number;
   body?: unknown;
   ms?: number;
+  /** Only for the app on this device (a serial or udid); every connected app without it. */
+  device?: string;
+  platform?: string;
 };
 
 /** A JS error that reached the app's global handler, with its stack mapped to source files. */
@@ -399,14 +402,53 @@ export class DevProxy {
     return [...this.#apps.values()].map(({ws: _ws, ...info}) => info);
   }
 
+  #appOf?: (device: string, platform: string) => Promise<number | undefined>;
+  #spreads = 0;
+
+  /**
+   * Gives each app the rules meant for it: those for all at once, those for one device once its app is known. An app
+   * that has just started may not be told from another for a moment, so it is asked again a few times.
+   */
+  async #spreadRules(app?: AppSession): Promise<string[]> {
+    const rules = this.rules;
+    const everyone = rules.filter(r => !r.device);
+    const run = ++this.#spreads;
+    const wanted = [...new Map(rules.filter(r => r.device).map(r => [r.device!, r.platform ?? ''])).entries()];
+    if (!wanted.length) {
+      this.#send({type: 'rules', rules}, app);
+      return [];
+    }
+    if (app) this.#send({type: 'rules', rules: everyone}, app);
+    let missing = wanted;
+    for (let i = 0; i < 8; i++) {
+      const owner = new Map<string, number>();
+      for (const [device, platform] of wanted) {
+        const id = await this.#appOf?.(device, platform).catch(() => undefined);
+        if (id !== undefined) owner.set(device, id);
+      }
+      // A newer change of the rules, or an app that came meanwhile, spreads its own.
+      if (run !== this.#spreads) return [];
+      for (const a of this.#apps.values()) this.#send({type: 'rules', rules: rules.filter(r => !r.device || owner.get(r.device) === a.id)}, a);
+      missing = wanted.filter(([device]) => !owner.has(device));
+      if (!missing.some(([, platform]) => [...this.#apps.values()].some(a => a.hello?.platform === platform))) break;
+      await new Promise(r => setTimeout(r, 400));
+    }
+    return missing.map(([device]) => device);
+  }
+
   #send(msg: unknown, app?: AppSession) {
     const data = JSON.stringify(msg);
     for (const a of app ? [app] : this.#apps.values()) if (a.ws.readyState === a.ws.OPEN) a.ws.send(data);
   }
 
-  setRules(rules: NetRule[]) {
+  /**
+   * Resolves once the apps have them, with the devices whose app is not connected: it gets them when it connects.
+   * `appOf` finds the connected app of a device, for the rules made for one.
+   */
+  setRules(rules: NetRule[], appOf?: (device: string, platform: string) => Promise<number | undefined>): Promise<string[]> {
+    this.#appOf = appOf ?? this.#appOf;
     this.rules = rules;
-    this.#send({type: 'rules', rules});
+    return this.#spreadRules();
   }
 
   setTrace(id: string | null) {
@@ -519,7 +561,7 @@ export class DevProxy {
         // When the bundle started running, on the host's clock: the app says how long ago, not when.
         this.#hellos.push(Date.now() - Math.max(0, Number((msg as {sinceStart?: number}).sinceStart) || 0));
         if (this.#hellos.length > 20) this.#hellos.shift();
-        this.#send({type: 'rules', rules: this.rules}, app);
+        void this.#spreadRules(app);
         if (this.trace) this.#send({type: 'trace', id: this.trace}, app);
       } else if (msg.type === 'error') {
         this.#onError(app, msg as unknown as {message?: string; name?: string; stack?: string; fatal?: boolean});

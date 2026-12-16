@@ -143,6 +143,21 @@ describe('in-app script', () => {
     expect(app.received).toEqual(['before', 'after']);
   });
 
+  it('loses the connection under a fail rule: the open socket closes, the next one is refused', () => {
+    const {g, sockets} = sandbox();
+    const channel = sockets.find(s => s.url === cfg.ws)!;
+    const Ws = g.WebSocket as new (u: string) => {closed?: boolean; url?: string; close: () => void};
+    const app = new Ws('wss://api.example.test/ws');
+    const other = new Ws('wss://other.example.test/ws');
+    let closed = 0;
+    app.close = () => void closed++;
+    other.close = () => void (closed += 10);
+    channel.onmessage!({data: JSON.stringify({type: 'rules', rules: [{id: 'r1', kind: 'ws', match: 'api.example.test', action: 'fail'}]})});
+    expect(closed).toBe(1);
+    new Ws('wss://api.example.test/ws');
+    expect(sockets.at(-1)!.url).toBe('ws://127.0.0.1:9/pitbox-fail');
+  });
+
   it('logs socket frames in order with their direction, number and time, dropped ones marked', async () => {
     const {g, sent, sockets} = sandbox();
     const channel = sockets.find(s => s.url === cfg.ws)!;
