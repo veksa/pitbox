@@ -74,6 +74,27 @@ describe('in-app script', () => {
     expect(out).toBe('var a=1;\n__d(function(){},0);\n__r(81);\n;INJECTED;\n__r(0);\n//# sourceMappingURL=x');
   });
 
+  it('delays what a socket receives under a delay rule, in order, and loses it when the socket closes meanwhile', async () => {
+    const {g, sockets} = sandbox();
+    const Ws = g.WebSocket as new (u: string) => {dispatchEvent: (e: {type: string; data?: string}) => boolean; received: string[]};
+    const app = new Ws('wss://api.example/socket');
+    const channel = sockets.find(s => s.url === cfg.ws)!;
+    const rules = (list: unknown[]) => channel.onmessage!({data: JSON.stringify({type: 'rules', rules: list})});
+    const later = (ms: number) => new Promise(r => setTimeout(r, ms));
+    rules([{id: 'a', kind: 'ws', match: '*', action: 'delay', ms: 60}]);
+    app.dispatchEvent({type: 'message', data: 'one'});
+    rules([]);
+    app.dispatchEvent({type: 'message', data: 'two'});
+    expect(app.received).toEqual([]);
+    await later(100);
+    expect(app.received).toEqual(['one', 'two']);
+    rules([{id: 'a', kind: 'ws', match: '*', action: 'delay', ms: 30}]);
+    app.dispatchEvent({type: 'message', data: 'lost'});
+    app.dispatchEvent({type: 'close'});
+    await later(60);
+    expect(app.received).toEqual(['one', 'two']);
+  });
+
   it('keeps hot updates that change nothing from the app, and passes the rest whole and in order', () => {
     const {g} = sandbox();
     const Ws = g.WebSocket as new (u: string) => {dispatchEvent: (e: {type: string; data?: string}) => boolean; received: string[]};

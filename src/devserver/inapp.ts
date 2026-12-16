@@ -251,7 +251,7 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
       var u = String(url);
       var rule = match(u, 'ws');
       var ws = new W(rule && rule.action === 'fail' ? 'ws://127.0.0.1:9/pitbox-fail' : url, protocols, options);
-      var entry: any = {url: u, ws: ws, frozen: !!(rule && rule.action === 'freeze'), sid: ++socketSeq, frames: 0};
+      var entry: any = {url: u, ws: ws, frozen: !!(rule && rule.action === 'freeze'), sid: ++socketSeq, frames: 0, due: 0, closed: false};
       state.sockets.push(entry);
       record({ws: u, sid: entry.sid, ev: 'connect', rule: rule ? rule.action : undefined});
       var frame = function (dir: string, data: any, dropped: boolean) {
@@ -278,12 +278,26 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
       ws.dispatchEvent = function (ev: any) {
         if (ev && ev.type === 'message') {
           var drop = entry.frozen || state.frozenAll;
+          // A slow answer: what comes in waits, in order, and a socket closed meanwhile never hears it.
+          var slow = match(u, 'ws');
+          if (!drop && slow && slow.action === 'delay') entry.due = Math.max(entry.due, Date.now() + (slow.ms || 2000));
+          var wait = entry.due - Date.now();
+          if (!drop && wait > 0) {
+            setTimeout(function () {
+              if (entry.closed) return;
+              var lost = entry.frozen || state.frozenAll;
+              frame('recv', ev.data, lost);
+              if (!lost) dispatch(ev);
+            }, wait);
+            return true;
+          }
           frame('recv', ev.data, drop);
           if (drop) return true;
         }
         if (ev && (ev.type === 'open' || ev.type === 'close' || ev.type === 'error')) record({ws: u, sid: entry.sid, ev: ev.type, code: ev.code});
         // A closed socket leaves the list: an app that reconnects all day would otherwise keep every one it opened.
         if (ev && ev.type === 'close') {
+          entry.closed = true;
           var at = state.sockets.indexOf(entry);
           if (at >= 0) state.sockets.splice(at, 1);
         }
