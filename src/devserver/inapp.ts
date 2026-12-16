@@ -206,6 +206,45 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
     quietLogBox();
   } catch (x) {}
 
+  // Metro announces an update for every file that appears or changes in its folders, even one no module uses (a
+  // screenshot, a report), and React Native answers each with a "Refreshing…" banner in a window of its own, which
+  // on iOS takes the touches of the whole screen while it shows. An update that changes nothing is kept from the
+  // app: its start waits for the update itself, and both go on together when there is something in it.
+  var quietUpdates = function (deliver: (ev: any) => any) {
+    var start: any = null;
+    var empty = false;
+    var none = function (modules: any) {
+      return Array.isArray(modules) && modules.length === 0;
+    };
+    return function (ev: any) {
+      if (!ev || ev.type !== 'message' || typeof ev.data !== 'string') return deliver(ev);
+      var m: any = null;
+      try {
+        m = JSON.parse(ev.data);
+      } catch (x) {}
+      var body = (m && m.body) || {};
+      if (m && m.type === 'update-start' && !body.isInitialUpdate) {
+        start = ev;
+        return true;
+      }
+      if (start && m && m.type === 'update' && none(body.added) && none(body.modified) && none(body.deleted)) {
+        start = null;
+        empty = true;
+        return true;
+      }
+      if (empty && m && m.type === 'update-done') {
+        empty = false;
+        return true;
+      }
+      if (start) {
+        var held = start;
+        start = null;
+        deliver(held);
+      }
+      return deliver(ev);
+    };
+  };
+
   var W = g.WebSocket;
   if (W) {
     var Patched: any = function (url: string, protocols: any, options: any) {
@@ -234,7 +273,8 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
         return origSend(data);
       };
       // A frozen socket stays open and silent: messages are dropped, and nobody hears a close.
-      var dispatch = ws.dispatchEvent.bind(ws);
+      var deliver = ws.dispatchEvent.bind(ws);
+      var dispatch = /\/hot(\?|$)/.test(u) ? quietUpdates(deliver) : deliver;
       ws.dispatchEvent = function (ev: any) {
         if (ev && ev.type === 'message') {
           var drop = entry.frozen || state.frozenAll;

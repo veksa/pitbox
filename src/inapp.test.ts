@@ -74,6 +74,33 @@ describe('in-app script', () => {
     expect(out).toBe('var a=1;\n__d(function(){},0);\n__r(81);\n;INJECTED;\n__r(0);\n//# sourceMappingURL=x');
   });
 
+  it('keeps hot updates that change nothing from the app, and passes the rest whole and in order', () => {
+    const {g} = sandbox();
+    const Ws = g.WebSocket as new (u: string) => {dispatchEvent: (e: {type: string; data?: string}) => boolean; received: string[]};
+    const hot = new Ws('ws://localhost:8081/hot?platform=ios');
+    const says = (type: string, body: Record<string, unknown> = {}) => hot.dispatchEvent({type: 'message', data: JSON.stringify({type, body})});
+    const heard = () => hot.received.splice(0).map(d => (JSON.parse(d) as {type: string}).type);
+    says('update-start', {isInitialUpdate: true});
+    says('update', {isInitialUpdate: true, added: [], modified: [], deleted: []});
+    says('update-done');
+    expect(heard()).toEqual(['update-start', 'update', 'update-done']);
+    says('update-start', {isInitialUpdate: false});
+    says('update', {isInitialUpdate: false, added: [], modified: [], deleted: []});
+    says('update-done');
+    expect(heard()).toEqual([]);
+    says('update-start', {isInitialUpdate: false});
+    expect(heard()).toEqual([]);
+    says('update', {isInitialUpdate: false, added: [], modified: [{module: [1, 'x']}], deleted: []});
+    says('update-done');
+    expect(heard()).toEqual(['update-start', 'update', 'update-done']);
+    says('update-start', {isInitialUpdate: false});
+    says('error', {message: 'a syntax error'});
+    expect(heard()).toEqual(['update-start', 'error']);
+    const app = new Ws('wss://api.example/socket');
+    app.dispatchEvent({type: 'message', data: '{"type":"update-start","body":{}}'});
+    expect(app.received).toHaveLength(1);
+  });
+
   it('introduces itself with the running bundle and answers queries', () => {
     const {sent, sockets} = sandbox();
     const channel = sockets.find(s => s.url === cfg.ws)!;
