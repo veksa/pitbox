@@ -1370,6 +1370,16 @@ describe('a target with something drawn over its centre', () => {
     expect(taps[0]).toBe('200,250');
   });
 
+  it('finds a text in a container whose children are listed beside it, as an apple runner lists them', () => {
+    const snap = buildSnapshot([{type: 'app', title: '', pkg: 'com.example.app'}], [
+      {p: -1, w: 0, c: 'Button', b: [0, 100, 400, 180], f: 'c', id: 'row', t: 'Bob'},
+      {p: -1, w: 0, c: 'View', b: [0, 700, 400, 760], id: 'picker'},
+      {p: -1, w: 0, c: 'Button', b: [0, 705, 400, 755], f: 'c', id: 'option', t: 'Bob'},
+    ]);
+    expect(resolveTarget(snap, 'text=Bob in id=picker').index).toBe(2);
+    expect(() => resolveTarget(snap, 'id=row in id=picker')).toThrow(/none in id=picker/);
+  });
+
   it('is a field wrapper by fill also when an Apple runner lists the field beside it, inside its frame', async () => {
     const {fieldOf} = await import('./ui/snapshot.ts');
     const form: UiNode = {c: 'Other', b: [0, 0, 400, 800], p: -1, w: 0};

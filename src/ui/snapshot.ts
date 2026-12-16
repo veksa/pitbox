@@ -460,6 +460,8 @@ export type Target = {node?: UiNode; index?: number; x: number; y: number; ref?:
 
 const centre = (b: Bounds) => ({x: Math.round((b[0] + b[2]) / 2), y: Math.round((b[1] + b[3]) / 2)});
 
+const insideOf = (inner: Bounds, outer: Bounds) => inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
+
 /**
  * The field a fill aimed at a field's wrapper means: a target that is not editable itself but holds exactly one
  * editable field (a form row with its label and input) stands for that field. Held: under it in the tree, or, as an
@@ -474,7 +476,7 @@ export const fieldOf = (snap: Snapshot, target: Target): Target => {
     for (let k = snap.nodes[j]!.p, guard = 0; k >= 0 && guard < 500; k = snap.nodes[k]?.p ?? -1, guard++) if (k === i) return true;
     return false;
   };
-  const framed = (n: UiNode) => n.w === t.w && n.b[0] >= t.b[0] && n.b[1] >= t.b[1] && n.b[2] <= t.b[2] && n.b[3] <= t.b[3];
+  const framed = (n: UiNode) => n.w === t.w && insideOf(n.b, t.b);
   const fields = snap.nodes.flatMap((n, j) => (j !== i && has(n, 'e') && (under(j) || framed(n)) ? [j] : []));
   if (fields.length !== 1) return target;
   const j = fields[0]!;
@@ -629,6 +631,9 @@ const pick = (snap: Snapshot, sel: string, hint = true): {n: UiNode; i: number} 
           const theirs = new Set(ancestors(a));
           const shared = mine.find(k => theirs.has(k));
           if (shared !== undefined) best = Math.min(best, boxArea(snap.nodes[shared]!.b));
+          // An Apple runner can list a container's children beside it, with nothing above both: inside its frame is in it.
+          const box = snap.nodes[a]!;
+          if (h.n.w === box.w && insideOf(h.n.b, box.b)) best = Math.min(best, boxArea(box.b));
         }
         return Number.isFinite(best) ? [{...h, score: best}] : [];
       });

@@ -39,7 +39,10 @@ static int animating(CALayer *layer) {
   id view = layer.delegate;
   if ([view isKindOfClass:UIScrollView.class]) {
     UIScrollView *scroll = view;
-    if (scroll.isDragging || scroll.isDecelerating || scroll.isTracking) n++;
+    BOOL gliding = scroll.isDragging || scroll.isDecelerating || scroll.isTracking;
+    // Carried on by UIKit after the finger's own momentum: a large title snapping open or shut.
+    if (@available(iOS 17.4, tvOS 17.4, *)) gliding = gliding || scroll.isScrollAnimating;
+    if (gliding) n++;
   }
   for (CALayer *sub in layer.sublayers) n += animating(sub);
   return n;
