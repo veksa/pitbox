@@ -779,6 +779,20 @@ describe('apple runner kept for the next daemon', () => {
     expect(fs.existsSync(keptRunnerFile('SIM-K'))).toBe(false);
   });
 
+  it('goes Home on a foldable through the shell, where the Home button does nothing', async () => {
+    const sent: string[][] = [];
+    const driver = {
+      simulators: async () => [{udid: 'DUO-1', kind: 'foldable'}],
+      simctl: async (args: string[]) => {
+        sent.push(args);
+        return {code: 0, stdout: '', stderr: ''};
+      },
+    };
+    const runner = new AppleRunner(driver as never, 'DUO-1', 'com.example.app');
+    await runner.call('key', {code: 3});
+    expect(sent).toEqual([['launch', 'DUO-1', 'com.apple.springboard']]);
+  });
+
   it('a runner that is not running leaves nothing behind when the daemon stops', async () => {
     const {keptRunnerFile} = await import('./drivers/apple/runner.ts');
     const runner = new AppleRunner({simulators: async () => []} as never, 'SIM-N', 'com.example.app');

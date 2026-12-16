@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 32
+let runnerVersion = 34
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -237,7 +237,13 @@ final class Commands {
       if cmd == "banners" { return ["banners": banners.map { $0.label }, "front": front(req).1] }
       let text = req["text"] as? String ?? ""
       guard let hit = banners.first(where: { text.isEmpty || $0.label.contains(text) }) else { return ["tapped": false] }
-      app(Self.shellId).coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: hit.frame.midX, dy: hit.frame.midY)).tap()
+      let shell = app(Self.shellId)
+      // On a foldable a point resolved against the shell misses on the inner screen: the touch names the lit one. The
+      // shell gives a banner there in the screen's own upright, standing on its side: such a point is not turned again.
+      if let lit = Screens.window(of: shell), Events.tap(CGPoint(x: hit.frame.midX, y: hit.frame.midY), in: shell, frame: hit.frame.height > hit.frame.width ? nil : lit.element.frame, display: lit.display) {
+        return ["tapped": true, "label": hit.label]
+      }
+      shell.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: hit.frame.midX, dy: hit.frame.midY)).tap()
       return ["tapped": true, "label": hit.label]
       #else
       return cmd == "banners" ? ["banners": [String](), "front": front(req).1] : ["tapped": false]

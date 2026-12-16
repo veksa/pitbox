@@ -12,7 +12,7 @@ import path from 'node:path';
 import {gcVersions, markInUse, withBuildLock} from '../../util/cache.ts';
 import {pitboxHome} from '../../lease/lease.ts';
 import {freePort, tcpOpen} from '../../util/net.ts';
-import {run} from '../../util/proc.ts';
+import {failureText, run} from '../../util/proc.ts';
 import type {AppleDriver, SimKind, Simulator} from './driver.ts';
 import {AppleError} from './error.ts';
 import {deviceError, deviceHint, isPhysical, pickTeam, profileExpiry, readSigningIdentities, teamSuffix} from './physical.ts';
@@ -22,7 +22,7 @@ import {hid, hidChord} from './hid.ts';
 import {writeWhole} from '../../util/files.ts';
 
 /** Must match `runnerVersion` in runners/apple/Runner/Commands.swift. */
-export const RUNNER_VERSION = 32;
+export const RUNNER_VERSION = 34;
 
 const DESTINATIONS: Record<SimKind, string> = {phone: 'iOS Simulator', foldable: 'iOS Simulator', tablet: 'iOS Simulator', tv: 'tvOS Simulator', xr: 'visionOS Simulator', watch: 'watchOS Simulator'};
 
@@ -299,6 +299,9 @@ export const simulatorShot = async (driver: Pick<AppleDriver, 'screenshot'>, udi
   if (r.code !== 0) throw new AppleError(`screenshot conversion failed: ${r.stderr.trim().split('\n').pop()}`);
   return file;
 };
+
+/** Android's key code for Home, which the host sends for every platform. */
+const HOME_KEY = 3;
 
 export class AppleRunner {
   readonly udid: string;
@@ -701,6 +704,13 @@ export class AppleRunner {
         await hid(this.udid, ['key', chord]);
         return {} as T;
       }
+    }
+    // XCUITest's Home button does nothing on a foldable: the app stayed in front, and a push to it showed no banner. The
+    // shell brought to the front is Home.
+    if (cmd === 'key' && Number(args.code) === HOME_KEY && !args.meta && (await this.#simKind()) === 'foldable') {
+      const r = await this.#driver.simctl(['launch', this.udid, 'com.apple.springboard']);
+      if (r.code !== 0) throw new AppleError(`Home failed: ${failureText(r)}`);
+      return {} as T;
     }
     if (cmd === 'swipe' && Number(args.hold) > 0 && typeof args.shot === 'string') {
       const {shot, ...rest} = args;
