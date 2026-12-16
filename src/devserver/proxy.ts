@@ -124,8 +124,15 @@ export type HotClient = {
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;]*m/g;
 
-export type AppHello = {bundle: string; gen: number; platform: string; startedAt: number};
+export type AppHello = {bundle: string; gen: number; platform: string; startedAt: number; /** The zero of the app's monotonic clock, in epoch ms: on Android the device's boot. */ booted?: number};
 export type AppInfo = {id: number; remote: string; connectedAt: number; hello?: AppHello};
+
+/**
+ * The app among `apps` that runs on the Android device booted at `booted` (epoch ms, by its own clock): the newest whose
+ * monotonic clock starts there. Undefined when none does.
+ */
+export const appBootedAt = (apps: AppInfo[], booted: number): AppInfo | undefined =>
+  apps.filter(a => a.hello?.booted !== undefined && Math.abs(a.hello.booted - booted) < 1500).sort((a, b) => b.connectedAt - a.connectedAt)[0];
 
 /** The native bundle loader asks for multipart; the app's own `fetch` of a lazy bundle does not. */
 export const isNativeBundleRequest = (method: string | undefined, url: string, accept: string | undefined) =>
@@ -557,7 +564,7 @@ export class DevProxy {
         return;
       }
       if (msg.type === 'hello') {
-        app.hello = {bundle: String(msg.bundle), gen: Number(msg.gen), platform: String(msg.platform), startedAt: Number(msg.startedAt)};
+        app.hello = {bundle: String(msg.bundle), gen: Number(msg.gen), platform: String(msg.platform), startedAt: Number(msg.startedAt), ...(typeof msg.booted === 'number' ? {booted: msg.booted} : {})};
         // When the bundle started running, on the host's clock: the app says how long ago, not when.
         this.#hellos.push(Date.now() - Math.max(0, Number((msg as {sinceStart?: number}).sinceStart) || 0));
         if (this.#hellos.length > 20) this.#hellos.shift();

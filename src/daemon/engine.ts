@@ -14,7 +14,7 @@ import path from 'node:path';
 import {loadConfig, loadConfigIn, resolveFrom, type LoadedConfig} from '../config/load.ts';
 import {APP_ID, DEVICE_PLACEHOLDERS, exposedPorts, type DevicePlaceholder, type ServiceConfig} from '../config/schema.ts';
 import {DEVSERVER, DevServer} from '../devserver/devserver.ts';
-import {HOT_REGISTER_MS, HOT_ROUND_MS, hotSettleWait} from '../devserver/proxy.ts';
+import {appBootedAt, HOT_REGISTER_MS, HOT_ROUND_MS, hotSettleWait} from '../devserver/proxy.ts';
 import {AndroidDriver, isUnresolvedLink, type AndroidDevice, type Launch, type NetworkProfile} from '../drivers/android/driver.ts';
 import {XR_PANEL, xrView} from '../drivers/android/formfactor.ts';
 import {cameraArg, sameCamera} from '../drivers/android/camera.ts';
@@ -845,6 +845,16 @@ export class Engine {
   async #appOn(device: string, platform: string): Promise<number | undefined> {
     const apps = this.#dev?.proxy.apps().filter(a => a.hello?.platform === platform) ?? [];
     if (apps.length < 2) return apps[0]?.id;
+    // Metro lists two emulators of one model as one page, so their names say nothing; the moment they booted does.
+    if (platform === 'android' && this.android) {
+      const out = await this.android.shell(device, 'echo $(cat /proc/uptime) $(date +%s%3N)', 5000).catch(() => '');
+      const [up, , now] = out.trim().split(/\s+/).map(Number);
+      const app = up && now ? appBootedAt(apps, now - up * 1000) : undefined;
+      if (app) return app.id;
+      const online = await this.android.devices().catch(() => []);
+      const model = online.find(d => d.serial === device)?.model;
+      if (online.filter(d => d.state === 'device' && d.model === model).length > 1) return undefined;
+    }
     const name = await this.#jsDevice(device);
     const started = name ? await this.#dev!.js.startedOn(name).catch(() => undefined) : undefined;
     return started === undefined ? undefined : apps.find(a => a.hello?.startedAt === started)?.id;

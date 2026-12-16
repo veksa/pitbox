@@ -473,6 +473,12 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
     return {ms: Date.now() - r.since, react: !r.noReact, commits: r.commits, renderMs: Math.round(r.ms * 10) / 10, components: list.length, shown: shown, counts: counts, mounts: mounts, heap: heap};
   };
 
+  // On Android the app's monotonic clock counts from the device's boot: that moment tells two emulators of one model apart.
+  var booted = function () {
+    var p = g.performance;
+    return p && typeof p.now === 'function' ? Math.round(Date.now() - p.now()) : undefined;
+  };
+
   var connect = function (delay: number) {
     var ch: any;
     try {
@@ -481,7 +487,7 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
       return;
     }
     ch.onopen = function () {
-      ch.send(JSON.stringify({type: 'hello', bundle: cfg.bundle, gen: cfg.gen, platform: cfg.platform, startedAt: scriptStart, sinceStart: Date.now() - scriptStart}));
+      ch.send(JSON.stringify({type: 'hello', bundle: cfg.bundle, gen: cfg.gen, platform: cfg.platform, startedAt: scriptStart, sinceStart: Date.now() - scriptStart, booted: booted()}));
       state.ch = ch;
       var pending = state.errors.splice(0);
       for (var i = 0; i < pending.length; i++) ch.send(JSON.stringify(pending[i]));

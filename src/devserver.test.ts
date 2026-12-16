@@ -10,7 +10,7 @@ import {pathToFileURL} from 'node:url';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {WebSocket as WsClient} from 'ws';
 import {BytecodeCache} from './devserver/hermes.ts';
-import {DevProxy, eagerUrl, isNativeBundleRequest, trustedHost, trustedOrigin} from './devserver/proxy.ts';
+import {appBootedAt, DevProxy, eagerUrl, isNativeBundleRequest, trustedHost, trustedOrigin} from './devserver/proxy.ts';
 import {freePort} from './util/net.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-dev-'));
@@ -54,6 +54,17 @@ describe('watcher patch', () => {
     ].join(' ');
     const out = execFileSync(process.execPath, ['--import', preload, '-e', script], {cwd: dir, encoding: 'utf8'}).trim();
     expect(JSON.parse(out)).toEqual(process.platform === 'win32' ? ['a.js'] : [null, 'a.js']);
+  });
+});
+
+describe('apps of two emulators of one model', () => {
+  const app = (id: number, connectedAt: number, booted?: number) => ({id, remote: '', connectedAt, hello: {bundle: 'x', gen: 0, platform: 'android', startedAt: 0, booted}});
+
+  it('are told apart by the moment their device booted, the newest of one device first', () => {
+    const apps = [app(1, 10, 1_000_000), app(2, 20, 8_000_000), app(3, 30, 1_000_007), app(4, 40)];
+    expect(appBootedAt(apps, 1_000_300)?.id).toBe(3);
+    expect(appBootedAt(apps, 8_000_000)?.id).toBe(2);
+    expect(appBootedAt(apps, 5_000_000)).toBeUndefined();
   });
 });
 
