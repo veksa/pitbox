@@ -333,10 +333,14 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'widget':
         if (!['add', 'remove', 'list'].includes(s.args[0] ?? '') || (s.args[0] !== 'list' && s.args.length < 2)) errors.push(`line ${s.line}: widget add|remove <name> [app=<label>] [size=…] or widget list [app]`);
         break;
-      case 'settings':
+      case 'settings': {
         // `settings key=value…`: what the settings tool takes, as the CLI writes it.
         if (!s.args.length || s.args.some(t => !/^\w+=./.test(t))) errors.push(`line ${s.line}: settings key=value…, like settings reduceMotion=true dark=true`);
+        // The last of two would win in silence, and the first permission stay ungranted.
+        const twice = s.args.map(t => t.split('=')[0]!).find((k, i, all) => all.indexOf(k) !== i);
+        if (twice) errors.push(`line ${s.line}: settings takes one ${twice}= in a step: write another settings step for the second`);
         break;
+      }
       case 'net':
         if (!['fail', 'mock', 'delay', 'freeze', 'offline', 'clear'].includes(s.args[0] ?? '')) errors.push(`line ${s.line}: net fail|mock|delay|freeze <match> [kind=http|ws] [status=503] [ms=3000] [body=…] | net offline | net clear`);
         break;

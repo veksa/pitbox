@@ -475,6 +475,7 @@ describe('flows', () => {
       'line 2: settings key=value…, like settings reduceMotion=true dark=true',
       'line 3: settings key=value…, like settings reduceMotion=true dark=true',
     ]);
+    expect(validateFlow(parseFlow('settings grant=microphone grant=camera'))).toEqual(['line 1: settings takes one grant= in a step: write another settings step for the second']);
   });
 
   it('ends a run whose step never finishes with an error at the step limit, and bounds the look at the screen after it', async () => {
