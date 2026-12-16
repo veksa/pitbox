@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 28
+let runnerVersion = 29
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -926,6 +926,9 @@ final class Commands {
   /// key from an empty field, which took minutes and timed out. Only a value that is the start of what was typed and
   /// shorter is read again, one query more where the check would otherwise fail.
   private func holds(_ s: XCUIElementSnapshot, whole: String, live: XCUIElement?) -> String {
+    // Text equal to the field's placeholder reads as an empty field. All the keys have just gone, so the field took
+    // them: read as empty, it was typed into once more and held the text twice.
+    if !whole.isEmpty, whole == s.placeholderValue, s.value as? String == whole { return whole }
     let read = holds(s)
     guard read.utf16.count < whole.utf16.count, whole.utf16.starts(with: read.utf16), let live, live.exists else { return read }
     return shown(live)
