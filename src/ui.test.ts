@@ -584,6 +584,18 @@ describe('flows', () => {
     ]);
   });
 
+  it('holds a long press for as long as the step says, and swipes across the element a step names', async () => {
+    const {host} = fakeHost([['Home']]);
+    const calls: unknown[] = [];
+    const ui = (await host.ui()) as unknown as Record<string, unknown>;
+    ui.press = async (...args: unknown[]) => (calls.push(args), {});
+    ui.swipe = async (spec: string, ms: number, o: {on?: string}) => (calls.push([spec, ms, o.on]), {});
+    const r = await runFlow(host, 'longpress id=mic hold=2500\nlongpress text=Two words\nswipe left on id=row 500');
+    expect(r).toMatchObject({ok: true, steps: 3});
+    expect(calls).toEqual([['id=mic', 'longpress', 2500], ['text=Two words', 'longpress', undefined], ['left', 500, 'id=row']]);
+    expect(validateFlow(parseFlow('longpress hold=2500'))).toEqual([expect.stringMatching(/^line 1: longpress needs a selector/)]);
+  });
+
   it('masks what a visual step names and refuses a token it does not know, with the word it meant', async () => {
     const {host} = fakeHost([['Home']]);
     const seen: unknown[] = [];
@@ -1019,6 +1031,28 @@ describe('scroll until a target shows', () => {
     expect(snap.nodes.find(n => n.t === 'Row 20')?.b[1]).toBe(800);
   });
 
+  it('goes on inside one text taller than the list, which looks the same after each swipe', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const run = async (text: UiNode) => {
+      let swipes = 0;
+      const list: UiNode = {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 1080, 2400], f: 's'};
+      const runner = {
+        call: async (cmd: string) => {
+          if (cmd === 'swipe') swipes++;
+          if (cmd === 'tree') return {windows: app, nodes: swipes < 4 ? [list, text] : [list, text, {p: 0, w: 0, c: 'Button', b: [0, 1800, 1080, 1920], t: 'Send', f: 'c'}]};
+          if (cmd === 'info') return {width: 1080, height: 2400};
+          return {idle: true};
+        },
+        stop: async () => undefined,
+      };
+      await new DeviceUi(runner as never).scrollUntil('down', 'text=Send');
+      return swipes;
+    };
+    expect(await run({p: 0, w: 0, c: 'EditText', b: [0, 0, 1080, 2400], t: 'a long text', f: 'c'})).toBe(4);
+    // A text that ends in sight: the content has stopped.
+    await expect(run({p: 0, w: 0, c: 'Text', b: [0, 0, 1080, 900], t: 'a short text'})).rejects.toThrow(/never appeared/);
+  });
+
   it('with the probe in the app, waits for the app to say the list stopped, not for the runner', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     // The list glides on until the app says it is still; its tree shows the resting place a read after that.
@@ -1384,6 +1418,8 @@ describe('a target with something drawn over its centre', () => {
     ]);
     expect(resolveTarget(snap, 'text=Bob in id=picker').index).toBe(2);
     expect(() => resolveTarget(snap, 'id=row in id=picker')).toThrow(/none in id=picker/);
+    // One node that reads its children's words itself.
+    expect(resolveTarget(snap, 'text~=Bo in id=option').index).toBe(2);
   });
 
   it('is a field wrapper by fill also when an Apple runner lists the field beside it, inside its frame', async () => {

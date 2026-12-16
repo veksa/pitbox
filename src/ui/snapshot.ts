@@ -637,7 +637,8 @@ const pick = (snap: Snapshot, sel: string, hint = true): {n: UiNode; i: number} 
         }
         return Number.isFinite(best) ? [{...h, score: best}] : [];
       });
-      hits = scored.sort((a, b) => a.score - b.score || a.i - b.i);
+      // An Apple app's accessible group is one node that reads its children's words itself: they are in it all the same.
+      hits = scored.length ? scored.sort((a, b) => a.score - b.score || a.i - b.i) : hits.filter(h => anchors.includes(h.i));
     } else {
       const anchor = pick(snap, to, hint);
       const a = anchor.n.b;

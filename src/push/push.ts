@@ -933,7 +933,11 @@ export class PushCenter {
       const note = candidates.length > 1 ? `a ${placeholder === 'apple' ? 'pitbox-ios' : 'pitbox-android'} token with ${candidates.length} devices online went to ${candidates[0]}: \`push bind <token> --device …\` picks another` : undefined;
       return withNote({device: candidates[0], note});
     }
-    if (kind === 'apns') return withNote({device: online.apple[0]});
+    if (kind === 'apns') {
+      // A simulator does not tell which token its app got: with several online the first one is a guess, and it says so.
+      const guess = online.apple.length > 1 ? `an APNs token with ${online.apple.length} simulators online went to ${online.apple[0]}: \`push bind <token> --device …\` picks another` : undefined;
+      return withNote({device: online.apple[0], note: guess});
+    }
     // An APNs device token is 64 hex digits; an FCM token is not.
     if (token && /^[0-9a-f]{64}$/i.test(token) && online.apple.length) return withNote({device: online.apple[0]});
     if (token && online.android.length > 1) {

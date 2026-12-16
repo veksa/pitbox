@@ -184,10 +184,18 @@ export const parseFlow = (source: string, params: Record<string, string> = {}): 
 };
 
 const DIRECTIONS = ['up', 'down', 'left', 'right'];
-const SWIPE_USAGE = 'swipe up|down|left|right [in <selector>] [ms] · swipe <direction> [in <selector>] until <selector> · swipe x1,y1,x2,y2 [ms] [hold=<ms>]';
+const SWIPE_USAGE = 'swipe up|down|left|right [in <selector> | on <selector>] [ms] · swipe <direction> [in <selector>] until <selector> · swipe x1,y1,x2,y2 [ms] [hold=<ms>]';
 
 /** A `swipe` step's parts. The direction is the finger's: `swipe up` moves the content up and shows what is below. */
-export type SwipeStep = {spec: string; ms: number; hold: number; within?: string; until?: string};
+export type SwipeStep = {spec: string; ms: number; hold: number; within?: string; on?: string; until?: string};
+
+/** A `longpress` step's target, and how long the finger stays down when it says so (`hold=<ms>` last). */
+export const parseLongpress = (args: string[]): {selector: string; hold?: number} => {
+  const held = /^hold=(\d+)$/.exec(args[args.length - 1] ?? '')?.[1];
+  const selector = (held ? args.slice(0, -1) : args).join(' ');
+  if (!selector) throw new Error('longpress needs a selector: longpress <selector> [hold=<ms>]');
+  return {selector, ...(held ? {hold: Number(held)} : {})};
+};
 
 /**
  * Reads a `swipe` step; anything it does not know fails, so a step written for another tool (`swipe down until …`
@@ -214,8 +222,8 @@ export const parseSwipe = (args: string[]): SwipeStep => {
     ms = Number(b[b.length - 1]);
     b = b.slice(0, -1);
   }
-  if (b.length && (!isDir || b[0] !== 'in' || b.length < 2)) throw new Error(`unexpected "${b.join(' ')}": ${SWIPE_USAGE}`);
-  return {spec, ms, hold: held.length ? Number(held[0]!.slice(5)) : 0, ...(b.length ? {within: b.slice(1).join(' ')} : {})};
+  if (b.length && (!isDir || !['in', 'on'].includes(b[0]!) || b.length < 2)) throw new Error(`unexpected "${b.join(' ')}": ${SWIPE_USAGE}`);
+  return {spec, ms, hold: held.length ? Number(held[0]!.slice(5)) : 0, ...(b.length ? {[b[0] === 'on' ? 'on' : 'within']: b.slice(1).join(' ')} : {})};
 };
 
 const VISUAL_USAGE = 'visual <name> [of <selector>] [mask <selector>]…';
@@ -299,10 +307,16 @@ export const validateFlow = (steps: Step[]): string[] => {
       case 'screenshot':
       case 'perf':
         break;
+      case 'longpress':
+        try {
+          if (s.args.length) parseLongpress(s.args);
+        } catch (e) {
+          errors.push(`line ${s.line}: ${(e as Error).message}`);
+        }
+        break;
       case 'goto':
       case 'as':
       case 'press':
-      case 'longpress':
       case 'doubletap':
       case 'type':
       case 'key':

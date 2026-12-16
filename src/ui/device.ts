@@ -217,6 +217,13 @@ const noCrashes: CrashSource = {start: () => undefined, stop: () => undefined, s
 // a button of the shell's alert as the shell's element).
 const aim = (n?: UiNode, snap?: Snapshot) => (n ? {ident: n.id, label: n.t ?? n.d, bounds: n.b, window: snap?.windows[n.w]?.pkg} : {});
 
+/** Swipes in a row that change nothing in the tree before a list filled by one text counts as ended. */
+const ALIKE_SWIPES = 8;
+
+/** One text covers the swiped area from edge to edge: the tree cannot tell how far it has scrolled. */
+const textFills = (snap: Snapshot, [, top, , bottom]: Bounds): boolean =>
+  snap.nodes.some(n => !!n.t && n.b[1] <= top + 2 && n.b[3] >= bottom - 2);
+
 export class DeviceUi {
   readonly #runner: UiRunner;
   last?: Snapshot;
@@ -913,11 +920,12 @@ export class DeviceUi {
     return Date.now();
   }
 
-  press(selector: string, kind: 'tap' | 'longpress' | 'doubletap' = 'tap'): Promise<ActResult> {
-    return this.#inTurn(() => this.#press(selector, kind).catch(e => this.#hinted(e)));
+  /** `hold`: how long a long press stays down, in ms (800 when not said). */
+  press(selector: string, kind: 'tap' | 'longpress' | 'doubletap' = 'tap', hold?: number): Promise<ActResult> {
+    return this.#inTurn(() => this.#press(selector, kind, hold).catch(e => this.#hinted(e)));
   }
 
-  async #press(selector: string, kind: 'tap' | 'longpress' | 'doubletap'): Promise<ActResult> {
+  async #press(selector: string, kind: 'tap' | 'longpress' | 'doubletap', hold?: number): Promise<ActResult> {
     const t0 = this.#begin();
     // Before the target is looked up: a window still moving puts its nodes where it is on the way.
     await this.#hooks.beforePointer?.();
@@ -1004,7 +1012,7 @@ export class DeviceUi {
     this.#front(snap);
     let t = this.#phase('target', t0);
     // A browser scrolls all of a target only partly in sight into the middle of its lists before the tap, and says so.
-    const sent = await this.#call<{revealed?: boolean}>(kind, {x: at.x, y: at.y, ...aim(target.node, snap)});
+    const sent = await this.#call<{revealed?: boolean}>(kind, {x: at.x, y: at.y, ...aim(target.node, snap), ...(hold ? {hold} : {})}, hold ? hold + 12_000 : undefined);
     if (sent?.revealed) unhid = [unhid, 'scrolled the target, only partly in sight, into view'].filter(Boolean).join('; ');
     t = this.#phase('input', t);
     const chosen = target.index !== undefined ? selectorFor(snap, target.index) : `${target.x},${target.y}`;
@@ -1472,16 +1480,16 @@ export class DeviceUi {
     this.#reads = [];
   }
 
-  swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string} = {}): Promise<ActResult> {
+  swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string; on?: string} = {}): Promise<ActResult> {
     return this.#inTurn(() => this.#swipe(spec, durationMs, opts));
   }
 
-  async #swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string} = {}): Promise<ActResult> {
+  async #swipe(spec: string, durationMs = 300, opts: {hold?: number; shot?: string; within?: string; on?: string} = {}): Promise<ActResult> {
     const t0 = this.#begin();
-    const before = opts.within ? await this.snapshot() : (this.last ?? (await this.snapshot()));
+    const before = opts.within || opts.on ? await this.snapshot() : (this.last ?? (await this.snapshot()));
     this.#front(before);
     const {width, height} = await this.size();
-    const [ax, ay, ax2, ay2] = this.#area(before, width, height, opts.within);
+    const [ax, ay, ax2, ay2] = this.#area(before, width, height, opts.on ?? opts.within, !!opts.on);
     const w = ax2 - ax;
     const h = ay2 - ay;
     const dirs: Record<string, [number, number, number, number]> = {
@@ -1497,7 +1505,7 @@ export class DeviceUi {
     let shot: string | undefined;
     if (hold > 0) shot = await this.#heldSwipe(x1, y1, x2, y2, durationMs, hold, opts.shot);
     else await this.#call('swipe', {x1, y1, x2, y2, duration: durationMs}, durationMs + 10_000);
-    this.record(`swipe ${spec}${opts.within ? ` in ${opts.within}` : ''}${durationMs !== 300 || hold ? ` ${durationMs}` : ''}${hold ? ` hold=${hold}` : ''}`);
+    this.record(`swipe ${spec}${opts.within ? ` in ${opts.within}` : ''}${opts.on ? ` on ${opts.on}` : ''}${durationMs !== 300 || hold ? ` ${durationMs}` : ''}${hold ? ` hold=${hold}` : ''}`);
     const note = hold && !shot && opts.shot ? 'no image of the held finger: the screen could not be taken while the runner held it' : undefined;
     let settled = await this.#settle(before);
     // A list flung by the swipe glides on past the quiet the runner reports: the answer is the screen where it
@@ -1613,12 +1621,12 @@ export class DeviceUi {
    * Where a directional swipe runs: inside the scroller a selector names (the nearest one around its target, or the
    * target itself), cut to the screen and above the keyboard; the screen's main scroller without one.
    */
-  #area(snap: Snapshot, width: number, height: number, within?: string): Bounds {
+  #area(snap: Snapshot, width: number, height: number, within?: string, itself = false): Bounds {
     if (!within) return swipeArea(snap, width, height);
     const t = resolveTarget(snap, within);
     if (t.index === undefined) throw new Error(`"${within}" is a point: name a list or an element in it`);
     let k = t.index;
-    for (let guard = 0; k >= 0 && !(snap.nodes[k]!.f ?? '').includes('s') && guard < 200; guard++) k = snap.nodes[k]!.p;
+    for (let guard = 0; !itself && k >= 0 && !(snap.nodes[k]!.f ?? '').includes('s') && guard < 200; guard++) k = snap.nodes[k]!.p;
     const b = snap.nodes[k >= 0 ? k : t.index]!.b;
     const imeTop = keyboardTop(snap, height) ?? height;
     const area: Bounds = [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(width, b[2]), Math.min(height, imeTop, b[3])];
@@ -1655,11 +1663,15 @@ export class DeviceUi {
     // On until the target can take a tap: one whose top edge peeks above the home indicator or out from under a
     // tab bar is on the screen, but a press of its centre would land off it or on the bar.
     const area = await this.#tapArea();
+    const {width, height} = await this.size();
+    let alike = 0;
     for (let i = 0; i < max && !inSight(snap, selector, area); i++) {
       const prev = snap.lines.join('\n');
       await this.#call('swipe', {...(await this.#dirCoords(swipeDir, snap, within)), gliding: true}, 12_000);
       snap = await this.#glide(selector, area);
-      if (snap.lines.join('\n') === prev) break;
+      if (snap.lines.join('\n') !== prev) alike = 0;
+      // One text taller than the list (a long message, a field typed full) looks the same after every swipe inside it.
+      else if (++alike >= ALIKE_SWIPES || !textFills(snap, this.#area(snap, width, height, within))) break;
     }
     if (!matches(snap, selector)) throw new Error(`scrolled ${direction} (the finger swiping ${swipeDir}) but "${selector}" never appeared`);
     // Quiet for 200 ms is not still: a flung list shows the target while it still glides. Followed until two looks
