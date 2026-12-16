@@ -749,6 +749,7 @@ export class Engine {
         pinned = Promise.resolve(id);
       },
       ui: async () => this.ui(await at()),
+      deviceId: at,
       platform: async () => {
         const d = await at();
         if (/^mac:/.test(d)) return 'mac';

@@ -27,6 +27,8 @@ export type FlowHost = {
   nested?: () => FlowHost;
   visual: (name: string, masks: string[], target?: string) => Promise<{status: string; score?: number; regions?: number[][]; resized?: string; current?: string}>;
   screenshot: (name?: string, full?: boolean) => Promise<string>;
+  /** The run's device, to keep the pictures of runs going on at once on several devices apart. */
+  deviceId?: () => Promise<string>;
   /** Where an image taken during a step goes (a held swipe's). */
   shotFile: (name: string) => string;
   /** Folds, rotates or re-windows the device (Android): posture, rotate, window. */
@@ -712,7 +714,8 @@ const runSteps = async (host: FlowHost, source: string, params: Record<string, s
           failed.screen = snap.lines.slice(0, 40);
           const fix = suggestFix(s, failed.error, snap);
           if (fix) failed.fix = `line ${s.line}: ${fix}`;
-          failed.screenshot = await host.screenshot(`failed-line-${s.line}`);
+          const on = (await host.deviceId?.())?.replace(/[^\w.-]+/g, '-');
+          failed.screenshot = await host.screenshot(`failed-${on ? `${on}-` : ''}line-${s.line}`);
         };
         // The device itself may be the problem: what it shows is reported only when it answers in time.
         await withinLimit(look(), FAILURE_LOOK_MS, 'the look at the screen').catch(() => undefined);

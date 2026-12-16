@@ -857,6 +857,12 @@ describe('flows', () => {
     expect(r.failed?.error).toMatch(/mouse right\|hover <selector>/);
   });
 
+  it('names the picture of a failure after its device, so runs on several devices keep their own', async () => {
+    const {host} = fakeHost([['Welcome']]);
+    const r = await runFlow({...host, deviceId: async () => 'web:chromium 1'}, 'press text=Missing');
+    expect(r.failed?.screenshot).toBe('/shots/failed-web-chromium-1-line-1.jpg');
+  });
+
   it('stops at the first failure with the line, the error and the screen', async () => {
     const {host} = fakeHost([['Welcome']]);
     const r = await runFlow(host, 'open\npress text=Missing\npress text=Welcome');
