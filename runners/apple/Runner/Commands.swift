@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 27
+let runnerVersion = 28
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -183,8 +183,15 @@ final class Commands {
       Quiescence.beforeEvent(target, animations: req["animations"] as? Bool ?? true)
       // On a device with two screens the touch goes through the window: the record below names no screen.
       if Screens.window(of: target) == nil, Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
-      #endif
+      // XCUITest takes the app's own alert for an interruption of a touch aimed at the window: it presses Cancel first,
+      // whatever the touch was for. Aimed at the alert, the touch arrives.
+      let alert = target.alerts.firstMatch
+      let c = Screens.window(of: target) != nil && alert.exists && alert.frame.contains(point)
+        ? alert.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x - alert.frame.minX, dy: point.y - alert.frame.minY))
+        : coordinate(req)
+      #else
       let c = coordinate(req)
+      #endif
       let started = Date()
       if cmd == "tap" { c.tap() } else if cmd == "doubletap" { c.doubleTap() } else { c.press(forDuration: double(req, "hold", 800) / 1000) }
       #if os(visionOS)
