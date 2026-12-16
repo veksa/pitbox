@@ -209,6 +209,20 @@ describe('in-app script', () => {
     expect(log.filter(e => e.url === 'https://api.example.test/feed').map(e => [e.s, e.rule])).toEqual([[200, undefined], [0, 'fail'], [200, 'mock']]);
   });
 
+  it('leaves local files alone: a rule for everything is about the network', () => {
+    const {g, sockets} = sandbox();
+    const channel = sockets.find(s => s.url === cfg.ws)!;
+    channel.onmessage!({data: JSON.stringify({type: 'rules', rules: [{id: 'r1', match: '*', action: 'fail'}]})});
+    const Xhr = g.XMLHttpRequest as new () => {open: (m: string, u: string) => void; url: string};
+    const opened = (url: string) => {
+      const x = new Xhr();
+      x.open('GET', url);
+      return x.url;
+    };
+    for (const url of ['file:///data/photo.jpg', 'content://media/1', 'blob:abc', 'data:text/plain,a']) expect(opened(url)).toBe(url);
+    expect(opened('https://api.example.test/feed')).toBe('http://127.0.0.1:9/pitbox-fail');
+  });
+
   it("reaches Expo's own fetch when its modules come after the script, as on Android", async () => {
     const started: string[] = [];
     class NativeRequest {

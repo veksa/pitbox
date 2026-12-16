@@ -40,6 +40,8 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
     return '00-' + (state.trace || hex(32)) + '-' + hex(16) + '-01';
   };
   var match = function (url: string, kind: string) {
+    // A local file, a blob or a data URL is read without any network.
+    if (kind === 'http' && /^(?!https?:)[a-z][a-z0-9+.-]*:/i.test(url)) return null;
     for (var i = 0; i < state.rules.length; i++) {
       var r = state.rules[i];
       if ((r.kind || 'http') === kind && (r.match === '*' || url.indexOf(r.match) >= 0)) return r;
