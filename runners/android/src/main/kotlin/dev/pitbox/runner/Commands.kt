@@ -292,8 +292,12 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
     return JSONObject().put("settled", still >= 2).put("wm", wm).put("ms", SystemClock.uptimeMillis() - t0)
   }
 
-  private fun motion(downTime: Long, action: Int, x: Float, y: Float): MotionEvent =
-    MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+  /** A finger: the short `MotionEvent.obtain` leaves the tool unknown, and lists that tell fingers from mice (Files) skip such a tap. */
+  private fun motion(downTime: Long, action: Int, x: Float, y: Float): MotionEvent {
+    val props = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+    val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f }
+    return MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+  }
 
   /**
    * Asynchronous: a synchronous injection waits until the app's UI thread has handled the event, which on a
@@ -715,5 +719,5 @@ class Commands(private val instrumentation: Instrumentation, private val ui: UiA
 }
 
 object BuildInfo {
-  const val VERSION = 28
+  const val VERSION = 29
 }
