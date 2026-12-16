@@ -425,7 +425,7 @@ export class DevProxy {
       this.#send({type: 'rules', rules}, app);
       return [];
     }
-    if (app) this.#send({type: 'rules', rules: everyone}, app);
+    if (app) this.#send({type: 'rules', rules: everyone, pending: true}, app);
     let missing = wanted;
     for (let i = 0; i < 8; i++) {
       const owner = new Map<string, number>();
@@ -435,8 +435,13 @@ export class DevProxy {
       }
       // A newer change of the rules, or an app that came meanwhile, spreads its own.
       if (run !== this.#spreads) return [];
-      for (const a of this.#apps.values()) this.#send({type: 'rules', rules: rules.filter(r => !r.device || owner.get(r.device) === a.id)}, a);
       missing = wanted.filter(([device]) => !owner.has(device));
+      // An app nobody's rules were found for may be the one still looked for.
+      const owned = new Set(owner.values());
+      for (const a of this.#apps.values()) {
+        const pending = i < 7 && !owned.has(a.id) && missing.some(([, platform]) => a.hello?.platform === platform);
+        this.#send({type: 'rules', rules: rules.filter(r => !r.device || owner.get(r.device) === a.id), ...(pending ? {pending} : {})}, a);
+      }
       if (!missing.some(([, platform]) => [...this.#apps.values()].some(a => a.hello?.platform === platform))) break;
       await new Promise(r => setTimeout(r, 400));
     }

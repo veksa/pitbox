@@ -11,7 +11,8 @@ import {freePort} from './util/net.ts';
 
 const cfg = {bundle: 'abc123', gen: 4, platform: 'android', http: 'http://localhost:8081', ws: 'ws://localhost:8081/pitbox/app'};
 
-const sandbox = (opts: {errorUtils?: boolean; console?: Record<string, (...a: unknown[]) => void>} = {}) => {
+/** An app whose rules have come (none of them), unless it is `starting`. */
+const sandbox = (opts: {starting?: boolean; errorUtils?: boolean; console?: Record<string, (...a: unknown[]) => void>} = {}) => {
   const sent: string[] = [];
   const sockets: FakeWs[] = [];
   class FakeXhr {
@@ -64,6 +65,7 @@ const sandbox = (opts: {errorUtils?: boolean; console?: Record<string, (...a: un
   g.globalThis = g;
   vm.createContext(g);
   vm.runInContext(inAppScript(cfg), g);
+  if (!opts.starting) sockets.find(s => s.url === cfg.ws)?.onmessage?.({data: JSON.stringify({type: 'rules', rules: []})});
   return {g, sent, sockets, FakeXhr};
 };
 
@@ -93,6 +95,28 @@ describe('in-app script', () => {
     app.dispatchEvent({type: 'close'});
     await later(60);
     expect(app.received).toEqual(['one', 'two']);
+  });
+
+  it('holds what a starting app receives until its rules come, so one started offline hears nothing', () => {
+    const start = () => {
+      const {g, sockets} = sandbox({starting: true});
+      const Ws = g.WebSocket as new (u: string) => {dispatchEvent: (e: {type: string; data?: string}) => boolean; received: string[]};
+      const app = new Ws('wss://api.example/socket');
+      const channel = sockets.find(s => s.url === cfg.ws)!;
+      app.dispatchEvent({type: 'message', data: 'first'});
+      return {app, rules: (list: unknown[], pending?: boolean) => channel.onmessage!({data: JSON.stringify({type: 'rules', rules: list, pending})})};
+    };
+    const online = start();
+    expect(online.app.received).toEqual([]);
+    online.rules([]);
+    expect(online.app.received).toEqual(['first']);
+
+    const offline = start();
+    offline.rules([], true);
+    expect(offline.app.received).toEqual([]);
+    offline.rules([{id: 'a', kind: 'ws', match: '*', action: 'freeze'}]);
+    offline.app.dispatchEvent({type: 'message', data: 'second'});
+    expect(offline.app.received).toEqual([]);
   });
 
   it('keeps hot updates that change nothing from the app, and passes the rest whole and in order', () => {

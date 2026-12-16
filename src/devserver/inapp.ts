@@ -75,6 +75,21 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
     if (data && typeof data.size === 'number') return {b: data.size, bin: true};
     return {b: 0};
   };
+  // Until the rules have come (`release`), or a moment has passed without them: a dev server may not answer at all.
+  state.held = [];
+  var release = function () {
+    var held = state.held;
+    state.held = null;
+    if (held) for (var i = 0; i < held.length; i++) held[i]();
+  };
+  var patience = Date.now() + 1500;
+  var giveUp = function () {
+    var left = patience - Date.now();
+    if (left > 0) setTimeout(giveUp, left);
+    else release();
+  };
+  setTimeout(giveUp, 1500);
+
   var ours = function (url: string) {
     return url.indexOf(cfg.http) === 0;
   };
@@ -274,8 +289,17 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
       };
       // A frozen socket stays open and silent: messages are dropped, and nobody hears a close.
       var deliver = ws.dispatchEvent.bind(ws);
-      var dispatch = /\/hot(\?|$)/.test(u) ? quietUpdates(deliver) : deliver;
+      var hot = /\/hot(\?|$)/.test(u);
+      var dispatch = hot ? quietUpdates(deliver) : deliver;
       ws.dispatchEvent = function (ev: any) {
+        // What a socket hears before the app has its rules waits for them: an app started offline would get its first
+        // data otherwise.
+        if (state.held && !hot && !ours(u.replace(/^ws/, 'http'))) {
+          state.held.push(function () {
+            ws.dispatchEvent(ev);
+          });
+          return true;
+        }
         if (ev && ev.type === 'message') {
           var drop = entry.frozen || state.frozenAll;
           // A slow answer: what comes in waits, in order, and a socket closed meanwhile never hears it.
@@ -515,6 +539,11 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
             ws.close();
           } catch (x) {}
         });
+        // `pending`: the rules of this very device are still being looked up.
+        if (state.held) {
+          if (msg.pending) patience = Date.now() + 5000;
+          else release();
+        }
       } else if (msg.type === 'trace') {
         state.trace = msg.id || null;
       } else if (msg.type === 'query') {
