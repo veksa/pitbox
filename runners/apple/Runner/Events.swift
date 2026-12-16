@@ -65,21 +65,38 @@ enum Events {
   }
 
   /// `count` taps at a point of the app's screen (two: a double tap), each held `hold` seconds (a long press). False
-  /// when this XCUITest cannot synthesize them: the caller taps through `XCUICoordinate`.
-  static func tap(_ point: CGPoint, count: Int = 1, hold: TimeInterval = 0, in app: XCUIApplication, frame: CGRect? = nil) -> Bool {
-    guard available else { return false }
+  /// when this XCUITest cannot synthesize them: the caller taps through `XCUICoordinate`. `display` names the screen of a
+  /// device with several; without it the touch goes to the main one.
+  static func tap(_ point: CGPoint, count: Int = 1, hold: TimeInterval = 0, in app: XCUIApplication, frame: CGRect? = nil, display: Int? = nil) -> Bool {
+    guard available, display == nil || alloc(recordClass!).responds(to: NSSelectorFromString("initWithName:displayID:interfaceOrientation:")) else { return false }
+    typealias MakeOn = @convention(c) (NSObject, Selector, NSString, Int64, Int) -> NSObject
     typealias Make = @convention(c) (NSObject, Selector, NSString, Int) -> NSObject
     typealias Add = @convention(c) (NSObject, Selector, NSObject) -> Void
     typealias Synthesize = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
     // Synthesis costs about 200 ms plus the touch's length: a tap is down for one frame.
     let down = max(hold, 0.02)
-    let point = upright(point, in: app, frame: frame)
+    var point = upright(point, in: app, frame: frame)
+    #if os(iOS)
+    // The inner screen of a foldable counts from its own upright, a quarter turn from the app on it. A device turned
+    // besides is left to `XCUICoordinate`.
+    if display != nil {
+      let turned = XCUIDevice.shared.orientation
+      guard !turned.isLandscape, turned != .portraitUpsideDown else { return false }
+      if let f = frame, f.width > f.height { point = CGPoint(x: point.y, y: f.width - point.x) }
+    }
+    #endif
     // A record each: of two touches in one record the app gets the first only, however far apart (as of XCUITest's own
     // `doubleTap`). The second comes about 260 ms after the first, inside UIKit's double-tap interval.
     for _ in 0..<count {
       let blank = alloc(recordClass!)
-      let (make, makeSel) = method(blank, "initWithName:interfaceOrientation:", as: Make.self)
-      let record = make(blank, makeSel, "pitbox" as NSString, portrait)
+      let record: NSObject
+      if let display {
+        let (make, makeSel) = method(blank, "initWithName:displayID:interfaceOrientation:", as: MakeOn.self)
+        record = make(blank, makeSel, "pitbox" as NSString, Int64(display), portrait)
+      } else {
+        let (make, makeSel) = method(blank, "initWithName:interfaceOrientation:", as: Make.self)
+        record = make(blank, makeSel, "pitbox" as NSString, portrait)
+      }
       let (add, addSel) = method(record, "addPointerEventPath:", as: Add.self)
       add(record, addSel, touch(point, hold: down))
       let (synthesize, synthesizeSel) = method(record, "synthesizeWithError:", as: Synthesize.self)

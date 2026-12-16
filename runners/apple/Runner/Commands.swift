@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 29
+let runnerVersion = 32
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -181,12 +181,15 @@ final class Commands {
       let hold = cmd == "longpress" ? double(req, "hold", 800) / 1000 : 0
       let (target, frontId) = front(req)
       Quiescence.beforeEvent(target, animations: req["animations"] as? Bool ?? true)
-      // On a device with two screens the touch goes through the window: the record below names no screen.
-      if Screens.window(of: target) == nil, Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
+      let lit = Screens.window(of: target)
+      // On a device with two screens a touch goes through the window, all but a double tap: of XCUITest's own the app
+      // gets the first touch only, so its two touches are synthesized here, for the screen the app is on.
+      if let lit, cmd == "doubletap", Events.tap(point, count: 2, in: target, frame: lit.element.frame, display: lit.display) { return [:] }
+      if lit == nil, Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
       // XCUITest takes the app's own alert for an interruption of a touch aimed at the window: it presses Cancel first,
       // whatever the touch was for. Aimed at the alert, the touch arrives.
       let alert = target.alerts.firstMatch
-      let c = Screens.window(of: target) != nil && alert.exists && alert.frame.contains(point)
+      let c = lit != nil && alert.exists && alert.frame.contains(point)
         ? alert.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x - alert.frame.minX, dy: point.y - alert.frame.minY))
         : coordinate(req)
       #else
@@ -450,9 +453,12 @@ final class Commands {
     return (value, signature)
   }
 
-  private func walk(_ n: XCUIElementSnapshot, parent: Int, window: Int, screen: CGRect, all: Bool, out: inout [[String: Any]], hasher: inout Hasher, depth: Int, focused: Bool = false, echo: (String, CGRect)? = nil) {
+  private func walk(_ n: XCUIElementSnapshot, parent: Int, window: Int, screen: CGRect, all: Bool, out: inout [[String: Any]], hasher: inout Hasher, depth: Int, focused: Bool = false, echo: (String, CGRect)? = nil, host: CGRect? = nil) {
     // Deep enough for a tree read in pieces (`Deep.inPieces`), bounded so a cycle cannot run away.
     if depth > 400 { return }
+    var host = host
+    if n is Moved { host = nil } else if n.identifier.hasSuffix("RemoteContainerView"), Self.finite(n.frame), n.frame.minX > 1 || n.frame.minY > 1 { host = n.frame }
+    let children = Self.placed(n, host: host)
     var index = parent
     let f = n.frame
     if n.elementType == .keyboard {
@@ -521,8 +527,8 @@ final class Commands {
         // siblings) is one line: its children hang under the line already there.
         if let twin = Self.twin(o, in: out) {
           index = twin
-          for child in n.children {
-            walk(child, parent: index, window: window, screen: screen, all: all, out: &out, hasher: &hasher, depth: depth + 1, focused: passFocus || (focused && index == parent), echo: n.label.isEmpty ? nil : (n.label, f))
+          for child in children {
+            walk(child, parent: index, window: window, screen: screen, all: all, out: &out, hasher: &hasher, depth: depth + 1, focused: passFocus || (focused && index == parent), echo: n.label.isEmpty ? nil : (n.label, f), host: host)
           }
           return
         }
@@ -534,8 +540,21 @@ final class Commands {
         out.append(o)
       }
     }
-    for child in n.children {
-      walk(child, parent: index, window: window, screen: screen, all: all, out: &out, hasher: &hasher, depth: depth + 1, focused: passFocus || (focused && index == parent), echo: n.label.isEmpty ? nil : (n.label, f))
+    for child in children {
+      walk(child, parent: index, window: window, screen: screen, all: all, out: &out, hasher: &hasher, depth: depth + 1, focused: passFocus || (focused && index == parent), echo: n.label.isEmpty ? nil : (n.label, f), host: host)
+    }
+  }
+
+  /// A view's children with their frames on the screen. The share sheet is drawn by another process inside a container
+  /// (`ShareSheet.RemoteContainerView`), and from some view inside it on, its frames count from the container's corner: a
+  /// tap at them landed above the sheet and closed it. `host` is the container's frame while walking inside it; the
+  /// views are moved from the first one that starts at the screen's corner, outside the container.
+  private static func placed(_ n: XCUIElementSnapshot, host: CGRect?) -> [XCUIElementSnapshot] {
+    guard let host else { return n.children }
+    return n.children.map { c in
+      let f = c.frame
+      let outside = finite(f) && !f.isEmpty && abs(f.minX) < 1 && abs(f.minY) < 1
+      return outside ? Moved(c, by: CGVector(dx: host.minX, dy: host.minY)) : c
     }
   }
 

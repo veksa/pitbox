@@ -18,12 +18,12 @@ enum Screens {
 
   /// The app's window and its screen, on a device with several. Asked anew each time: the hinge moves the app
   /// between calls.
-  static func window(of app: XCUIApplication) -> (element: XCUIElement, screen: XCUIScreen)? {
+  static func window(of app: XCUIApplication) -> (element: XCUIElement, screen: XCUIScreen, display: Int)? {
     guard several else { return nil }
     let window = app.windows.firstMatch
     // Only a snapshot of the window names its screen: the live element answers 0.
     guard window.exists, let shot = try? window.snapshot() as? NSObject, let on = id(shot), on != 0, let screen = XCUIScreen.screens.first(where: { id($0) == on }) else { return nil }
-    return (window, screen)
+    return (window, screen, on)
   }
 
   /// What the app covers on its screen, on a device with several, from its tree: its window's frame. The

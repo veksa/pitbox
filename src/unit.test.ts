@@ -603,6 +603,16 @@ describe('the apple runner tree', () => {
     expect(mark).toMatch(/if mark\.alike\(s\) \{ return !mark\.id\.isEmpty \|\| Self\.same\(s\.frame, mark\.frame\) \|\| fields\(like: mark, in: a\)\.count == 1 \}/);
   });
 
+  it('puts the share sheet, whose frames count from its own corner, where it is on the screen', () => {
+    // The sheet lives in another process: its app icons answered with frames from the sheet's corner, so a press on
+    // one touched the app above the sheet, which only closed it.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    const walk = swift.slice(swift.indexOf('private func walk('), swift.indexOf('private static func twin('));
+    expect(walk).toMatch(/let children = Self\.placed\(n, host: host\)/);
+    expect(walk).not.toMatch(/for child in n\.children/);
+    expect(walk).toMatch(/Moved\(c, by: CGVector\(dx: host\.minX, dy: host\.minY\)\)/);
+  });
+
   it('empties a field with the same event as the text, typed without waits, a secure field the careful way', () => {
     // Moving the cursor twice and deleting as an event of its own, each with XCUITest's waits around it, made a fill
     // of a field with text take 6 s; the check after the keys still types again key by key, with the waits.

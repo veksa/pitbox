@@ -154,3 +154,30 @@ private final class Stitched: NSObject, XCUIElementSnapshot {
   var hasFocus: Bool { inner.hasFocus }
   var dictionaryRepresentation: [XCUIElement.AttributeName: Any] { inner.dictionaryRepresentation }
 }
+
+/// A snapshot moved, with everything inside it, to where it is on the screen.
+final class Moved: NSObject, XCUIElementSnapshot {
+  let inner: XCUIElementSnapshot
+  let offset: CGVector
+
+  init(_ inner: XCUIElementSnapshot, by offset: CGVector) {
+    self.inner = inner
+    self.offset = offset
+  }
+
+  lazy var children: [XCUIElementSnapshot] = inner.children.map { Moved($0, by: offset) }
+
+  var identifier: String { inner.identifier }
+  var frame: CGRect { inner.frame.offsetBy(dx: offset.dx, dy: offset.dy) }
+  var value: Any? { inner.value }
+  var title: String { inner.title }
+  var label: String { inner.label }
+  var elementType: XCUIElement.ElementType { inner.elementType }
+  var isEnabled: Bool { inner.isEnabled }
+  var horizontalSizeClass: XCUIElement.SizeClass { inner.horizontalSizeClass }
+  var verticalSizeClass: XCUIElement.SizeClass { inner.verticalSizeClass }
+  var placeholderValue: String? { inner.placeholderValue }
+  var isSelected: Bool { inner.isSelected }
+  var hasFocus: Bool { inner.hasFocus }
+  var dictionaryRepresentation: [XCUIElement.AttributeName: Any] { inner.dictionaryRepresentation }
+}
