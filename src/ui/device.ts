@@ -24,7 +24,7 @@ export class WaitTimeout extends Error {}
  * on and the text counts as typed.
  */
 /** `pasteVia`: how the Apple runner pasted a secure fill — from the field's edit menu, or with ⌘V. */
-type TextAnswer = {set: boolean; retyped?: boolean; pasted?: boolean; pasteVia?: 'menu' | 'shortcut'; gone?: boolean; left?: boolean};
+type TextAnswer = {set: boolean; retyped?: boolean; /** The field took only this many characters of the text. */ limit?: number; pasted?: boolean; pasteVia?: 'menu' | 'shortcut'; gone?: boolean; left?: boolean};
 
 /** For a check that swallows a miss (a poll, a look again): the closest-nodes hint is for an error a person reads. */
 const QUIET = {hint: false} as const;
@@ -1267,6 +1267,7 @@ export class DeviceUi {
     // The field dropped keys typed in one go and the runner typed it all again key by key: said, as a controlled
     // input then renders about twice per key (a render budget over the fill counts them).
     if (r.retyped) note = [note, 'the field dropped keys typed in one go: cleared and typed again key by key'].filter(Boolean).join('; ');
+    if (r.limit !== undefined) note = [note, `the field takes no more than ${r.limit} of the ${text.length} characters`].filter(Boolean).join('; ');
     // A secure field the keys did not fill (a layout without keys for some characters, the strong password sheet
     // over the keyboard) took the text as a paste, from its edit menu or with ⌘V.
     const via = r.pasteVia === 'menu' ? ' from the edit menu' : r.pasteVia === 'shortcut' ? ' with ⌘V' : '';

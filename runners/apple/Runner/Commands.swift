@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 25
+let runnerVersion = 26
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -883,7 +883,21 @@ final class Commands {
     // meanwhile. Checked, and typed again key by key when the field does not hold what was typed. A part of the
     // text is in the field by then: the retype is not given up for a focus that moved, the field is tapped where it
     // is now to take the focus back first.
-    if case .there(let s) = now, s.value is String, holds(s, whole: before + text, live: field) != before + text {
+    let whole = before + text
+    if case .there(let s) = now, s.value is String, case let held = holds(s, whole: whole, live: field), held != whole {
+      // The start of the text is in and the rest is not: a field with a length limit, or keys lost at the end. The rest
+      // goes in once more in one go, which tells them apart: a full field stays as it is. Typed again key by key, a
+      // text of hundreds of characters over the limit took minutes and ended the same.
+      if !held.isEmpty, whole.hasPrefix(held) {
+        field.typeText(String(whole.dropFirst(held.count)))
+        let after = landing(field, mark, in: a)
+        if let done = movedOn(after, since: issued) { return done }
+        if case .there(let s2) = after {
+          let holding = holds(s2, whole: whole, live: field)
+          if holding == whole { return ["set": true] }
+          if holding == held { return ["set": true, "limit": held.count] }
+        }
+      }
       guard try regain(mark, in: a) else { return ["set": true, "gone": true] }
       try clear(field)
       try typeKeys(before + text, into: field, mark: mark, in: a)

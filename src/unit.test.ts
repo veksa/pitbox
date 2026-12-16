@@ -582,7 +582,9 @@ describe('the apple runner tree', () => {
     const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
     const type = swift.slice(swift.indexOf('private func type('), swift.indexOf('struct FieldMark {'));
     expect(type).toMatch(/let mark = FieldMark\(try field\.snapshot\(\)\)/);
-    expect(type).toMatch(/holds\(s, whole: before \+ text, live: field\) != before \+ text \{\s+guard try regain\(mark, in: a\) else \{ return \["set": true, "gone": true\] \}\s+try clear\(field\)/);
+    expect(type).toMatch(/case let held = holds\(s, whole: whole, live: field\), held != whole \{[\s\S]+?\n      \}\s+guard try regain\(mark, in: a\) else \{ return \["set": true, "gone": true\] \}\s+try clear\(field\)/);
+    // The start of the text alone: the rest goes in once more, and a field it does not change is full, not retyped.
+    expect(type).toMatch(/whole\.hasPrefix\(held\) \{\s+field\.typeText\(String\(whole\.dropFirst\(held\.count\)\)\)[\s\S]+?if holding == held \{ return \[\"set\": true, \"limit\": held\.count\] \}[\s\S]+?guard try regain/);
     // A part of the text is in the field when the retype starts: the field is tapped where it is now before any
     // failure, and the failure does not claim that nothing was typed.
     const regain = swift.slice(swift.indexOf('private func regain('), swift.indexOf('private func shown('));
