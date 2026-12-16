@@ -1109,6 +1109,27 @@ describe('a target under an iOS permission request', () => {
     expect(taps).toEqual([]);
   });
 
+  it('is left alone by a press that finds nothing: no swipe looks for the target under it', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: '', pkg: 'com.apple.springboard'}];
+    const nodes: UiNode[] = [
+      {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 400, 800], f: 's'},
+      {p: -1, w: 1, c: 'StaticText', b: [40, 320, 360, 360], t: '“MyApp” Would Like to Access the Camera'},
+      {p: -1, w: 1, c: 'Button', b: [40, 380, 200, 420], t: 'Allow', f: 'c'},
+    ];
+    const sent: string[] = [];
+    const runner = {
+      call: async (cmd: string) => {
+        sent.push(cmd);
+        return cmd === 'tree' ? {windows, nodes} : cmd === 'info' ? {width: 400, height: 800} : {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await expect(new DeviceUi(runner as never).press('text=Deny')).rejects.toThrow(/a system alert is on top: "“MyApp” Would Like to Access the Camera"/);
+    expect(sent).not.toContain('swipe');
+    expect(sent).not.toContain('tap');
+  });
+
   it('is named when a wait for the app under it times out', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
     const windows: UiWindow[] = [{type: 'app', title: '', pkg: 'com.example.app'}, {type: 'app', title: '', pkg: 'com.apple.springboard'}];

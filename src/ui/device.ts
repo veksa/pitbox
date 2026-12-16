@@ -766,6 +766,9 @@ export class DeviceUi {
           // A runner reads only what is on the screen (Android: visible to the user; iOS: frames on the screen), so
           // a control further down a list is not in the tree at all: the list is scrolled to it, as a person would.
           if (!opts.scroll || /^\d+,\d+$/.test(selector.trim())) throw e;
+          // Under the shell's alert nothing scrolls, and XCUITest answers the alert itself to get the swipe through.
+          const alert = shellAlert(snap);
+          if (alert) throw new Error(`${(e as Error).message}\na system alert is on top: "${alert}" — answer it first`);
           const found = await this.#scrollToFind(selector, snap, side);
           if (!found.target) throw new Error(found.error ?? (e as Error).message);
           return {snap: found.snap, target: found.target, found: found.how};
