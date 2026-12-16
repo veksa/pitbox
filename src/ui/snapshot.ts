@@ -921,6 +921,9 @@ export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: num
   const above = (m: UiNode) =>
     alert(n.w) ? m.w === n.w && m.z !== undefined && n.z !== undefined && m.z > n.z
     : alert(m.w) ? true
+    // What UIKit lays over the app around a popover lies under the popover itself, whose content may be another
+    // process's window (the photo picker's on an iPad).
+    : m.id === 'PopoverDismissRegion' ? false
     : m.w < n.w ? snap.windows[m.w]?.type === 'app' : m.w === n.w && m.z !== undefined && n.z !== undefined && m.z > n.z;
   // A tree with no painting order (an Apple runner's, a Mac app's) may paint in its own order, later on top: a control
   // listed after the target that overlaps it (a floating tab bar over a list's last row) may take the tap. Only a

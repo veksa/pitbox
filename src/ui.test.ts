@@ -1393,6 +1393,17 @@ describe('a target with something drawn over its centre', () => {
     expect(tapPoint(buildSnapshot(windows, [behind, allow]), 0).coveredBy).toMatch(/Allow/);
   });
 
+  it('presses what a popover holds, in another process too, over the region that dismisses it', async () => {
+    const {tapPoint} = await import('./ui/snapshot.ts');
+    const windows = [
+      {pkg: 'app', type: 'app' as const, layer: 0, focused: true},
+      {pkg: 'com.apple.mobileslideshow.photospicker', type: 'app' as const, layer: 0, focused: false},
+    ];
+    const region = {p: -1, w: 0, c: 'Other', d: 'dismiss popup', id: 'PopoverDismissRegion', b: [-1032, -1376, 2064, 2752] as [number, number, number, number], f: 'c'};
+    const photo = {p: -1, w: 1, c: 'Image', d: 'Photo', b: [400, 500, 500, 600] as [number, number, number, number], f: 'c'};
+    expect(tapPoint(buildSnapshot(windows, [region, photo]), 1)).toEqual({x: 450, y: 550});
+  });
+
   it('is tapped in the centre when what overlaps it is painted below, or is its own child', async () => {
     const {tapPoint} = await import('./ui/snapshot.ts');
     expect(tapPoint(buildSnapshot(app, [{...fab, z: 0}, profile]), 1)).toEqual({x: 980, y: 180});
