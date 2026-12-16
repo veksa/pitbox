@@ -6,7 +6,7 @@ import {parseArgs, toCall} from './cli.ts';
 import {assertPackage, parseBroadcast, parseNotifications, shadeRow} from './push/android.ts';
 import {handlePush, PushGateway} from './push/gateway.ts';
 import {fromApns, fromFcm, fromPayloadFile, toApns, toFcmExtras, toMessage} from './push/payload.ts';
-import {PushCenter, PushUnregistered, type PushOptions, type PushResult} from './push/push.ts';
+import {Lanes, PushCenter, PushUnregistered, type PushOptions, type PushResult} from './push/push.ts';
 import {freePort} from './util/net.ts';
 
 describe('push payloads', () => {
@@ -506,5 +506,32 @@ describe('push input checks', () => {
     expect(() => assertPackage('com.example.app')).not.toThrow();
     expect(() => assertPackage('com.example.app_2')).not.toThrow();
     for (const bad of ['com.example.app; reboot', 'com.example.$(id)', 'app', '.com.example', 'com..example', "com.example'x"]) expect(() => assertPackage(bad), bad).toThrow();
+  });
+});
+
+describe('a burst of pushes', () => {
+  it('goes to one device a few at a time and in order, and does not hold up another device', async () => {
+    const lanes = new Lanes(2);
+    let now = 0;
+    let most = 0;
+    const order: number[] = [];
+    const crowd: boolean[] = [];
+    const push = (i: number) =>
+      lanes.run('emulator-5554', async crowded => {
+        order.push(i);
+        crowd.push(crowded);
+        most = Math.max(most, ++now);
+        await new Promise(r => setTimeout(r, 2));
+        now--;
+        if (i === 3) throw new Error('not delivered');
+        return i;
+      });
+    const all = Promise.allSettled([0, 1, 2, 3, 4, 5].map(push));
+    expect(await lanes.run('emulator-5556', async crowded => crowded)).toBe(false);
+    expect((await all).map(r => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'rejected', 'fulfilled', 'fulfilled']);
+    expect(order).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(most).toBe(2);
+    expect(crowd.at(-1)).toBe(false);
+    expect(await push(6)).toBe(6);
   });
 });

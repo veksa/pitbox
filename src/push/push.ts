@@ -145,7 +145,37 @@ export type RespondResult = {device: string; app: string; ok: boolean; verdict: 
 /** The longest `push log wait=` (ms). */
 export const MAX_LOG_WAIT_MS = 600_000;
 
+/** Deliveries to one Android device at a time. Each is a broadcast that holds a binder thread of the system until the
+ * app has taken it: a server's burst of hundreds at once held all 32, and the watchdog restarted the system. */
+const ANDROID_AT_ONCE = 4;
+
+/** Runs at most `limit` tasks per key at once, the rest in their turn; a task is told whether others wait behind it. */
+export class Lanes {
+  readonly #limit: number;
+  readonly #lanes = new Map<string, {running: number; waiting: (() => void)[]}>();
+
+  constructor(limit: number) {
+    this.#limit = limit;
+  }
+
+  async run<T>(key: string, task: (crowded: boolean) => Promise<T>): Promise<T> {
+    const lane = this.#lanes.get(key) ?? {running: 0, waiting: []};
+    this.#lanes.set(key, lane);
+    // A task that ends hands its place to the next in turn, so `running` stays as it is for that one.
+    if (lane.running >= this.#limit) await new Promise<void>(r => lane.waiting.push(r));
+    else lane.running++;
+    try {
+      return await task(lane.waiting.length > 0);
+    } finally {
+      const next = lane.waiting.shift();
+      if (next) next();
+      else if (--lane.running === 0) this.#lanes.delete(key);
+    }
+  }
+}
+
 export class PushCenter {
+  readonly #lanes = new Lanes(ANDROID_AT_ONCE);
   readonly log: PushRecord[] = [];
   /** Device tokens bound to a device by `push bind` or learned from a gateway request with a device. */
   #tokens?: Map<string, string>;
@@ -248,7 +278,11 @@ export class PushCenter {
     for (let i = 0; i < repeat; i++) {
       // Only the last copy waits for its notification: the call should not take a wait per copy.
       const o = i < repeat - 1 ? {...opts, wait: 0} : opts;
-      r = t.platform === 'android' ? await this.#android(t.a, t.id, app, msg, o) : await this.#apple(t.s, t.id, app, msg, o);
+      r =
+        t.platform === 'android'
+          ? // In a burst nobody waits for each notification to show: the next push goes out instead.
+            await this.#lanes.run(t.id, crowded => this.#android(t.a, t.id, app, msg, crowded && opts.fromGateway ? {...o, wait: 0} : o))
+          : await this.#apple(t.s, t.id, app, msg, o);
     }
     const notes = [...(r!.notes ?? []), ...(opts.routeNote ? [opts.routeNote] : [])];
     const result = {...r!, notes: notes.length ? notes : undefined, count: repeat > 1 ? repeat : undefined, source};
