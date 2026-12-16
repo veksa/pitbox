@@ -209,6 +209,35 @@ describe('in-app script', () => {
     expect(log.filter(e => e.url === 'https://api.example.test/feed').map(e => [e.s, e.rule])).toEqual([[200, undefined], [0, 'fail'], [200, 'mock']]);
   });
 
+  it("reaches Expo's own fetch when its modules come after the script, as on Android", async () => {
+    const started: string[] = [];
+    class NativeRequest {
+      async start(url: string) {
+        started.push(url);
+      }
+    }
+    const {g, sockets} = sandbox();
+    const channel = sockets.find(s => s.url === cfg.ws)!;
+    // What the native side does: `Object.defineProperty` on the global, the modules after it; none can be made until it
+    // returns.
+    g.modulesToInstall = {ready: false, ExpoFetchModule: {NativeRequest}};
+    vm.runInContext(
+      `const define = Object.defineProperty;
+      const modules = new Proxy(modulesToInstall, {get: (t, k) => { if (!t.ready) throw new Error('too early'); return t[k]; }});
+      const expo = {};
+      Object.defineProperty(globalThis, 'expo', {value: expo, enumerable: true});
+      expo.modules = modules;
+      modulesToInstall.ready = true;
+      globalThis.restored = Object.defineProperty !== define;`,
+      g,
+    );
+    channel.onmessage!({data: JSON.stringify({type: 'rules', rules: [{id: 'r1', match: '/feed', action: 'mock'}]})});
+    await vm.runInContext(`new expo.modules.ExpoFetchModule.NativeRequest({status: -1}).start('https://api.example.test/feed', {headers: []})`, g);
+    expect(started).toEqual([`${cfg.http}/pitbox/mock/r1`]);
+    // The wrapper of `Object.defineProperty` is gone once it has seen it.
+    expect(g.restored).toBe(true);
+  });
+
   it('freezes a socket: it stays open, sends nothing, receives nothing', () => {
     const {g, sockets} = sandbox();
     const channel = sockets.find(s => s.url === cfg.ws)!;

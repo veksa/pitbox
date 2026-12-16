@@ -134,8 +134,8 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
     };
   }
 
-  // Expo installs a `fetch` of its own over a native request, which never reaches XMLHttpRequest. Its native module is
-  // there before the app's code runs, so the requests it makes go through the same rules, trace and log.
+  // Expo installs a `fetch` of its own over a native request, which never reaches XMLHttpRequest. The requests it
+  // makes go through the same rules, trace and log.
   var expoFetch = function () {
     var M = g.expo && g.expo.modules && g.expo.modules.ExpoFetchModule;
     var R = M && M.NativeRequest;
@@ -189,8 +189,48 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
     Request.prototype = R.prototype;
     M.NativeRequest = Request;
   };
+  // On Android the native side puts `expo` on the global only when the app's first module asks for it, after this script,
+  // and `expo.modules` a moment later. No module can be made before that call returns, so the wrapping waits for the
+  // first read of `modules`.
+  var onModules = function (expo: any) {
+    var modules: any;
+    var plain = function (v: any) {
+      Object.defineProperty(expo, 'modules', {value: v, writable: true, enumerable: true, configurable: true});
+    };
+    Object.defineProperty(expo, 'modules', {
+      enumerable: true,
+      configurable: true,
+      get: function () {
+        if (modules === undefined) return undefined;
+        plain(modules);
+        try {
+          expoFetch();
+        } catch (x) {}
+        return modules;
+      },
+      set: function (v: any) {
+        modules = v;
+      },
+    });
+  };
+  // The native side defines the property through `Object.defineProperty`, past any setter on the global.
+  var onExpo = function () {
+    var O = g.Object;
+    var define = O.defineProperty;
+    var watched = function (this: any, target: any, key: any) {
+      var result = define.apply(this, arguments);
+      if (target === g && key === 'expo' && g.expo) {
+        if (O.defineProperty === watched) O.defineProperty = define;
+        if (!g.expo.modules) onModules(g.expo);
+      }
+      return result;
+    };
+    O.defineProperty = watched;
+  };
   try {
-    expoFetch();
+    if (!g.expo) onExpo();
+    else if (!g.expo.modules) onModules(g.expo);
+    else expoFetch();
   } catch (x) {}
 
   // Errors are seen before whichever handler the app installs (LogBox, a crash reporter), and passed on.
