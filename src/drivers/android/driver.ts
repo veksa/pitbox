@@ -1192,6 +1192,16 @@ export class AndroidDriver {
     return hash.digest('hex') === there;
   }
 
+  /**
+   * Closes the device's open connections to these ports of its own loopback (what goes through `adb reverse`). Needs
+   * root, which an emulator of a debuggable image gives: false where there is none.
+   */
+  async dropConnections(serial: string, ports: number[]): Promise<boolean> {
+    const filter = ports.map(p => `dport = :${p}`).join(' or ');
+    const out = await this.shell(serial, `su 0 ss -tnK '( ${filter} )' && echo dropped`).catch(() => '');
+    return /^dropped\s*$/m.test(out);
+  }
+
   async network(serial: string, profile: NetworkProfile): Promise<string> {
     if (profile === 'offline' && wirelessSerial(serial)) {
       throw new AndroidError(`${serial} is connected over Wi-Fi: airplane mode would cut adb itself, and pitbox could not turn it off again`, 'connect the phone over USB for network offline, or use `net` rules on the dev server');

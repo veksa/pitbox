@@ -3547,7 +3547,9 @@ export class Engine {
         const had = await android.reverseList(t.id).catch(() => [] as number[]);
         const mine = ports.filter(x => had.includes(x));
         for (const x of mine) await android.adb(['reverse', '--remove', `tcp:${x}`], t.id).catch(() => undefined);
-        return {serial: t.id, applied: mine.length ? `${applied} · stand forwards ${mine.join(', ')} removed (adb carries them past airplane mode)` : applied};
+        // A forward taken away takes no new connection, and leaves the open ones (a WebSocket) as they are.
+        const cut = !mine.length || (await android.dropConnections(t.id, mine));
+        return {serial: t.id, applied: mine.length ? `${applied} · stand forwards ${mine.join(', ')} removed (adb carries them past airplane mode)${cut ? '' : '; connections already open through them stay (no root on this device): restart the app, or use `net` rules'}` : applied};
       }
       this.#offline.delete(t.id);
       const back = (await this.ensureForwards(true).catch(() => [])).filter(a => a.serial === t.id).flatMap(a => a.ports);

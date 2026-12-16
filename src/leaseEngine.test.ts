@@ -663,6 +663,9 @@ describe('emulators', () => {
       removed: [] as string[],
       network: async (_s: string, profile: string) => `airplane mode ${profile === 'offline' ? 'on' : 'off'}`,
       shell: async () => '',
+      dropped: [] as number[],
+      dropConnections: async (_s: string, ports: number[]) => (android.dropped.push(...ports), android.root),
+      root: true,
     });
     android.reverseList = async () => android.reversed;
     android.reverse = async (_s: string, ports: number[]) => ((android.reversed = ports), ports);
@@ -675,9 +678,14 @@ describe('emulators', () => {
     await a.methods.boot({avd: 'Test_Phone_Lease'});
     const off = (await a.methods.network({profile: 'offline'})) as {applied: string};
     expect(off.applied).toMatch(/stand forwards 4100 removed/);
+    // A socket open through the forward outlives it: closed on the device, or said to be still open.
+    expect(android.dropped).toEqual([4100]);
+    expect(off.applied).not.toMatch(/already open/);
     expect(android.removed).toEqual(['reverse --remove tcp:4100']);
     await a.methods.network({profile: 'online'});
     expect(android.reversed).toEqual([4100]);
+    android.root = false;
+    expect(((await a.methods.network({profile: 'offline'})) as {applied: string}).applied).toMatch(/already open through them stay \(no root/);
   });
 
   it('creates an AVD of its own beside a writable instance another session holds, deleted when given back', async () => {
