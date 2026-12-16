@@ -27,15 +27,15 @@ enum Events {
     return (unsafeBitCast(object.method(for: selector), to: T.self), selector)
   }
 
-  /// One finger: down at `point` `at` seconds into the record, lifted `hold` seconds later.
-  private static func touch(_ point: CGPoint, at offset: TimeInterval, hold: TimeInterval) -> NSObject {
+  /// One finger: down at `point`, lifted `hold` seconds later.
+  private static func touch(_ point: CGPoint, hold: TimeInterval) -> NSObject {
     typealias Start = @convention(c) (NSObject, Selector, CGPoint, Double) -> NSObject
     typealias Lift = @convention(c) (NSObject, Selector, Double) -> Void
     let blank = alloc(pathClass!)
     let (start, startSel) = method(blank, "initForTouchAtPoint:offset:", as: Start.self)
-    let path = start(blank, startSel, point, offset)
+    let path = start(blank, startSel, point, 0)
     let (lift, liftSel) = method(path, "liftUpAtOffset:", as: Lift.self)
-    lift(path, liftSel, offset + hold)
+    lift(path, liftSel, hold)
     return path
   }
 
@@ -71,16 +71,20 @@ enum Events {
     typealias Make = @convention(c) (NSObject, Selector, NSString, Int) -> NSObject
     typealias Add = @convention(c) (NSObject, Selector, NSObject) -> Void
     typealias Synthesize = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
-    let blank = alloc(recordClass!)
-    let (make, makeSel) = method(blank, "initWithName:interfaceOrientation:", as: Make.self)
-    let record = make(blank, makeSel, "pitbox" as NSString, portrait)
-    let (add, addSel) = method(record, "addPointerEventPath:", as: Add.self)
-    // Synthesis costs about 200 ms plus the touch's length: a tap is down for one frame. A double tap's second touch
-    // comes well inside UIKit's double-tap interval.
+    // Synthesis costs about 200 ms plus the touch's length: a tap is down for one frame.
     let down = max(hold, 0.02)
     let point = upright(point, in: app, frame: frame)
-    for i in 0..<count { add(record, addSel, touch(point, at: Double(i) * (down + 0.1), hold: down)) }
-    let (synthesize, synthesizeSel) = method(record, "synthesizeWithError:", as: Synthesize.self)
-    return synthesize(record, synthesizeSel, nil)
+    // A record each: of two touches in one record the app gets the first only, however far apart (as of XCUITest's own
+    // `doubleTap`). The second comes about 260 ms after the first, inside UIKit's double-tap interval.
+    for _ in 0..<count {
+      let blank = alloc(recordClass!)
+      let (make, makeSel) = method(blank, "initWithName:interfaceOrientation:", as: Make.self)
+      let record = make(blank, makeSel, "pitbox" as NSString, portrait)
+      let (add, addSel) = method(record, "addPointerEventPath:", as: Add.self)
+      add(record, addSel, touch(point, hold: down))
+      let (synthesize, synthesizeSel) = method(record, "synthesizeWithError:", as: Synthesize.self)
+      guard synthesize(record, synthesizeSel, nil) else { return false }
+    }
+    return true
   }
 }

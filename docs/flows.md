@@ -148,7 +148,7 @@ after a request) does not hold the flow up: the next step that needs what it bri
 |---|---|
 | `press <selector>` | taps the centre of the target; on a web page a target only partly in sight (cut by the window's edge or by a list, strip or panel that clips it) is first scrolled into the middle of its scrollers, and the click goes to the middle of what shows of it that nothing covers |
 | `longpress <selector>` | holds for 800 ms |
-| `doubletap <selector>` | two taps 90 ms apart (a real double tap) |
+| `doubletap <selector>` | two taps 90 ms apart, about 260 ms on iOS (a real double tap) |
 | `fill <selector> "text"` | taps the field and replaces its text (a selector of its wrapper — a form row holding its label and one field — means that field); on a web page's `<select>`, chooses the option that says the text (any case), or has it as its value, or the one option containing it, and fails naming the options otherwise |
 | `type "text"` | appends text to the focused field |
 | `key <key>…` | presses keys in order (`back` on iOS, which has no back key: the navigation bar's back button, or a swipe in from the left edge): `back home up down left right center enter del menu search`, keyboard keys (`tab space escape page_up page_down`), media and TV remote keys (`play pause playpause next previous rewind fast_forward volume_up volume_down mute channel_up channel_down guide info captions settings`), watch buttons (`stem_primary stem_1 stem_2`), combinations (`ctrl+c`, `ctrl+shift+tab`, `alt+f4`), or a keycode number |
