@@ -2185,12 +2185,11 @@ export class Engine {
     const online = all.filter(d => this.#leases.holds('android', d.serial, d.instance) && !this.#offline.has(d.serial));
     const verify = force || Date.now() - this.#lastForwardCheck > 30_000;
     if (verify) this.#lastForwardCheck = Date.now();
-    const applied: {serial: string; ports: number[]; via?: string}[] = [];
-    for (const d of online) {
-      if (this.#forwarded.has(d.serial) && !verify) continue;
-      applied.push(...(await this.#forwardDevice(android, d, ports, verify)));
-    }
-    return applied;
+    // Each device on its own: a slow one does not hold up the others, and one that fails says so once all are done.
+    const done = await Promise.allSettled(online.filter(d => verify || !this.#forwarded.has(d.serial)).map(d => this.#forwardDevice(android, d, ports, verify)));
+    const failed = done.find(r => r.status === 'rejected');
+    if (failed) throw failed.reason;
+    return done.flatMap(r => (r.status === 'fulfilled' ? r.value : []));
   }
 
   /** One device's forwards: adb reverse or the runner's relay, whichever carries; tried again on the other way. */
@@ -2320,18 +2319,19 @@ export class Engine {
   async #forwardCarries(serial: string, ports: number[]): Promise<boolean> {
     const android = this.android;
     if (!android) return true;
-    for (const port of ports) {
+    const carries = async (port: number) => {
       const host = await httpAlive(`http://127.0.0.1:${port}/`, 1500);
-      if (host.status === undefined) continue;
-      // nc's input stays open a moment after the request: a phone's adb reverse over USB drops the whole connection
+      if (host.status === undefined) return true;
+      // `Connection: close`: a server that keeps the connection open would hold nc for its whole timeout, seconds on
+      // each port, with every app start waiting behind it. nc's input stays open a moment after the request: a phone's adb reverse over USB drops the whole connection
       // once the device side half-closes it, and a server slower than that never gets its answer through.
       const out = await android
-        .shell(serial, `(printf 'GET / HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n'; sleep 1) | toybox nc -w 4 127.0.0.1 ${port} | head -c 12`, 15_000)
+        .shell(serial, `(printf 'GET / HTTP/1.0\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n'; sleep 1) | toybox nc -w 4 127.0.0.1 ${port} | head -c 12`, 15_000)
         .catch(() => '');
-      // Every HTTP port: one working forward must not hide a dead one.
-      if (!out.trim().length) return false;
-    }
-    return true;
+      return !!out.trim().length;
+    };
+    // Every HTTP port: one working forward must not hide a dead one.
+    return (await Promise.all(ports.map(carries))).every(Boolean);
   }
 
   /** Whether another session holds the device: its forwards, settings and dialogs are that session's. */
