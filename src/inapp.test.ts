@@ -12,7 +12,7 @@ import {freePort} from './util/net.ts';
 const cfg = {bundle: 'abc123', gen: 4, platform: 'android', http: 'http://localhost:8081', ws: 'ws://localhost:8081/pitbox/app'};
 
 /** An app whose rules have come (none of them), unless it is `starting`. */
-const sandbox = (opts: {starting?: boolean; errorUtils?: boolean; console?: Record<string, (...a: unknown[]) => void>} = {}) => {
+const sandbox = (opts: {starting?: boolean; errorUtils?: boolean; expo?: unknown; console?: Record<string, (...a: unknown[]) => void>} = {}) => {
   const sent: string[] = [];
   const sockets: FakeWs[] = [];
   class FakeXhr {
@@ -54,6 +54,7 @@ const sandbox = (opts: {starting?: boolean; errorUtils?: boolean; console?: Reco
   }
   const g: Record<string, unknown> = {XMLHttpRequest: FakeXhr, WebSocket: FakeWs, setTimeout, Date, Math, JSON, Array, String, Map, Set};
   if (opts.console) g.console = opts.console;
+  if (opts.expo) g.expo = opts.expo;
   if (opts.errorUtils) {
     let handler: ((e: unknown, fatal: boolean) => void) | undefined = () => undefined;
     g.ErrorUtils = {
@@ -173,6 +174,39 @@ describe('in-app script', () => {
     const c = new Xhr();
     c.open('GET', 'https://api.example.test/feed');
     expect(c.url).toBe(`${cfg.http}/pitbox/mock/r2`);
+  });
+
+  it("applies the rules, the trace and the log to the requests of Expo's own fetch, which makes no XMLHttpRequest", async () => {
+    const started: {url: string; init: {headers: string[][]}}[] = [];
+    class NativeRequest {
+      response: {status: number};
+      constructor(response: {status: number}) {
+        this.response = response;
+      }
+      async start(url: string, init: {headers: string[][]}) {
+        started.push({url, init});
+        if (url.endsWith('/pitbox-fail')) throw new Error('refused');
+        this.response.status = 200;
+      }
+    }
+    const modules = {ExpoFetchModule: {NativeRequest}};
+    const {sent, sockets} = sandbox({expo: {modules}});
+    const channel = sockets.find(s => s.url === cfg.ws)!;
+    const rules = (list: unknown[]) => channel.onmessage!({data: JSON.stringify({type: 'rules', rules: list})});
+    const request = () => {
+      const req = new modules.ExpoFetchModule.NativeRequest({status: -1});
+      return req.start('https://api.example.test/feed', {headers: [['accept', '*/*']]});
+    };
+    await request();
+    expect(started[0]).toMatchObject({url: 'https://api.example.test/feed', init: {headers: [['accept', '*/*'], ['traceparent', expect.stringMatching(/^00-/)]]}});
+    rules([{id: 'r1', match: '/feed', action: 'fail'}]);
+    await expect(request()).rejects.toThrow('refused');
+    rules([{id: 'r2', match: '/feed', action: 'mock'}]);
+    await request();
+    expect(started[2]!.url).toBe(`${cfg.http}/pitbox/mock/r2`);
+    channel.onmessage!({data: JSON.stringify({type: 'query', what: 'log', limit: 10, reqId: 1})});
+    const log = JSON.parse(sent[sent.length - 1]!.split(' ').slice(1).join(' ')).data as Record<string, unknown>[];
+    expect(log.filter(e => e.url === 'https://api.example.test/feed').map(e => [e.s, e.rule])).toEqual([[200, undefined], [0, 'fail'], [200, 'mock']]);
   });
 
   it('freezes a socket: it stays open, sends nothing, receives nothing', () => {

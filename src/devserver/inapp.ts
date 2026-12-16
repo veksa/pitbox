@@ -134,6 +134,65 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
     };
   }
 
+  // Expo installs a `fetch` of its own over a native request, which never reaches XMLHttpRequest. Its native module is
+  // there before the app's code runs, so the requests it makes go through the same rules, trace and log.
+  var expoFetch = function () {
+    var M = g.expo && g.expo.modules && g.expo.modules.ExpoFetchModule;
+    var R = M && M.NativeRequest;
+    if (typeof R !== 'function' || !R.prototype || typeof R.prototype.start !== 'function') return;
+    var Request: any = function (response: any) {
+      var req = new R(response);
+      var start = req.start;
+      req.start = function (url: string, init: any, body: any) {
+        var u = String(url);
+        if (ours(u)) return start.call(req, url, init, body);
+        var rule = match(u, 'http');
+        var to = u;
+        if (rule && rule.action === 'fail') to = rule.status ? cfg.http + '/pitbox/mock/' + rule.id : 'http://127.0.0.1:9/pitbox-fail';
+        if (rule && rule.action === 'mock') to = cfg.http + '/pitbox/mock/' + rule.id;
+        var id = ++seq;
+        var t0 = Date.now();
+        var opts = Object.assign({}, init, {headers: ((init && init.headers) || []).concat([['traceparent', traceparent()]])});
+        state.inflight++;
+        state.last = t0;
+        var done = function () {
+          var status = 0;
+          try {
+            status = response.status > 0 ? response.status : 0;
+          } catch (x) {}
+          state.inflight--;
+          state.last = Date.now();
+          record({id: id, m: (init && init.method) || 'GET', url: u, s: status, ms: Date.now() - t0, rule: rule ? rule.action : undefined});
+        };
+        var go = function () {
+          return start.call(req, to, opts, body);
+        };
+        var sent =
+          rule && rule.action === 'delay'
+            ? new Promise(function (r) {
+                setTimeout(r, rule.ms || 2000);
+              }).then(go)
+            : go();
+        return Promise.resolve(sent).then(
+          function (v: any) {
+            done();
+            return v;
+          },
+          function (e: any) {
+            done();
+            throw e;
+          },
+        );
+      };
+      return req;
+    };
+    Request.prototype = R.prototype;
+    M.NativeRequest = Request;
+  };
+  try {
+    expoFetch();
+  } catch (x) {}
+
   // Errors are seen before whichever handler the app installs (LogBox, a crash reporter), and passed on.
   var report = function (e: any, fatal: boolean) {
     var msg = {type: 'error', message: String((e && e.message) || e), name: e && e.name, stack: e && typeof e.stack === 'string' ? e.stack : '', fatal: !!fatal, at: Date.now()};
