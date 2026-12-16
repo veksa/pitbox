@@ -774,6 +774,21 @@ describe('flows', () => {
     expect(calls).toEqual(['press text="rows: 2"']);
   });
 
+  it('passes optional presses in a row that are all for another platform, with no time limit to fail', async () => {
+    for (const flow of ['ios: press? text=Allow\nios: press? text=Later\nexpect text=Home', 'ios: press? text=Allow 2\nios: press? text=Later\nios: press? text=Skip 1\nexpect text=Home']) {
+      const {host, calls} = fakeHost([['Home']]);
+      host.platform = async () => 'android';
+      // A device takes a while to read its screen; a step that needs none must not be held to a limit of 0 s.
+      const ui = await host.ui();
+      const snapshot = ui.snapshot.bind(ui);
+      ui.snapshot = async () => (await new Promise(r => setTimeout(r, 20)), snapshot());
+      const r = await runFlow(host, flow);
+      expect(r.failed?.error).toBeUndefined();
+      expect(r).toMatchObject({ok: true, steps: flow.split('\n').length});
+      expect(calls).toEqual([]);
+    }
+  });
+
   it("keeps what a sub-flow noted, such as its screenshots", async () => {
     const {host} = fakeHost([['Home']]);
     host.loadFlow = () => 'screenshot home';

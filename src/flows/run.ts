@@ -681,7 +681,8 @@ const runSteps = async (host: FlowHost, source: string, params: Record<string, s
         const live = group.filter(g => !g.only || !platform || g.only === platform).map(g => (g.text.includes('${') ? {...g, args: fillValues(g.args, values)} : g));
         const limit = live.reduce((sum, g) => sum + (stepLimitMs(g) ?? 0), 0);
         log?.(`line ${s.line}: ${group.length} press? steps`);
-        await withinLimit(pressFirstShown(clock.host, live), limit, `the press? steps at line ${s.line}`).catch((e: Error & {step?: Step}) => {
+        // None for this platform: passed, as one alone is, not held to a limit of 0 s that no device meets.
+        if (live.length) await withinLimit(pressFirstShown(clock.host, live), limit, `the press? steps at line ${s.line}`).catch((e: Error & {step?: Step}) => {
           if (e.step) s = e.step;
           throw e;
         });
