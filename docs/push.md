@@ -217,7 +217,10 @@ across daemon restarts. Otherwise an APNs
 request goes to the booted simulator; an FCM request goes to the Android device online, or to the simulator when
 the token is an APNs token (64 hex digits) or no Android device is online — React Native Firebase registers FCM
 tokens on iOS too. An FCM token routed while both an emulator and a simulator are online is a guess, and the
-verdict says which one it took. The token the app registered does not need to be real: an app on an emulator without Play
+verdict says which one it took. With several Android devices online the app on each is asked which FCM token it holds (a debug
+build, through `run-as`): the push goes to the one that has it, and a token none of them has is answered as a dead token,
+as FCM answers for an app that was reinstalled or wiped. An app that cannot be asked leaves it a guess, said in the
+verdict. The token the app registered does not need to be real: an app on an emulator without Play
 services can register any placeholder in debug.
 
 **Placeholder tokens.** A simulator has no APNs token and an emulator without Play services no FCM token, so a debug

@@ -493,6 +493,10 @@ export const isUnresolvedLink = (error: unknown): boolean => /unable to resolve 
 /** Google Play Protect's question about an app from adb ("Scan app for security?"), as the focused window. */
 const PLAY_PROTECT = /com\.android\.vending\/\S*(protectdialogs|PlayProtect)/i;
 
+/** The tokens in Firebase's own preferences: a JSON value per sender, or the bare token an older library wrote. */
+export const parseFcmTokens = (xml: string): string[] =>
+  [...xml.matchAll(/<string name="[^"]*\|T\|[^"]*">([^<]*)<\/string>/g)].map(m => /&quot;token&quot;:&quot;(.+?)&quot;/.exec(m[1]!)?.[1] ?? m[1]!).filter(t => t && !t.startsWith('{'));
+
 export class AndroidDriver {
   private readonly adbPath: string;
   readonly #runningDirs: string[];
@@ -1069,6 +1073,15 @@ export class AndroidDriver {
     if (!next) return false;
     await this.shell(serial, `printf '%s' ${shq(next)} | ${runAs(`mkdir -p shared_prefs && cat > ${CONNECT_PREFS}`)}`);
     return mergeConnectPrefs(await this.shell(serial, runAs(`cat ${CONNECT_PREFS}`)), hosts) === undefined ? true : undefined;
+  }
+
+  /**
+   * The FCM tokens the app holds, from where Firebase keeps them; none before it registered. Only a debuggable build lets
+   * anyone read them (`run-as`): undefined otherwise, and when the app is not installed.
+   */
+  async fcmTokens(serial: string, pkg: string): Promise<string[] | undefined> {
+    const out = await this.shell(serial, `run-as ${pkg} sh -c ${shq('cat shared_prefs/com.google.android.gms.appid.xml 2>/dev/null; echo asked')}`).catch(() => '');
+    return out.includes('asked') ? parseFcmTokens(out) : undefined;
   }
 
   async clear(serial: string, pkg: string) {

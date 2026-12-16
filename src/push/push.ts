@@ -30,6 +30,8 @@ export type PushDeps = {
   /** Devices the gateway may deliver to, by platform (this session's own: never another session's). */
   online: () => Promise<{android: string[]; apple: string[]}>;
   androidApp?: (device?: string) => string | undefined;
+  /** The FCM tokens the app on an Android device holds now; undefined when they cannot be read (a release build, no app). */
+  fcmTokens?: (device: string) => Promise<string[] | undefined>;
   appleApp?: (device?: string) => string | undefined;
   ui: (device: string) => Promise<DeviceUi>;
   /** The device's UI only when its runner already runs: the gateway must not wait minutes for a runner build. */
@@ -179,6 +181,7 @@ export class PushCenter {
   readonly log: PushRecord[] = [];
   /** Device tokens bound to a device by `push bind` or learned from a gateway request with a device. */
   #tokens?: Map<string, string>;
+  readonly #held = new Map<string, {at: number; tokens: Promise<string[] | undefined>}>();
   readonly #deps: PushDeps;
   readonly #timers = new Set<NodeJS.Timeout>();
   #seq = 0;
@@ -933,12 +936,30 @@ export class PushCenter {
     if (kind === 'apns') return withNote({device: online.apple[0]});
     // An APNs device token is 64 hex digits; an FCM token is not.
     if (token && /^[0-9a-f]{64}$/i.test(token) && online.apple.length) return withNote({device: online.apple[0]});
+    if (token && online.android.length > 1) {
+      const held = await Promise.all(online.android.map(d => this.#fcmTokens(d)));
+      const owner = online.android.find((_, i) => held[i]?.includes(token));
+      if (owner) return withNote({device: owner});
+      // Every app was asked and none holds it: the one that did was reinstalled or its data wiped. Guessed, such pushes
+      // pile up on the first device, one for every account that ever signed in on another.
+      if (!skipped && held.every(h => h?.length)) return {dead: 'the app on none of the Android devices this session holds has this FCM token (reinstalled, or its data wiped)'};
+    }
     const device = online.android[0] ?? online.apple[0];
+    const several = online.android.length > 1 ? `an FCM token with ${online.android.length} Android devices online went to ${device}: \`push bind <token> --device …\` picks another` : undefined;
     const note =
       online.android.length && online.apple.length
         ? `an FCM token with an emulator and a simulator online went to ${device}: \`push bind <token> --device …\` picks the other`
-        : undefined;
+        : several;
     return withNote({device, note});
+  }
+
+  /** Read at most every few seconds per device: a server sends one message to each registration of an account at once. */
+  #fcmTokens(device: string): Promise<string[] | undefined> {
+    const known = this.#held.get(device);
+    if (known && Date.now() - known.at < 3000) return known.tokens;
+    const tokens = (this.#deps.fcmTokens?.(device) ?? Promise.resolve(undefined)).catch(() => undefined);
+    this.#held.set(device, {at: Date.now(), tokens});
+    return tokens;
   }
 
   bind(token: string, device: string) {

@@ -2,7 +2,7 @@
 
 import http2 from 'node:http2';
 import {describe, expect, it} from 'vitest';
-import {parseArgs, toCall} from './cli.ts';
+import {parseArgs, toCall} from './cli.ts';import {parseFcmTokens} from './drivers/android/driver.ts';
 import {assertPackage, parseBroadcast, parseNotifications, shadeRow} from './push/android.ts';
 import {handlePush, PushGateway} from './push/gateway.ts';
 import {fromApns, fromFcm, fromPayloadFile, toApns, toFcmExtras, toMessage} from './push/payload.ts';
@@ -486,6 +486,33 @@ describe('push routing', () => {
     expect(r.note).toMatch(/2 devices online/);
     expect(c.tokens.has('pitbox-ios-1')).toBe(false);
     expect(await center({android: ['emulator-5554'], apple: []}).route('fcm', 'pitbox-ios-2')).toEqual({device: undefined});
+  });
+
+  it('sends an FCM token to the emulator whose app holds it, and answers one that no app holds as dead', async () => {
+    const held: Record<string, string[] | undefined> = {'emulator-5554': ['tok-a'], 'emulator-5556': ['tok-b']};
+    const make = () => new PushCenter({target: async () => Promise.reject(new Error('unused')), online: async () => ({android: Object.keys(held), apple: ['SIM-1']}), ui: async () => Promise.reject(new Error('unused')), fcmTokens: async d => held[d]});
+    const c = make();
+    expect((await c.route('fcm', 'tok-b')).device).toBe('emulator-5556');
+    expect((await c.route('fcm', 'tok-a')).device).toBe('emulator-5554');
+    expect(await c.route('fcm', 'tok-wiped')).toEqual({dead: expect.stringMatching(/none of the Android devices/)});
+    c.bind('tok-wiped', 'emulator-5556');
+    expect((await c.route('fcm', 'tok-wiped')).device).toBe('emulator-5556');
+    // One app that cannot be asked may be the one: a guess that says so, never a dead token.
+    held['emulator-5556'] = undefined;
+    const r = await make().route('fcm', 'tok-b');
+    expect(r.dead).toBeUndefined();
+    expect(r.device).toBe('emulator-5554');
+    expect(r.note).toMatch(/went to emulator-5554/);
+  });
+
+  it('reads the tokens out of the preferences Firebase keeps them in', () => {
+    const xml = `<map>
+    <string name="|T|836751|*">{&quot;token&quot;:&quot;abc:APA91x_-1&quot;,&quot;appVersion&quot;:&quot;1&quot;,&quot;timestamp&quot;:17}</string>
+    <string name="|S|id">other</string>
+    <string name="dev.app|T|1|*">old:token</string>
+</map>`;
+    expect(parseFcmTokens(xml)).toEqual(['abc:APA91x_-1', 'old:token']);
+    expect(parseFcmTokens('asked')).toEqual([]);
   });
 
   it('answers a dead placeholder as APNs and FCM answer a dead token', async () => {

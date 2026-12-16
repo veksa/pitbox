@@ -258,6 +258,10 @@ export class Engine {
         : [],
     }),
     androidApp: device => this.#androidApp(device),
+    fcmTokens: async device => {
+      const pkg = this.#androidApp(device);
+      return pkg && this.android ? this.android.fcmTokens(device, pkg) : undefined;
+    },
     appleApp: device => this.#appleApp(device),
     ui: device => this.ui(device),
     liveUi: device => this.#uis.get(device),
