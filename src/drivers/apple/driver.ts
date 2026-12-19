@@ -927,14 +927,10 @@ export class AppleDriver {
   }
 
   /**
-   * Folds a foldable: `closed` (the cover screen) or `open` (the inner one) swing the hinge through recorded hinge
-   * motion, so the system and the app see the angle change; `swap` changes the lit screen at once without moving the
-   * hinge. A speed may follow: `open slow`. The lit screen is read before, and after until it has changed.
-   */
-  /**
    * Folds a foldable the way Xcode's device window does: the hinge swings to a pose (closed 0°, half 130°, open
    * 180°, or any angle) and the system moves the app between the screens; `swap` changes the lit screen at once
-   * without moving the hinge.
+   * without moving the hinge. A speed may follow: `open slow`. The lit screen is read before, and after until it
+   * has changed.
    */
   async fold(udid: string, value: string): Promise<{udid: string; posture: string; states: string[]; angle?: number; screen?: string; ms: number}> {
     const t0 = Date.now();
@@ -951,6 +947,8 @@ export class AppleDriver {
       if (!state) throw new AppleError('cannot tell which screen is lit', 'devicectl device info displays answers nothing for this simulator');
       return state.startsWith('folded');
     };
+    // A simulator that has only just booted names no lit screen for its first seconds.
+    for (const deadline = Date.now() + LIT_SCREEN_MS; !foldState(await this.displays(udid)) && Date.now() < deadline; ) await new Promise(res => setTimeout(res, 300));
     const was = await folded();
     // Only the ends of the swing say which screen must be lit; in between it is the system's choice.
     const want = posture === 'swap' ? !was : angle === 0 ? true : angle! >= POSES.half! ? false : undefined;
@@ -1046,6 +1044,8 @@ export class AppleDriver {
 /** Hinge angles of the poses in Xcode's device window, and how long a swing takes. */
 const POSES: Record<string, number> = {closed: 0, half: 130, open: 180};
 const SPEEDS: Record<string, number> = {fast: 0.8, medium: 1.5, slow: 3};
+/** How long a booting foldable may take to say which screen is lit. */
+const LIT_SCREEN_MS = 15_000;
 /** Android rotations as the orientations the motion service takes. */
 const TURNS: Record<string, string> = {'0': 'portrait', '90': 'landscape-left', '180': 'pud', '270': 'landscape-right'};
 

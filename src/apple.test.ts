@@ -424,6 +424,26 @@ describe('apple driver', () => {
     await expect(make(false).fold('AAA', 'open')).rejects.toThrow('stayed folded');
   }, 15_000);
 
+  it('waits for a foldable that has just booted to name its lit screen before folding it', async () => {
+    let asked = 0;
+    let lit = 1;
+    const d = Object.assign(Object.create(AppleDriver.prototype) as AppleDriver, {
+      simulators: async () => [{udid: 'AAA', name: 'Foldable', kind: 'foldable'}],
+      displays: async () =>
+        ++asked < 3
+          ? []
+          : [
+              {id: 1, name: 'LCD', active: lit === 1, primary: true, width: 1398, height: 2034},
+              {id: 3, name: 'LCD-1', active: lit === 3, primary: false, width: 2007, height: 2853},
+            ],
+      simctl: async () => {
+        lit = 3;
+        return {stdout: 'done\n', stderr: '', code: 0, timedOut: false, ms: 0};
+      },
+    });
+    expect(await d.fold('AAA', 'open')).toMatchObject({posture: 'open', screen: 'open: inner screen 2007x2853'});
+  });
+
   it('keeps the simulator list for a moment and drops it when one boots or shuts down', async () => {
     let lists = 0;
     const d = Object.assign(Object.create(AppleDriver.prototype) as AppleDriver, {
