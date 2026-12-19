@@ -7,7 +7,7 @@ import {runFlow, type FlowHost} from './flows/run.ts';
 import {WaitTimeout, type DeviceUi, type Spent} from './ui/device.ts';
 import {fmtFlow} from './format.ts';
 import {intentExtras} from './drivers/android/driver.ts';
-import {buildSnapshot, closest, diffSnapshots, resolveTarget, selectorFor, type UiNode, type UiWindow} from './ui/snapshot.ts';
+import {buildSnapshot, closest, diffSnapshots, resolveTarget, selectorFor, type UiNode, type UiWindow, outFromUnder} from './ui/snapshot.ts';
 
 const windows: UiWindow[] = [
   {type: 'system', title: '', pkg: 'com.android.systemui'},
@@ -3335,6 +3335,19 @@ describe('a target its list has scrolled out of sight (an Apple runner gives who
     // Only its top edge peeks in: no point is left to tap.
     const peek = tapPoint(buildSnapshot(app, [list, tab, row(696)]), 2);
     expect(peek).toMatchObject({edge: true, x: 200, y: 736});
+  });
+
+  it('drags a target out from under the keyboard from beside a text field, where a drag would move the cursor', () => {
+    const app = {type: 'app', title: 'MyApp', pkg: 'com.example.app'};
+    const screen = (above: {c: string; f: string}) =>
+      buildSnapshot([app], [
+        {p: -1, w: 0, c: 'ScrollView', b: [0, 0, 466, 678], f: 's'},
+        {p: 0, w: 0, b: [16, 352, 366, 374], t: 'Ada', ...above},
+        {p: 0, w: 0, c: 'Button', b: [16, 390, 59, 410], t: 'Greet', f: 'c'},
+      ]);
+    // On a low screen the field stands right above its keyboard.
+    expect(outFromUnder(screen({c: 'TextField', f: 'e'}), 2, [0, 374, 466, 678])).toEqual({x1: 38, y1: 342, x2: 38, y2: 296});
+    expect(outFromUnder(screen({c: 'Text', f: ''}), 2, [0, 374, 466, 678])).toEqual({x1: 38, y1: 364, x2: 38, y2: 318});
   });
 
   it('keeps iOS taps out of the home indicator and the status bar for content that scrolls', async () => {

@@ -971,6 +971,8 @@ export const tapPoint = (snap: Snapshot, index: number, area?: TapArea): {x: num
  * A drag that moves a node out from under what covers it, inside the scroller that holds it: up when the cover is in
  * the lower half of the node, down otherwise, and the other way when that one has no room. Starts and ends inside
  * the scroller and off the cover; none when the node is in no vertical scroller or the scroller has no room for it.
+ * Never starts on a text field, right above its keyboard on a low screen: a drag on the one being typed into moves its
+ * cursor, and iOS does not always say which one that is.
  */
 export const outFromUnder = (snap: Snapshot, index: number, cover: Bounds): {x1: number; y1: number; x2: number; y2: number} | undefined => {
   const n = snap.nodes[index]!;
@@ -981,13 +983,16 @@ export const outFromUnder = (snap: Snapshot, index: number, cover: Bounds): {x1:
   const [sx1, sy1, sx2, sy2] = sc.b;
   const margin = Math.max(8, Math.round((n.b[3] - n.b[1]) / 2));
   const x = Math.round((Math.max(sx1, n.b[0]) + Math.min(sx2, n.b[2])) / 2);
+  const onField = (y: number) => snap.nodes.find(m => m.w === n.w && has(m, 'e') && x >= m.b[0] && x < m.b[2] && y >= m.b[1] && y < m.b[3])?.b;
   const dragUp = () => {
-    const y1 = Math.min(sy2, cover[1]) - 10;
+    let y1 = Math.min(sy2, cover[1]) - 10;
+    for (let field = onField(y1); field; field = onField(y1)) y1 = field[1] - 10;
     const y2 = Math.max(sy1 + 10, y1 - (n.b[3] - cover[1]) - margin);
     return y1 - y2 > 10 ? {x1: x, y1, x2: x, y2} : undefined;
   };
   const dragDown = () => {
-    const y1 = Math.max(sy1, cover[3]) + 10;
+    let y1 = Math.max(sy1, cover[3]) + 10;
+    for (let field = onField(y1); field; field = onField(y1)) y1 = field[3] + 10;
     const y2 = Math.min(sy2 - 10, y1 + (cover[3] - n.b[1]) + margin);
     return y2 - y1 > 10 ? {x1: x, y1, x2: x, y2} : undefined;
   };
