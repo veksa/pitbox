@@ -1857,6 +1857,7 @@ describe('android AVD files', () => {
   });
   afterEach(() => {
     process.env = {...previous};
+    vi.restoreAllMocks();
   });
 
   it('finds the AVD home the way the emulator does', () => {
@@ -1868,6 +1869,16 @@ describe('android AVD files', () => {
     expect(avdHome()).toBe(path.join(home, 'emu', 'avd'));
     process.env.ANDROID_AVD_HOME = path.join(home, 'avds');
     expect(avdHome()).toBe(path.join(home, 'avds'));
+  });
+
+  it("finds avdmanager's AVDs in XDG_CONFIG_HOME when the home has none (GitHub's Linux runners)", () => {
+    vi.spyOn(os, 'homedir').mockReturnValue(path.join(home, 'me'));
+    process.env.XDG_CONFIG_HOME = path.join(home, 'config');
+    expect(avdHome()).toBe(path.join(home, 'me', '.android', 'avd'));
+    fs.mkdirSync(path.join(home, 'config', '.android', 'avd'), {recursive: true});
+    expect(avdHome()).toBe(path.join(home, 'config', '.android', 'avd'));
+    fs.mkdirSync(path.join(home, 'me', '.android', 'avd'), {recursive: true});
+    expect(avdHome()).toBe(path.join(home, 'me', '.android', 'avd'));
   });
 
   it('reads an AVD lock as a file holding the pid (macOS, Linux) or a folder with a pid file (Windows)', () => {

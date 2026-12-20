@@ -30,7 +30,8 @@ export const findEmulator = () => fromSdk('emulator', 'emulator') ?? which('emul
 /**
  * Where the AVDs live, looked up the way the emulator does: ANDROID_AVD_HOME, else `avd` in ANDROID_EMULATOR_HOME or
  * ANDROID_USER_HOME, else `.android/avd` in ANDROID_PREFS_ROOT or the deprecated ANDROID_SDK_HOME, else
- * `~/.android/avd`.
+ * `~/.android/avd`. avdmanager puts `.android` in XDG_CONFIG_HOME when that is set (GitHub's Linux runners set it):
+ * its AVDs are found there when `~/.android/avd` has none.
  */
 export const avdHome = () => {
   const env = process.env;
@@ -38,7 +39,10 @@ export const avdHome = () => {
   const user = env.ANDROID_EMULATOR_HOME || env.ANDROID_USER_HOME;
   if (user) return path.join(user, 'avd');
   const prefs = env.ANDROID_PREFS_ROOT || env.ANDROID_SDK_HOME;
-  return path.join(prefs ? path.join(prefs, '.android') : path.join(os.homedir(), '.android'), 'avd');
+  if (prefs) return path.join(prefs, '.android', 'avd');
+  const home = path.join(os.homedir(), '.android', 'avd');
+  const xdg = env.XDG_CONFIG_HOME && path.join(env.XDG_CONFIG_HOME, '.android', 'avd');
+  return xdg && !fs.existsSync(home) && fs.existsSync(xdg) ? xdg : home;
 };
 
 /** AVD names from the AVD home, without starting the emulator binary. */
