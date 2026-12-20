@@ -151,6 +151,7 @@ export default defineConfig({
 | [Flows](docs/flows.md) | the flow language: steps, selectors, recording |
 | [Push notifications](docs/push.md) | `push` on simulators and emulators, the stand's push gateway, recipes |
 | [Media](docs/media.md) | microphone, sound out, screen recording, camera, gallery, calls; what each platform can do |
+| [Unity apps](docs/unity.md) | the elements of a Unity app through pitbox's Unity package, its builds and logs |
 | [Wear OS pairing](docs/wear.md) | a phone and a Wear OS emulator paired through pitbox's Data Layer stand-in |
 | [Using pitbox from an agent](docs/agents.md) | how an agent gets the most out of the tools |
 | [Working in parallel](docs/parallel.md) | device leases: several sessions on one machine, each on its own device |

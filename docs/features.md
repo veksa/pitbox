@@ -83,6 +83,10 @@ lone `--` (`pitbox type -- --verbose`).
   On iOS the app actually in front is read when it is not the project's (Safari after a link, Settings), an in-app
   browser or photo picker that iOS 26 draws in another process is read with the app, and a view tree too deep for
   one XCUITest snapshot is read in pieces.
+- **Unity apps**, which draw everything into one surface: pitbox's Unity package in a development build gives the
+  buttons, texts, fields, lists and the named places of a 3D scene (`press id=e4`) as lines like any other app's, says
+  when the screen stands still, and serves the player's log; `pitbox build` runs the Editor's command line and caches
+  the app by fingerprint ([Unity apps](unity.md)).
 - **Screenshots with the refs drawn on** (`shot --marks`, MCP `check screenshot marks=true`): each node of the
   snapshot framed and labelled `e3` for `@e3`, drawn on the device by every runner, for matching what is seen to
   what can be pressed.

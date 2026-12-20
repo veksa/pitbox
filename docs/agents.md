@@ -74,6 +74,9 @@ server keeps its own footprint small: frequent actions have a tool each, rarer o
   airplane mode would cut adb itself. Phones that keep adb from granting permissions or injecting taps (HyperOS,
   MIUI: "USB debugging (Security settings)", then a reboot) are named in the error. An install that Google Play
   Protect holds with "Scan app?" fails after 30 s saying so, instead of hanging; answered, it finishes on its own.
+- **Unity apps:** the same tools, once the app carries pitbox's Unity package: its buttons, texts and fields, and the
+  places of a 3D scene the app names (`press id=e4`), show in `snapshot`; `console` and `errors` read the player's log
+  ([unity.md](unity.md)).
 - **TV:** `key` with up/down/left/right/center/back and remote keys (play, next, channel_up, guide…);
   `inspect what=focus`; `inspect what=focus_map` audits D-pad reachability.
 - **Foldables, tablets, desktops:** `device action=posture value=closed|half|open|reset`, `device action=rotate
