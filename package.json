@@ -23,6 +23,7 @@
     }
   },
   "files": [
+    "connect/unity",
     "dist",
     "docs",
     "runners/android/pitbox-runner.apk",

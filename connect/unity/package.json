@@ -1,0 +1,10 @@
+{
+  "name": "dev.pitbox.connect",
+  "displayName": "pitbox connect",
+  "version": "0.1.0",
+  "unity": "6000.0",
+  "description": "What a Unity app tells pitbox about its screen: the elements Unity draws, which no accessibility tree has. Compiled into development builds only.",
+  "author": {"name": "pitbox", "url": "https://github.com/veksa/pitbox"},
+  "license": "MIT",
+  "dependencies": {"com.unity.ugui": "2.0.0"}
+}

@@ -14,6 +14,7 @@ import {allowCleartextInDebug, cleartextOf, detectProject} from '../init/project
 import {listLeases} from '../lease/lease.ts';
 import {createdListsAside} from '../lease/created.ts';
 import {leaseWarnings} from '../lease/reap.ts';
+import {unityRule} from '../unity/build.ts';
 import {describeSlim, packageNames, slim, slimList} from '../drivers/android/slim.ts';
 
 /** Who listens on a TCP port: `pid name`, best effort. */
@@ -681,4 +682,4 @@ export const createdListAside: Rule = {
     })),
 };
 
-export const builtinRules: Rule[] = [communityCli, bundlerOnLan, adbAvailable, adbServer, adbBinaries, androidDevice, reversePorts, forwardData, systemDialog, ciDevServer, leftoverDisplay, releaseBuild, deviceLocked, physicalApple, cleartext, animations, emulatorSlim, servicesHealthy, dataPartition, metroWindowsWatcher, macPermissions, daemonVersions, webTouch, toolDevices, portBlock, deviceLeases, createdListAside, configKeys];
+export const builtinRules: Rule[] = [communityCli, bundlerOnLan, adbAvailable, adbServer, adbBinaries, androidDevice, reversePorts, forwardData, systemDialog, ciDevServer, leftoverDisplay, releaseBuild, deviceLocked, physicalApple, cleartext, animations, emulatorSlim, servicesHealthy, dataPartition, metroWindowsWatcher, macPermissions, daemonVersions, webTouch, toolDevices, portBlock, deviceLeases, createdListAside, configKeys, unityRule];

@@ -28,6 +28,8 @@ import {isPhysical, physicalUdid as isPhysicalUdid, readSigningIdentities} from 
 import {MacRunner, macDevice} from '../drivers/mac/runner.ts';
 import {RemoteApple, RemoteAppleCrashes, RemoteAppleRunner, type AppleDevices} from '../remote/appleRemote.ts';
 import {lineRange, grep, readDoc, section, toc} from '../docs/docs.ts';
+import {unityBuild} from '../unity/build.ts';
+import {androidRoute, type LogLine, UnityElements} from '../unity/elements.ts';
 import {loadProjectRules, runDoctor} from '../doctor/run.ts';
 import {ActorManager} from '../stand/actors.ts';
 import {LlmMock} from '../stand/llmMock.ts';
@@ -297,6 +299,8 @@ export class Engine {
    */
   readonly #pointedApple = new Set<string>();
   readonly #uis = new Map<string, DeviceUi>();
+  /** What the Unity app on a device tells of its screen and its log, by the device (`unity` in the config). */
+  readonly #unity = new Map<string, UnityElements>();
   /** A QR pairing in progress: the phone is found, paired and connected in the background. */
   #pairing?: {name: string; file: string; startedAt: number; result?: {serial?: string; error?: string}; done: Promise<void>};
   /** The trace id stamped on the requests of the last action (W3C `traceparent`). */
@@ -543,6 +547,7 @@ export class Engine {
     const id = mac ? `mac:${mac}` : web ? `web:${web}` : t!.id;
     let ui = this.#uis.get(id);
     if (ui) return ui;
+    const unity = t && this.#unityElements(t);
     const hooks: UiHooks = {
       beforeAction: () => {
         const proxy = this.#dev?.proxy;
@@ -552,8 +557,15 @@ export class Engine {
         this.#lastTrace = {id, at: Date.now()};
         return id;
       },
-      jsErrors: since => this.#jsErrors(since, t ? [t.id] : []),
-      ...(t?.platform === 'apple' && this.#isLocalApple(t.s) ? {appQuiet: (quietMs: number, timeoutMs: number) => (t.s as AppleDriver).appQuiet(t.id, quietMs, timeoutMs)} : {}),
+      jsErrors: unity ? since => unity.errors(since) : since => this.#jsErrors(since, t ? [t.id] : []),
+      ...(unity
+        ? {
+            // Not the simulator's probe: it watches UIKit, and the main thread of a game is busy on every frame.
+            appQuiet: (quietMs: number, timeoutMs: number) => unity.quiet(quietMs, timeoutMs),
+            around: (cmd, args, next, call) => unity.around(cmd, args, next, call),
+            close: () => unity.close(),
+          }
+        : t?.platform === 'apple' && this.#isLocalApple(t.s) ? {appQuiet: (quietMs: number, timeoutMs: number) => (t.s as AppleDriver).appQuiet(t.id, quietMs, timeoutMs)} : {}),
       networkIdle: async timeoutMs => {
         const proxy = this.#dev?.proxy;
         if (!proxy || !proxy.apps().length) return false;
@@ -655,6 +667,28 @@ export class Engine {
   /** A flow's file as a validation error names it: relative to the project. */
   #flowName(name: string | undefined): string | undefined {
     return name === undefined ? undefined : path.relative(this.#loaded.root, this.#flowFile(name));
+  }
+
+  /** The Unity app of the config on this device; undefined without `unity`, or where its port cannot be reached. */
+  #unityElements(t: {platform: 'apple'; s: AppleDevices; id: string} | {platform: 'android'; a: AndroidDriver; id: string}): UnityElements | undefined {
+    const app = !this.config.unity ? undefined : t.platform === 'apple' ? this.#appleApp(t.id) : this.#androidApp(t.id);
+    if (!app || (t.platform === 'apple' && !(this.#isLocalApple(t.s) && !isPhysicalUdid(t.id)))) return undefined;
+    const elements = new UnityElements(app, t.platform === 'apple' ? {udid: t.id, reach: async port => port, leave: async () => undefined, appKeys: true} : androidRoute(t.a, t.id));
+    this.#unity.set(t.id, elements);
+    return elements;
+  }
+
+  /** The Unity app's log on the device a call means; undefined when the config has no Unity app. */
+  async #unityLog(device?: string): Promise<{app: string; platform: string; lines: LogLine[]} | undefined> {
+    if (!this.config.unity) return undefined;
+    const t = await this.#target(device, {observe: true});
+    await this.ui(t.id);
+    const elements = this.#unity.get(t.id);
+    if (!elements) throw new Error('the log of a Unity app is read on simulators, emulators and Android devices');
+    const lines = await elements.log().catch((e: Error) => {
+      throw new Error(`the Unity app does not answer (${e.message})\nhint: is it running, in a build with pitbox's Unity package? docs/unity.md`);
+    });
+    return {app: elements.app, platform: t.platform === 'apple' ? 'ios' : 'android', lines};
   }
 
   /** JS errors from the apps on the dev server, as crash events: those of the apps on `devices` when given. */
@@ -2757,6 +2791,12 @@ export class Engine {
         const matching = all.filter(e => rank[e.l]! >= min && (!grep || grep.test(e.m)));
         return {apps: [{app: `web:${web}`, platform: 'web', total: all.length, matching: matching.length, entries: matching.slice(-limit)}]};
       }
+      const player = await this.#unityLog(str(p, 'device'));
+      if (player) {
+        const all = player.lines.map(({n, l, at, m, stack}) => ({n, l: l === 'exception' ? 'error' : l, at, m, from: stack.split('\n')[0] || undefined}));
+        const matching = all.filter(e => (rank[e.l] ?? 1) >= min && (!grep || grep.test(e.m)));
+        return {apps: [{app: player.app, platform: player.platform, total: all.length, matching: matching.length, entries: matching.slice(-limit)}]};
+      }
       if (!this.#dev) throw new Error('no devserver in the config');
       const proxy = this.#dev.proxy;
       type Entry = {n: number; l: string; at: number; m: string; stack?: string};
@@ -2782,6 +2822,11 @@ export class Engine {
       if (web) {
         // The page's uncaught errors, rejected promises and console errors, with the stack the browser gave.
         const errors = this.#webRunner(web).events.filter(e => e.at >= since).map(e => ({at: e.at, app: `web:${web}`, platform: 'web', message: e.summary, fatal: false, frames: e.lines, symbolicated: true}));
+        return {errors: errors.slice(-(num(p, 'limit') ?? 5))};
+      }
+      const player = await this.#unityLog(str(p, 'device'));
+      if (player) {
+        const errors = player.lines.filter(l => l.l === 'exception' && l.at >= since).map(l => ({at: l.at, app: player.app, platform: player.platform, message: l.m, fatal: false, frames: l.stack.split('\n').filter(Boolean), symbolicated: true}));
         return {errors: errors.slice(-(num(p, 'limit') ?? 5))};
       }
       if (!this.#dev) throw new Error('no devserver in the config');
@@ -3242,9 +3287,9 @@ export class Engine {
       // variables their values. The daemon's own environment is that of whichever session started it.
       const callerEnv = p.env && typeof p.env === 'object' ? (p.env as Record<string, string>) : undefined;
       const config = callerEnv ? (await loadConfigIn(this.#loaded.file, callerEnv)).config : this.config;
-      const platform = (str(p, 'platform') ?? (config.app?.build?.android ? 'android' : 'ios')) as NativePlatform;
+      const platform = (str(p, 'platform') ?? (config.app?.build?.android || config.unity?.build?.android ? 'android' : 'ios')) as NativePlatform;
       if (platform !== 'android' && platform !== 'ios') throw new Error('build platform=android|ios');
-      const spec = config.app?.build?.[platform];
+      const spec = config.app?.build?.[platform] ?? unityBuild(config, this.#loaded.root, platform);
       if (!spec) throw new Error(`no ${platform} build: set app.build.${platform} = {command, output} in the config${callerEnv ? " (read in the caller's environment)" : ''}`);
       const root = this.#loaded.root;
       const app = (platform === 'android' ? config.app?.android : config.app?.apple) ?? path.basename(root);

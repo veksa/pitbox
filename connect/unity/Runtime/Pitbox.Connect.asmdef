@@ -1,0 +1,7 @@
+{
+  "name": "Pitbox.Connect",
+  "rootNamespace": "Pitbox.Connect",
+  "references": ["UnityEngine.UI", "Unity.TextMeshPro"],
+  "autoReferenced": false,
+  "defineConstraints": ["UNITY_EDITOR || DEVELOPMENT_BUILD || PITBOX_CONNECT"]
+}

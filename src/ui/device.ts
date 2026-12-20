@@ -134,6 +134,13 @@ export type UiHooks = {
    * when it cannot tell (no probe, another app in front): the screen then settles by the runner's trees.
    */
   appQuiet?: (quietMs: number, timeoutMs: number) => Promise<{idle: boolean; busy: boolean} | undefined>;
+  /**
+   * Stands around every command of the runner, for an app the platform sees less of than the app itself tells (one that
+   * draws its whole screen into a surface): adds to the runner's answer, or answers in its place without `next`.
+   */
+  around?: (cmd: string, args: Record<string, unknown> | undefined, next: () => Promise<Record<string, unknown>>, call: UiRunner['call']) => Promise<Record<string, unknown>>;
+  /** Lets go of what the hooks hold (a connection to the app) when the device is let go of. */
+  close?: () => Promise<void>;
 };
 
 const quote = (s: string) => JSON.stringify(s);
@@ -299,7 +306,8 @@ export class DeviceUi {
     // The app's probe has waited for what ends: the runner waits for the event loop only (TOUCHES).
     if (this.#probed && TOUCHES.has(cmd)) args = {...args, animations: false};
     try {
-      return await this.#runner.call<T>(cmd, args, timeoutMs);
+      const next = () => this.#runner.call<T>(cmd, args, timeoutMs);
+      return this.#hooks.around ? ((await this.#hooks.around(cmd, args, next, (c, a, ms) => this.#runner.call(c, a, ms))) as T) : await next();
     } finally {
       tally(this.spent.calls, cmd, Date.now() - t);
     }
@@ -1919,12 +1927,14 @@ export class DeviceUi {
 
   async stop() {
     this.#crashes.stop();
+    await this.#hooks.close?.();
     await this.#runner.stop();
   }
 
   /** At a daemon's stop that keeps its devices: a runner that can outlive the daemon is left for the next one. */
   async detach() {
     this.#crashes.stop();
+    await this.#hooks.close?.();
     await (this.#runner.detach ? this.#runner.detach() : this.#runner.stop());
   }
 }

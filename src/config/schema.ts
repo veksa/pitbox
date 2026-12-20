@@ -142,6 +142,11 @@ const nativeBuildSchema = z
   })
   .strict();
 
+const unityBuildSchema = nativeBuildSchema.omit({command: true}).extend({
+  /** The project's own editor method that writes the platform's project: `MyGame.Editor.Builder.ExportIosSimulator`. */
+  method: z.string().regex(/^[\w.]+$/, 'a static method by its full name'),
+});
+
 /** A package name or bundle id: what goes into device shell command lines, so nothing a shell would read. */
 export const APP_ID = /^[A-Za-z0-9][\w.-]*$/;
 const appId = () => z.string().regex(APP_ID, 'a package name or bundle id (letters, digits, _, - and dots)');
@@ -180,6 +185,24 @@ export const configSchema = z.object({
         })
         .optional(),
     })
+    .optional(),
+  /**
+   * A Unity app: `project` is its folder. With pitbox's Unity package in its development builds (`connect/unity`) the
+   * elements Unity draws are seen, found and pressed as any other app's, and the player's log is read from the app
+   * itself. `build` makes `pitbox build` run the Editor's command line and xcodebuild or Gradle: `{ios: {method:
+   * 'MyGame.Editor.Builder.ExportIosSimulator', output: 'Build/iOSSimulator'}}`, where `output` is the folder the
+   * method writes the Xcode or Gradle project into. See docs/unity.md.
+   */
+  unity: z
+    .object({
+      project: z.string(),
+      build: z.object({android: unityBuildSchema.optional(), ios: unityBuildSchema.optional()}).strict().optional(),
+      /** The Unity CLI, as a word of the shell. Default `"$HOME/.unity/bin/unity"`. */
+      cli: z.string().optional(),
+      /** Where the Editors are, a folder per version. Default Unity Hub's. */
+      editors: z.string().optional(),
+    })
+    .strict()
     .optional(),
   /** Shell for project commands: `bash` (default; Git Bash on Windows), `sh`, `cmd` or a path. */
   shell: z.string().optional(),
@@ -448,6 +471,7 @@ export type DevserverConfig = z.infer<typeof devserverSchema>;
 export type ActorConfig = z.infer<typeof actorSchema>;
 export type ToolConfig = z.infer<typeof toolSchema>;
 export type PitboxConfig = z.infer<typeof configSchema>;
+export type UnityConfig = NonNullable<PitboxConfig['unity']>;
 
 /** Identity helper that gives a config file type checking and completion. */
 export const defineConfig = (config: PitboxConfig): PitboxConfig => config;

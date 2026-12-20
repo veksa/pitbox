@@ -1,0 +1,10 @@
+{
+  "name": "Pitbox.Connect.Tests",
+  "rootNamespace": "Pitbox.Connect.Tests",
+  "references": ["Pitbox.Connect", "UnityEngine.UI", "Unity.TextMeshPro", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
+  "includePlatforms": ["Editor"],
+  "overrideReferences": true,
+  "precompiledReferences": ["nunit.framework.dll"],
+  "autoReferenced": false,
+  "defineConstraints": ["UNITY_INCLUDE_TESTS"]
+}
