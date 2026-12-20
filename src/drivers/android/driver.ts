@@ -428,6 +428,21 @@ export type BootOptions = {
   snapshot?: string;
 };
 
+/**
+ * The renderer of a slim headless boot: the computer's GPU (`host`), which costs the CPU least. On Linux in CI or with
+ * no GPU to draw on (no render node in /dev/dri) — GitHub's runners — `host` cannot start the renderer ("Failed to
+ * get EGL display") and the emulator never comes up, so it draws on the CPU there (`swiftshader_indirect`).
+ */
+export const headlessGpu = (platform: NodeJS.Platform = process.platform, ci = !!process.env.CI, renderNodes = (): string[] => fs.readdirSync('/dev/dri')): string => {
+  if (platform !== 'linux') return 'host';
+  if (ci) return 'swiftshader_indirect';
+  try {
+    return renderNodes().some(n => n.startsWith('renderD')) ? 'host' : 'swiftshader_indirect';
+  } catch {
+    return 'swiftshader_indirect';
+  }
+};
+
 /** The emulator's command line for a boot, before pitbox's launch marker. */
 export const bootArgs = (avd: string, opts: BootOptions, readOnly: boolean): string[] => {
   const args = ['-avd', avd, '-no-boot-anim'];

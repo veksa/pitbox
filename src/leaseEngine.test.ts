@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {bundlerProbe, Engine} from './daemon/engine.ts';
-import {AndroidDriver, avdConfigKey, avdDir, avdLocked, avdStamp, avdTaken, bootArgs, cloneAvd, createAvdLike, deleteAvd, insideFolder, killTree, launchedWith, lockPid, type AndroidDevice, type Launch} from './drivers/android/driver.ts';
+import {AndroidDriver, avdConfigKey, avdDir, avdLocked, avdStamp, avdTaken, bootArgs, cloneAvd, createAvdLike, deleteAvd, headlessGpu, insideFolder, killTree, launchedWith, lockPid, type AndroidDevice, type Launch} from './drivers/android/driver.ts';
 import {avdHome} from './drivers/android/sdk.ts';
 import type {Simulator} from './drivers/apple/driver.ts';
 import {forgetTemplate, recordTemplate, templateOf} from './drivers/apple/templates.ts';
@@ -1879,6 +1879,16 @@ describe('android AVD files', () => {
     expect(avdHome()).toBe(path.join(home, 'config', '.android', 'avd'));
     fs.mkdirSync(path.join(home, 'me', '.android', 'avd'), {recursive: true});
     expect(avdHome()).toBe(path.join(home, 'me', '.android', 'avd'));
+  });
+
+  it("draws a headless emulator on the computer's GPU, but on the CPU on Linux in CI or without a render node", () => {
+    expect(headlessGpu('darwin', true)).toBe('host');
+    expect(headlessGpu('linux', false, () => ['card0', 'renderD128'])).toBe('host');
+    expect(headlessGpu('linux', true, () => ['card0', 'renderD128'])).toBe('swiftshader_indirect');
+    expect(headlessGpu('linux', false, () => [])).toBe('swiftshader_indirect');
+    expect(headlessGpu('linux', false, () => {
+      throw new Error('ENOENT');
+    })).toBe('swiftshader_indirect');
   });
 
   it('reads an AVD lock as a file holding the pid (macOS, Linux) or a folder with a pid file (Windows)', () => {

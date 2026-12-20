@@ -15,7 +15,7 @@ import {loadConfig, loadConfigIn, resolveFrom, type LoadedConfig} from '../confi
 import {APP_ID, DEVICE_PLACEHOLDERS, exposedPorts, type DevicePlaceholder, type ServiceConfig} from '../config/schema.ts';
 import {DEVSERVER, DevServer} from '../devserver/devserver.ts';
 import {appBootedAt, HOT_REGISTER_MS, HOT_ROUND_MS, hotSettleWait} from '../devserver/proxy.ts';
-import {AndroidDriver, isUnresolvedLink, type AndroidDevice, type Launch, type NetworkProfile} from '../drivers/android/driver.ts';
+import {AndroidDriver, headlessGpu, isUnresolvedLink, type AndroidDevice, type Launch, type NetworkProfile} from '../drivers/android/driver.ts';
 import {XR_PANEL, xrView} from '../drivers/android/formfactor.ts';
 import {cameraArg, sameCamera} from '../drivers/android/camera.ts';
 import {describeSlim, slim, unslim, tune, untune} from '../drivers/android/slim.ts';
@@ -3075,7 +3075,7 @@ export class Engine {
         coldBoot: bool(p, 'coldBoot'),
         audio: bool(p, 'audio') ?? this.config.android?.audio,
         slim: bool(p, 'slim'),
-        ...((bool(p, 'slim') ?? this.config.android?.slim !== false) && bool(p, 'headless') ? {gpu: 'host'} : {}),
+        ...((bool(p, 'slim') ?? this.config.android?.slim !== false) && bool(p, 'headless') ? {gpu: headlessGpu()} : {}),
         ...(camera ? {camera: cameraArg(camera, {root: this.#loaded.root, stateDir: this.#loaded.stateDir, avd: name})} : {}),
       }));
     },
