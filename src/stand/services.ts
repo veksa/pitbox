@@ -6,7 +6,7 @@ import path from 'node:path';
 import type {ServiceConfig} from '../config/schema.ts';
 import {asArray} from '../config/schema.ts';
 import {portListener, withinFolder} from '../util/net.ts';
-import {isAlive, killTree, killTreeAndWait, liveTree, run, runShell, startService, type ServiceProcess} from '../util/proc.ts';
+import {isAlive, killTreeAndWait, liveTree, run, runShell, startService, STOP_GRACE_MS, stopTreeAndWait, type ServiceProcess} from '../util/proc.ts';
 import {tailLines} from '../util/text.ts';
 import {checkStack, composeTarget, startServices, stopServices, type ComposeTarget, type StackVerdict} from './compose.ts';
 import {checkProbe, localProbePort, waitForProbe, type ProbeResult} from './health.ts';
@@ -452,7 +452,7 @@ export class ServiceManager {
     }
     const probe = await waitForProbe(async () => (await this.#check(svc))!, (svc.startTimeout ?? 120) * 1000, {abort: () => failedExit});
     if (!probe.ok) {
-      if (!failedExit && !detachedStart && child.pid !== undefined) killTree(child.pid);
+      if (!failedExit && !detachedStart && child.pid !== undefined) await stopTreeAndWait(child.pid);
       return this.#failed(name, probe.detail);
     }
     // `docker compose up -d --wait && make-bucket`: the probe passes once the containers run, while the rest of the
@@ -558,7 +558,7 @@ export class ServiceManager {
         // the containers that ran before its stand came up. A start command still running is ended first — unless its
         // `docker compose up` is attached to the containers (an older pitbox ran one): ending it stops all of them.
         const running = known.pid !== undefined && startedThen(known.pid, known.startedAt) && (await liveTree(known.pid, known.startedAt ?? 0)).length > 0;
-        if (running && target.detach) await killTreeAndWait(known.pid!, 8000, known.startedAt ?? 0);
+        if (running && target.detach) await stopTreeAndWait(known.pid!, {since: known.startedAt ?? 0});
         const attached = running && !target.detach ? `; its \`docker compose up\` (pid ${known.pid}) runs attached to the containers and is left alone: ending it stops them all` : '';
         const own = known.own ?? [];
         const r = own.length ? await stopServices(target, own) : undefined;
@@ -580,8 +580,9 @@ export class ServiceManager {
       }
       if (known?.pid !== undefined && startedThen(known.pid, known.startedAt) && (await liveTree(known.pid, known.startedAt ?? 0)).length) {
         this.#set(name, {status: 'stopped'});
-        const gone = await killTreeAndWait(known.pid, 8000, known.startedAt ?? 0);
-        detail = gone ? `killed pid ${known.pid}` : `pid ${known.pid} did not exit`;
+        const end = await stopTreeAndWait(known.pid, {since: known.startedAt ?? 0});
+        const why = process.platform === 'win32' ? '' : ` (still ran ${STOP_GRACE_MS / 1000} s after SIGTERM)`;
+        detail = end === 'stopped' ? `stopped pid ${known.pid}` : end === 'killed' ? `killed pid ${known.pid}${why}` : `pid ${known.pid} did not exit`;
       } else if (svc.stop && (known?.startedAt !== undefined || forced)) {
         // A stop command only for what pitbox started here, or a service named outright with force: a `down` used to
         // run `docker compose stop` under another session's or project's stand that pitbox had only found running.

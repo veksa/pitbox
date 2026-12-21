@@ -42,6 +42,34 @@ describe('services', () => {
     expect(await tcpOpen(a)).toBe(false);
   }, 30_000);
 
+  it.skipIf(process.platform === 'win32')('asks a service to stop and waits for its cleanup, though the shell that started it is gone at once', async () => {
+    const port = await freePort();
+    const file = path.join(dir, 'tidy.cjs');
+    const done = path.join(dir, 'tidy.done');
+    fs.writeFileSync(file, `require('http').createServer((q,s)=>s.end()).listen(${port}); process.on('SIGTERM', () => setTimeout(() => {require('fs').writeFileSync(${JSON.stringify(done)}, 'ok'); process.exit(0);}, 700));`);
+    const m = new ServiceManager(ctx, {tidy: {start: `${node} ${JSON.stringify(file)}; true`, health: `tcp:${port}`}});
+    managers.push(m);
+    expect((await m.up())[0]?.status).toBe('up');
+    const [d] = await m.down();
+    expect(d?.detail).toMatch(/^stopped pid \d+$/);
+    expect(fs.readFileSync(done, 'utf8')).toBe('ok');
+    expect(await tcpOpen(port)).toBe(false);
+  }, 30_000);
+
+  it.skipIf(process.platform === 'win32')('kills a service that ignores SIGTERM, once its time is out', async () => {
+    const {stopTreeAndWait, startService} = await import('./util/proc.ts');
+    const port = await freePort();
+    const file = path.join(dir, 'stubborn.cjs');
+    fs.writeFileSync(file, `process.on('SIGTERM', () => {}); require('http').createServer((q,s)=>s.end()).listen(${port});`);
+    const child = await startService(`${node} ${JSON.stringify(file)}; true`, {cwd: dir, env: {}, logFile: path.join(dir, 'stubborn.log')});
+    for (let i = 0; i < 100 && !(await tcpOpen(port)); i++) await new Promise(r => setTimeout(r, 100));
+    const t0 = Date.now();
+    expect(await stopTreeAndWait(child.pid!, {graceMs: 600})).toBe('killed');
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(600);
+    await new Promise(r => setTimeout(r, 200));
+    expect(await tcpOpen(port)).toBe(false);
+  }, 30_000);
+
   it.skipIf(process.platform === 'win32')('never takes a saved pid that a later program has now for the service it started', async () => {
     const {startedThen} = await import('./stand/services.ts');
     // This test process started before now: a service saved as started now cannot be it.

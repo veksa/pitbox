@@ -417,6 +417,35 @@ export const killTreeAndWait = async (pid: number, timeoutMs = 5000, since = 0):
   return !isAlive(pid);
 };
 
+/** How long a service may take to close what it holds after SIGTERM, before it is killed. */
+export const STOP_GRACE_MS = 10_000;
+
+/** Whether anything of a process group still runs: its leader (a shell) may be gone while what it started cleans up. */
+const groupAlive = (pid: number) => isAlive(-pid);
+
+/**
+ * Stops a process tree the way a service expects it: SIGTERM to its whole group, time to finish (requests, a
+ * connection, a child of its own), and SIGKILL only for what still runs after `graceMs`. Windows has no signal a
+ * windowless process can catch: there the tree is killed at once.
+ */
+export const stopTreeAndWait = async (pid: number, opts: {graceMs?: number; since?: number} = {}): Promise<'stopped' | 'killed' | 'alive'> => {
+  const kill = async () => ((await killTreeAndWait(pid, 8000, opts.since)) ? 'killed' : 'alive');
+  if (!Number.isInteger(pid) || pid <= 0) return 'stopped';
+  if (process.platform === 'win32') return kill();
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    // Not a group leader, or already gone.
+    return isAlive(pid) ? kill() : 'stopped';
+  }
+  const deadline = Date.now() + (opts.graceMs ?? STOP_GRACE_MS);
+  while (Date.now() < deadline) {
+    if (!groupAlive(pid)) return 'stopped';
+    await new Promise(r => setTimeout(r, 50));
+  }
+  return kill();
+};
+
 /** `ps -ax -o <columns>` now, in the C locale: empty on Windows or when ps fails. */
 export const psSync = (columns: string): string => {
   if (process.platform === 'win32') return '';
