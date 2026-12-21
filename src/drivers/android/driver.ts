@@ -1285,6 +1285,18 @@ export class AndroidDriver {
     return this.reverseList(serial);
   }
 
+  /** Forwards a free host port to `remote` on the device (`tcp:<port>`, `localabstract:<name>`); returns the host port. */
+  async forward(serial: string, remote: string): Promise<number> {
+    const r = await this.adb(['forward', 'tcp:0', remote], serial, {timeoutMs: 10_000});
+    const port = Number(r.stdout.trim());
+    if (r.code !== 0 || !port) throw new AndroidError(`adb forward to ${remote} failed: ${(r.stderr || r.stdout).trim()}`);
+    return port;
+  }
+
+  async unforward(serial: string, port: number): Promise<void> {
+    await this.adb(['forward', '--remove', `tcp:${port}`], serial, {timeoutMs: 10_000});
+  }
+
   async reverseList(serial: string): Promise<number[]> {
     const r = await this.adb(['reverse', '--list'], serial, {timeoutMs: 10_000});
     return [...r.stdout.matchAll(/tcp:(\d+)\s+tcp:\d+/g)].map(m => Number(m[1])).sort((a, b) => a - b);

@@ -80,13 +80,8 @@ export class AndroidRunner {
     this.serial = serial;
     this.#webIds = new WebViewIds({
       shell: c => driver.shell(serial, c, 5000),
-      forward: async socket => {
-        const r = await driver.adb(['forward', 'tcp:0', `localabstract:${socket}`], serial, {timeoutMs: 5000});
-        const port = Number(r.stdout.trim());
-        if (r.code !== 0 || !port) throw new AndroidError(`adb forward to ${socket} failed: ${(r.stderr || r.stdout).trim()}`);
-        return port;
-      },
-      unforward: async port => void (await driver.adb(['forward', '--remove', `tcp:${port}`], serial, {timeoutMs: 5000})),
+      forward: socket => driver.forward(serial, `localabstract:${socket}`),
+      unforward: port => driver.unforward(serial, port),
     });
   }
 
@@ -189,9 +184,7 @@ export class AndroidRunner {
   /** Connects to a runner listening on the device; true once it answers. */
   async #connect(): Promise<boolean> {
     if (!this.#hostPort) {
-      const fwd = await this.#driver.adb(['forward', 'tcp:0', `localabstract:${DEVICE_SOCKET}`], this.serial);
-      this.#hostPort = Number(fwd.stdout.trim());
-      if (!this.#hostPort) throw new AndroidError(`adb forward failed: ${fwd.stderr.trim()}`);
+      this.#hostPort = await this.#driver.forward(this.serial, `localabstract:${DEVICE_SOCKET}`);
     }
     const connected = await new Promise<boolean>(resolve => {
       const s = net.connect(this.#hostPort!, '127.0.0.1', () => resolve(true));
@@ -267,7 +260,7 @@ export class AndroidRunner {
     this.#fail(new RunnerRestarted('runner connection closed for a restart'));
     socket?.destroy();
     this.#socket = undefined;
-    if (this.#hostPort) void this.#driver.adb(['forward', '--remove', `tcp:${this.#hostPort}`], this.serial).catch(() => undefined);
+    if (this.#hostPort) void this.#driver.unforward(this.serial, this.#hostPort).catch(() => undefined);
     this.#hostPort = undefined;
   }
 

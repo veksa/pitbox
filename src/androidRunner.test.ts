@@ -54,6 +54,8 @@ const fakeDevice = async (init: Partial<Device> = {}) => {
   };
   const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
   const driver = {
+    forward: Driver.prototype.forward,
+    unforward: Driver.prototype.unforward,
     async adb(args: string[]) {
       await pause(20);
       // The runner serves only adb, on its abstract socket: a forward to a TCP port on the device reaches nothing.

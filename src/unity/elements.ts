@@ -93,15 +93,10 @@ export const withElements = (tree: Tree, surface: number, screen: [number, numbe
 export type UnityRoute = {udid: string; reach: (port: number) => Promise<number>; leave: (port: number) => Promise<void>; appKeys?: boolean};
 
 /** Through adb's forward, one per connection. */
-export const androidRoute = (adb: Pick<AndroidDriver, 'adb'>, serial: string): UnityRoute => ({
+export const androidRoute = (adb: Pick<AndroidDriver, 'forward' | 'unforward'>, serial: string): UnityRoute => ({
   udid: '',
-  reach: async port => {
-    const r = await adb.adb(['forward', 'tcp:0', `tcp:${port}`], serial, {timeoutMs: 5000});
-    const local = Number(r.stdout.trim());
-    if (r.code !== 0 || !local) throw new Error(`adb forward failed: ${(r.stderr || r.stdout).trim()}`);
-    return local;
-  },
-  leave: async port => void (await adb.adb(['forward', '--remove', `tcp:${port}`], serial, {timeoutMs: 5000})),
+  reach: port => adb.forward(serial, `tcp:${port}`),
+  leave: port => adb.unforward(serial, port),
 });
 
 /** One connection to the app: a line a question, a line an answer. */
