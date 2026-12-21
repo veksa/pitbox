@@ -26,7 +26,8 @@ const editorsOf = (unity: UnityConfig) => unity.editors ?? '/Applications/Unity/
 const localPackages = (root: string, project: string): string[] =>
   Object.values(packages(path.join(root, project)))
     .filter(v => v.startsWith('file:'))
-    .map(v => path.relative(root, path.resolve(root, project, 'Packages', v.slice(5))))
+    // With `/` on every system, like the build's inputs: the cache key is the same on Windows.
+    .map(v => path.relative(root, path.resolve(root, project, 'Packages', v.slice(5))).split(path.sep).join('/'))
     .sort();
 
 /** The build of a platform a config's `unity` describes; undefined when it describes none. */
