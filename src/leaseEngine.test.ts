@@ -782,7 +782,7 @@ describe('emulators', () => {
     expect(readLease('android', serial)?.owner).toMatch(/^template:/);
     expect(android.bootOpts.at(-1)).toMatchObject({headless: true, noSnapshot: true});
     quiet();
-    await vi.waitFor(() => expect(avdTemplateOf('Test_Phone_Lease')).toMatchObject({ready: true, config: 'config-1', mode: bootMode({headless: true, gpu: 'host'})}));
+    await vi.waitFor(() => expect(avdTemplateOf('Test_Phone_Lease')).toMatchObject({ready: true, config: 'config-1', mode: bootMode({headless: true, gpu: headlessGpu()})}));
     expect(android.snapshots).toEqual([`${serial} pitbox-warm`]);
     expect(android.devs.map(d => d.avd)).not.toContain('Test_Phone_Lease_pitbox_template');
     expect(readLease('android', serial)).toBeUndefined();
