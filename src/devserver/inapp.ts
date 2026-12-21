@@ -367,7 +367,7 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
       var u = String(url);
       var rule = match(u, 'ws');
       var ws = new W(rule && rule.action === 'fail' ? 'ws://127.0.0.1:9/pitbox-fail' : url, protocols, options);
-      var entry: any = {url: u, ws: ws, frozen: !!(rule && rule.action === 'freeze'), sid: ++socketSeq, frames: 0, due: 0, closed: false};
+      var entry: any = {url: u, ws: ws, frozen: !!(rule && rule.action === 'freeze'), sid: ++socketSeq, frames: 0, due: 0, slow: [] as any[], closed: false};
       state.sockets.push(entry);
       record({ws: u, sid: entry.sid, ev: 'connect', rule: rule ? rule.action : undefined});
       var frame = function (dir: string, data: any, dropped: boolean) {
@@ -392,6 +392,19 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
       var deliver = ws.dispatchEvent.bind(ws);
       var hot = /\/hot(\?|$)/.test(u);
       var dispatch = hot ? quietUpdates(deliver) : deliver;
+      var drain = function () {
+        if (entry.closed) {
+          entry.slow = [];
+          return;
+        }
+        while (entry.slow.length && entry.slow[0].due <= Date.now()) {
+          var ev = entry.slow.shift().ev;
+          var lost = entry.frozen || state.frozenAll;
+          frame('recv', ev.data, lost);
+          if (!lost) dispatch(ev);
+        }
+        if (entry.slow.length) setTimeout(drain, Math.max(0, entry.slow[0].due - Date.now()));
+      };
       ws.dispatchEvent = function (ev: any) {
         // What a socket hears before the app has its rules waits for them: an app started offline would get its first
         // data otherwise.
@@ -406,14 +419,10 @@ function pitboxInApp(cfg: InAppConfig, fmt: (v: any, depth?: number, seen?: any[
           // A slow answer: what comes in waits, in order, and a socket closed meanwhile never hears it.
           var slow = match(u, 'ws');
           if (!drop && slow && slow.action === 'delay') entry.due = Math.max(entry.due, Date.now() + (slow.ms || 2000));
-          var wait = entry.due - Date.now();
-          if (!drop && wait > 0) {
-            setTimeout(function () {
-              if (entry.closed) return;
-              var lost = entry.frozen || state.frozenAll;
-              frame('recv', ev.data, lost);
-              if (!lost) dispatch(ev);
-            }, wait);
+          // One queue drained by one timer: timers set apart may fire out of order (coarse clocks, as on Windows).
+          if (!drop && (entry.due > Date.now() || entry.slow.length)) {
+            entry.slow.push({ev: ev, due: entry.due});
+            if (entry.slow.length === 1) setTimeout(drain, entry.due - Date.now());
             return true;
           }
           frame('recv', ev.data, drop);

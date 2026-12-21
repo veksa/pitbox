@@ -12,7 +12,7 @@ import {freePort} from './util/net.ts';
 const cfg = {bundle: 'abc123', gen: 4, platform: 'android', http: 'http://localhost:8081', ws: 'ws://localhost:8081/pitbox/app'};
 
 /** An app whose rules have come (none of them), unless it is `starting`. */
-const sandbox = (opts: {starting?: boolean; errorUtils?: boolean; expo?: unknown; console?: Record<string, (...a: unknown[]) => void>} = {}) => {
+const sandbox = (opts: {timers?: (f: () => void, ms: number) => void; starting?: boolean; errorUtils?: boolean; expo?: unknown; console?: Record<string, (...a: unknown[]) => void>} = {}) => {
   const sent: string[] = [];
   const sockets: FakeWs[] = [];
   class FakeXhr {
@@ -53,6 +53,7 @@ const sandbox = (opts: {starting?: boolean; errorUtils?: boolean; expo?: unknown
     }
   }
   const g: Record<string, unknown> = {XMLHttpRequest: FakeXhr, WebSocket: FakeWs, setTimeout, Date, Math, JSON, Array, String, Map, Set};
+  if (opts.timers) g.setTimeout = opts.timers;
   if (opts.console) g.console = opts.console;
   if (opts.expo) g.expo = opts.expo;
   if (opts.errorUtils) {
@@ -75,6 +76,23 @@ describe('in-app script', () => {
     const bundle = Buffer.from('var a=1;\n__d(function(){},0);\n__r(81);\n__r(0);\n//# sourceMappingURL=x');
     const out = injectInApp(bundle, ';INJECTED;\n').toString();
     expect(out).toBe('var a=1;\n__d(function(){},0);\n__r(81);\n;INJECTED;\n__r(0);\n//# sourceMappingURL=x');
+  });
+
+  it('keeps delayed messages in order though the clock fires timers set apart out of order', async () => {
+    const timers: (() => void)[] = [];
+    const {g, sockets} = sandbox({timers: f => void timers.push(f)});
+    const Ws = g.WebSocket as new (u: string) => {dispatchEvent: (e: {type: string; data?: string}) => boolean; received: string[]};
+    const app = new Ws('wss://api.example/socket');
+    const channel = sockets.find(s => s.url === cfg.ws)!;
+    const rules = (list: unknown[]) => channel.onmessage!({data: JSON.stringify({type: 'rules', rules: list})});
+    rules([{id: 'a', kind: 'ws', match: '*', action: 'delay', ms: 20}]);
+    app.dispatchEvent({type: 'message', data: 'one'});
+    rules([]);
+    app.dispatchEvent({type: 'message', data: 'two'});
+    await new Promise(r => setTimeout(r, 40));
+    // A coarse clock (Windows) may run the later timer first.
+    for (const f of timers.splice(0).reverse()) f();
+    expect(app.received).toEqual(['one', 'two']);
   });
 
   it('delays what a socket receives under a delay rule, in order, and loses it when the socket closes meanwhile', async () => {
