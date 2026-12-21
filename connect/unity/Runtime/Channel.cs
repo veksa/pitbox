@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -8,7 +7,6 @@ using System.Net.Sockets;
 using System.Threading;
 using TMPro;
 using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.UI;
 
 namespace Pitbox.Connect
@@ -18,6 +16,7 @@ namespace Pitbox.Connect
     /// commands of pitbox's own runners (`tree`, `quiet`, `text`), `hello` and `log`. The port comes from the app's id, and on a simulator
     /// from its udid too, as all simulators share the Mac's loopback; src/unity/elements.ts counts it in the same way.
     /// </summary>
+    [DefaultExecutionOrder(-32000)]
     sealed class Channel : MonoBehaviour
     {
         const int FirstPort = 40000, Ports = 8000, Tries = 4, LinesKept = 300;
@@ -76,6 +75,11 @@ namespace Pitbox.Connect
         static readonly Queue<Line> Log = new();
         static int lines;
 
+        /// <summary>Seconds a question waits for a frame to be drawn.</summary>
+        const float Patience = 0.5f;
+
+        int drawn;
+        float heard;
         volatile bool isPaused;
         volatile Answer last;
         string app, device;
@@ -189,17 +193,17 @@ namespace Pitbox.Connect
         }
 
         /// <summary>
-        /// Answers once a frame has been drawn, not before: uGUI lets no touch through to what was made on this frame until it is
-        /// painted, and a button made anew (a card that hears its numbers later) would be missing from the screen it stands on.
+        /// Looks at the start of a frame, before the app changes anything on it, and only after a frame was drawn: uGUI lets no touch
+        /// through to what has not been painted yet, and a button made anew (a card that hears its numbers later) would be missing
+        /// from the screen it stands on. An app may draw only some of its frames (OnDemandRendering) or none at all (batch
+        /// mode): a question waits for the next drawing no longer than <see cref="Patience"/>.
         /// </summary>
-        IEnumerator Start()
+        void Update()
         {
-            var painted = new WaitForEndOfFrame();
-            while (true)
-            {
-                yield return painted;
-                if (OnDemandRendering.willCurrentFrameRender) Hear();
-            }
+            var now = Time.realtimeSinceStartup;
+            if (Time.renderedFrameCount == drawn && now - heard < Patience) return;
+            (drawn, heard) = (Time.renderedFrameCount, now);
+            Hear();
         }
 
         void Hear()
