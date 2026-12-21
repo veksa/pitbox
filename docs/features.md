@@ -61,7 +61,7 @@ lone `--` (`pitbox type -- --verbose`).
 - **What only some devices have** — fold and unfold a foldable (`posture`), rotate, run the app in a freeform
   window and resize it, a mouse (right click, hover, wheel) and keyboard shortcuts for tablets and desktops; a
   watch's crown, buttons, tiles, watch face and ambient state; an XR headset's view (turn, move, recenter) and
-  panel controls; speech into an emulator's microphone from a WAV (`mic`, on an emulator booted with `--audio`);
+  panel controls; speech into an emulator's microphone from a WAV (`mic`, on an emulator booted with `--audio`; emulators and simulators are silent without it);
   the temple touchpad of AI glasses; a simulated GPS position or a route travelled at a speed (`location`, on emulators,
   Android phones, simulators and web apps); a car's day-night mode, driving restrictions and rotary
   controller; TV remote and media keys; the app's home-screen widgets added, removed and listed on phones and

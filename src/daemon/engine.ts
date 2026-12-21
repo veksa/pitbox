@@ -1320,7 +1320,7 @@ export class Engine {
    * simulator pitbox did not create is not taken as a twin: it cannot be cleared, so a new one is made instead. The
    * named simulator itself is never cleared.
    */
-  async #bootSimulator(s: AppleDriver, name: string, opts: {wipe?: boolean; headless?: boolean; slim?: boolean; twin?: boolean; clearTwin?: boolean}) {
+  async #bootSimulator(s: AppleDriver, name: string, opts: {wipe?: boolean; headless?: boolean; audio?: boolean; slim?: boolean; twin?: boolean; clearTwin?: boolean}) {
     const sims = await s.simulators();
     const want = pickSimulator(sims, name);
     if (!want) return {...(await s.boot(name, opts)), platform: 'apple'};
@@ -1377,6 +1377,9 @@ export class Engine {
       if (!cloned) void this.#makeTemplate(s, want).catch(() => undefined);
     }
     const starting = pick.state !== 'Booted';
+    // As an emulator of this session's: one that runs silent is not passed off as one with sound.
+    if (opts.audio && !starting && !opts.wipe && (await s.silent(pick.udid)))
+      throw new Error(`${pick.name} (${pick.udid}) runs without audio: boot audio=true does not restart it\nhint: give it back (device action=release) and boot again with audio=true`);
     const warning = starting ? bootWarning('apple', await this.#runningDevices()) : undefined;
     const signal = this.#bootSignal();
     let booting: ReturnType<AppleDriver['boot']> | undefined;
@@ -1737,7 +1740,7 @@ export class Engine {
 
   /** Boots a watch for its pair and marks the boot on its lease (only that boot is shut down with the lease). */
   async #bootWatch(s: AppleDriver, udid: string) {
-    const r = await s.boot(udid, {headless: true});
+    const r = await s.boot(udid, {headless: true, audio: this.config.apple?.audio});
     if (!r.already) await this.#markAppleBoot(udid);
   }
 
@@ -3108,8 +3111,9 @@ export class Engine {
       if (s && !(a?.avds().some(x => x.name === name)) && (!a || pickSimulator(await s.simulators(), name))) {
         // A twin taken again cleared first: asked for this boot (`--clear-twin`, `clearTwin=true`), else the config's.
         const clearTwin = bool(p, 'clearTwin') ?? this.config.devices?.clearTwin === true;
-        if (this.#isLocalApple(s)) return this.#track(this.#bootSimulator(s, name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), slim: bool(p, 'slim'), twin, clearTwin}));
-        const r = await s.boot(name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless')});
+        const audio = bool(p, 'audio') ?? this.config.apple?.audio;
+        if (this.#isLocalApple(s)) return this.#track(this.#bootSimulator(s, name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), audio, slim: bool(p, 'slim'), twin, clearTwin}));
+        const r = await s.boot(name, {wipe: bool(p, 'wipe'), headless: bool(p, 'headless'), audio});
         return {...r, platform: 'apple'};
       }
       const camera = str(p, 'camera') ?? this.config.android?.camera;

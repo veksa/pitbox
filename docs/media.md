@@ -25,7 +25,7 @@ Checked on emulator 37.2.13 (Android 16, API 36) and Xcode 27.2 (iOS 27.2).
 | Camera: a still image, a video, the virtual 3D room, the host webcam | ✅ `boot --camera image:<file>` / `video:<file>` / `virtualscene` / `webcam0`; the image or video changes at run time (`camera image|video <file>`) | ❌ no camera: `AVCaptureDevice` finds no video device, simctl has no camera service, there is no Camera app |
 | Photos and videos into the gallery, and all of them out | ✅ `library add` (pushed, then scanned into MediaStore), `library clear` | ✅ `library add` (`simctl addmedia`), `library clear` |
 | An incoming call taking audio focus, ended | ✅ `call incoming`, `call end` (the emulator's modem) | ❌ the simulator has no phone |
-| Volumes and the ringer mode | ✅ `audio volume …`, `audio ringer …` | ❌ the simulator follows the Mac's volume |
+| Volumes and the ringer mode | ✅ `audio volume …`, `audio ringer …` | ❌ pitbox boots it at volume 0, or with sound (`boot --audio`); see [the sound of a simulator](#the-sound-of-a-simulator) |
 | Headphones plugged or pulled | ❌ the emulator has no wired-headset control, and the "becoming noisy" broadcast is the system's alone | ❌ |
 | Microphone, camera and photo permissions: grant, revoke, reset to "ask again" | ✅ `settings grant=mic revoke=camera reset=mic` | ✅ for `mic` and `photos` (`simctl privacy`); a camera has no permission to grant |
 
@@ -125,6 +125,21 @@ Rules that follow from the Mac having one input:
   it too. One sound plays at a time; a new one replaces the one playing.
 - Knowing that the app records needs the small Swift helper in `runners/apple/Audio`, built with `swiftc` on first use.
   Without it (no Xcode command line tools) the sound plays at once, and the answer says so.
+
+## The sound of a simulator
+
+An iOS simulator plays through the Mac's output. One that pitbox boots is silent, as an emulator is (`-no-audio`);
+`boot --audio` (`device action=boot audio=true`) or `apple.audio: true` in the config boots it with sound. pitbox sets
+the simulator's own volume to 0 right after the boot and reads it back; the answer says `sound: on: …` when it did not
+take. The Mac's volume and its devices are never touched, and a simulator that was already running is left as it is.
+
+- **What an app sees**: its audio session activates, players, engines and queues start, run and finish as before. Only
+  `AVAudioSession.outputVolume` reads 0, as on a phone turned all the way down: an app that asks the user to turn
+  the volume up does so. Boot with `--audio` for that.
+- **System sounds are still heard**: `AudioServicesPlaySystemSound` and `AudioServicesPlayAlertSound` (short sounds of
+  an app, keyboard clicks, alert tones) follow neither the volume nor the ringer switch in a simulator.
+- The volume lasts until the simulator shuts down; turning it up inside the simulator brings the sound back.
+- `mic` works on a silent simulator: the input is not touched.
 
 ## Capture: what the device plays and shows
 

@@ -8,6 +8,7 @@ import {sourceHash} from './drivers/apple/tools.ts';
 import {AppleCrashWatcher, keptReports, parseIps} from './drivers/apple/crashes.ts';
 import {fmtDevices, formatResult} from './format.ts';
 import {failureText} from './util/proc.ts';
+import {audioSettings, silenceArgs, volumeArgs} from './drivers/apple/sound.ts';
 import {defaultsArgs, simPrefs, writeSimPrefs} from './drivers/apple/simPrefs.ts';
 import {buildSnapshot, menuOutside, onlyClosedKeyboard, swipeArea} from './ui/snapshot.ts';
 import {AppleDriver, appProcess, contentSize, foldState, isAppleBundle, parseDisplays, parseSimulatorBoots, parseSimulators, pickSimulator, runtimeName, simKind, simulatorWindowApp, listFailure, transientInstallFailure} from './drivers/apple/driver.ts';
@@ -557,6 +558,68 @@ describe('apple driver', () => {
     fs.mkdirSync(path.join(dev, 'Applications', 'Simulator.app'), {recursive: true});
     expect(simulatorWindowApp(dev)).toBe(path.join(dev, 'Applications', 'Simulator.app'));
     fs.rmSync(xcode, {recursive: true, force: true});
+  });
+});
+
+describe.skipIf(process.platform !== 'darwin')('apple driver: sound', () => {
+  /**
+   * A shut-down simulator, left silent by an earlier boot. Its volume is written down at 60 as it boots, and SpringBoard
+   * says 60 again a moment after `bootstatus`, over whatever was set before; then it is as it is told, unless `deaf`.
+   */
+  const make = ({deaf = false, kind = 'phone'} = {}) => {
+    const set = fs.mkdtempSync(path.join(os.tmpdir(), 'pitbox-set-'));
+    const file = audioSettings(path.join(set, 'SIM-1', 'data'));
+    let state = 0;
+    const write = (volume: number) => fs.writeFileSync(file, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>sim_ringer_state</key><integer>1</integer><key>sim_volume</key><integer>${volume}</integer></dict></plist>\n`);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    write(0);
+    const told: string[] = [];
+    const d = Object.assign(new AppleDriver(), {
+      deviceSet: set,
+      silenceMs: deaf ? 900 : 20_000,
+      simulators: async () => [{udid: 'SIM-1', name: 'iPhone', os: 'iOS 27.2', kind, state: 'Shutdown', runtime: 'iOS-27-2'}],
+      simctl: async (args: string[]) => {
+        const out = {stdout: '', stderr: '', code: 0, timedOut: false, ms: 0};
+        if (args[0] === 'boot') write(60);
+        if (args[0] === 'bootstatus' && kind === 'phone') setTimeout(() => write((state = 60)), 500);
+        if (args.join(' ') === volumeArgs('SIM-1').join(' ')) return {...out, stdout: `com.apple.springboard.volumestate ${state}\n`};
+        if (args.join(' ') === silenceArgs('SIM-1').join(' ')) {
+          told.push(state ? 'after SpringBoard' : 'too early');
+          if (!deaf) write((state = 0));
+        }
+        return out;
+      },
+    });
+    return {d, told, done: () => fs.rmSync(set, {recursive: true, force: true})};
+  };
+
+  it('boots silent, told once SpringBoard has said its own volume, and with sound only when asked', async () => {
+    const quiet = make();
+    expect(await quiet.d.boot('iPhone', {headless: true})).not.toHaveProperty('sound');
+    expect(quiet.told).toEqual(['after SpringBoard']);
+    expect(await quiet.d.silent('SIM-1')).toBe(true);
+    quiet.done();
+    const loud = make();
+    expect(await loud.d.boot('iPhone', {headless: true, audio: true})).not.toHaveProperty('sound');
+    await new Promise(r => setTimeout(r, 600));
+    expect(loud.told).toEqual([]);
+    expect(await loud.d.silent('SIM-1')).toBe(false);
+    loud.done();
+  });
+
+  it('tells a TV, a watch and a headset at once: nothing in them says a volume', async () => {
+    const tv = make({kind: 'tv'});
+    expect(await tv.d.boot('iPhone', {headless: true})).not.toHaveProperty('sound');
+    expect(tv.told).toHaveLength(1);
+    expect(await tv.d.silent('SIM-1')).toBe(true);
+    tv.done();
+  });
+
+  it('says that a simulator plays aloud when it did not take the volume', async () => {
+    const deaf = make({deaf: true});
+    expect((await deaf.d.boot('iPhone', {headless: true})).sound).toMatch(/^on: iOS 27.2 did not take volume 0/);
+    expect(formatResult('boot', {platform: 'apple', udid: 'SIM-1', name: 'iPhone', ms: 1, sound: 'on: x'})).toContain('\nsound: on: x');
+    deaf.done();
   });
 });
 

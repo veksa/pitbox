@@ -303,6 +303,8 @@ export const configSchema = z.object({
        * (46mm)`) or a udid. Without it, any free watch simulator.
        */
       watch: z.string().optional(),
+      /** Boot simulators with sound (default off: volume 0, so apps play and nothing is heard); the microphone works either way. */
+      audio: z.boolean().optional(),
       /**
        * A Mac that serves its simulators (`pitbox serve-devices` there): `http://mac.example.test:7700`. The
        * token goes in PITBOX_REMOTE_TOKEN (or `token`, kept out of version control).

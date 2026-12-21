@@ -53,7 +53,7 @@ export const createDeviceHost = (token: string) => {
     simulators: async () => driver.simulators(),
     booted: async () => driver.booted(),
     resolve: async p => driver.resolve(s(p, 'selector')),
-    boot: async p => driver.boot(need(p, 'selector'), (p.opts as {headless?: boolean; wipe?: boolean}) ?? {}),
+    boot: async p => driver.boot(need(p, 'selector'), (p.opts as {headless?: boolean; audio?: boolean; wipe?: boolean}) ?? {}),
     shutdown: async p => {
       const udid = need(p, 'udid');
       await runners.get(udid)?.stop();

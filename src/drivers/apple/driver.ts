@@ -13,6 +13,7 @@ import {tailLines} from '../../util/text.ts';
 import {AppleError} from './error.ts';
 import {appQuiet, forgetProbes, probeLibrary, probeSocket, rememberProbe, type AppQuiet, type ProbePlatform} from './probe.ts';
 import {deviceError, isPhysical, PhysicalDevices, physicalUdid} from './physical.ts';
+import {audioSettings, silenceArgs, simVolume, volumeArgs, volumeSpoken} from './sound.ts';
 import {defaultsArgs, writeSimPrefs, type SimPref} from './simPrefs.ts';
 import {logShowLevel} from './unifiedLog.ts';
 import {keepsOverrides, notDisabled, simSlimList, slimSimulator, storeDir, unslimSimulator, watchLinkOff, type SimSlimOptions} from './slim.ts';
@@ -319,6 +320,9 @@ export class AppleDriver {
   /** Where CoreSimulator keeps the default device set; a test points it elsewhere. */
   deviceSet = path.join(os.homedir(), 'Library', 'Developer', 'CoreSimulator', 'Devices');
 
+  /** How long a simulator that has just booted may take to go silent: a loaded Mac starts SpringBoard slowly. */
+  silenceMs = 20_000;
+
   /** The simulators and, after them, the physical devices paired with this Mac (runtime `device`). */
   async simulators(): Promise<Simulator[]> {
     const [sims, devices] = await Promise.all([this.simulatorsOnly(), this.physical?.list() ?? []]);
@@ -385,9 +389,10 @@ export class AppleDriver {
 
   /**
    * Boots a simulator. `slim` (iPhone and iPad on iOS 18.5+, booted from shut down): `true` or the list's options
-   * slim it, `false` puts back what pitbox disabled; the answer's `slim` says what was done.
+   * slim it, `false` puts back what pitbox disabled; the answer's `slim` says what was done. It is silent unless
+   * `audio` is asked for; the answer's `sound` says when it could not be made so.
    */
-  async boot(selector: string, opts: {headless?: boolean; wipe?: boolean; timeoutMs?: number; slim?: boolean | SimSlimOptions; prefs?: SimPref[]} = {}): Promise<{udid: string; name: string; ms: number; already: boolean; note?: string; slim?: string}> {
+  async boot(selector: string, opts: {headless?: boolean; audio?: boolean; wipe?: boolean; timeoutMs?: number; slim?: boolean | SimSlimOptions; prefs?: SimPref[]} = {}): Promise<{udid: string; name: string; ms: number; already: boolean; note?: string; slim?: string; sound?: string}> {
     this.forgetList();
     const t0 = Date.now();
     const sims = await this.simulators();
@@ -424,6 +429,8 @@ export class AppleDriver {
     }
     // Preferences go into the data folder while it is shut down, so the first screen is already in that language.
     if (opts.prefs?.length) await writeSimPrefs(path.join(this.deviceSet, sim.udid, 'data'), opts.prefs).catch(() => undefined);
+    // What an earlier boot wrote down would read as this one's volume.
+    fs.rmSync(audioSettings(path.join(this.deviceSet, sim.udid, 'data')), {force: true});
     const r = await this.simctl(['boot', sim.udid], {timeoutMs: 120_000});
     if (r.code !== 0 && !/current state: Booted/i.test(r.stderr)) throw new AppleError(`boot failed: ${r.stderr.trim().split('\n').pop()}`);
     const timeoutMs = opts.timeoutMs ?? 240_000;
@@ -444,8 +451,33 @@ export class AppleDriver {
       const missed = notDisabled(printed.stdout, labels);
       slim = missed.length === labels.length ? `failed: launchd ignored the overrides (${sim.os})` : `${labels.length - missed.length} background services off${missed.length ? `; still on: ${missed.slice(0, 3).join(', ')}${missed.length > 3 ? ', …' : ''}` : ''}`;
     }
+    const loud = !opts.audio && !(await this.#silence(sim));
     const note = opts.headless ? undefined : await this.#showWindow(sim.udid);
-    return {udid: sim.udid, name: sim.name, ms: Date.now() - t0, already: false, ...(note ? {note} : {}), ...(slim ? {slim} : {})};
+    return {udid: sim.udid, name: sim.name, ms: Date.now() - t0, already: false, ...(note ? {note} : {}), ...(slim ? {slim} : {}), ...(loud ? {sound: `on: ${sim.os} did not take volume 0, so its apps play through the Mac`} : {})};
+  }
+
+  /**
+   * Turns a simulator that has just booted silent; false when it did not take it. On an iPhone or iPad SpringBoard says
+   * its own volume a second or two after `bootstatus` is done, over whatever was set before: told only once it has. A
+   * TV, a watch and a headset say none.
+   */
+  async #silence({udid, kind}: Simulator): Promise<boolean> {
+    const end = Date.now() + this.silenceMs;
+    let spoken = !['phone', 'tablet', 'foldable'].includes(kind);
+    while (Date.now() < end) {
+      spoken ||= volumeSpoken((await this.simctl(volumeArgs(udid), {timeoutMs: 15_000})).stdout);
+      if (spoken) {
+        await this.simctl(silenceArgs(udid), {timeoutMs: 15_000});
+        if (await this.silent(udid)) return true;
+      }
+      await new Promise(r => setTimeout(r, 300));
+    }
+    return false;
+  }
+
+  /** Whether a booted simulator plays nothing (volume 0). */
+  async silent(udid: string): Promise<boolean> {
+    return (await simVolume(path.join(this.deviceSet, udid, 'data'))) === 0;
   }
 
   /** Brings up Simulator.app on the device; the simulator itself runs without it. */

@@ -64,7 +64,7 @@ export class RemoteApple implements AppleDevices {
   simulators = () => this.call<Simulator[]>('simulators');
   booted = () => this.call<Simulator[]>('booted');
   resolve = (selector?: string) => this.call<string>('resolve', {selector});
-  boot = (selector: string, opts: {headless?: boolean; wipe?: boolean; timeoutMs?: number} = {}) => this.call<Awaited<ReturnType<AppleDriver['boot']>>>('boot', {selector, opts});
+  boot = (selector: string, opts: {headless?: boolean; audio?: boolean; wipe?: boolean; timeoutMs?: number} = {}) => this.call<Awaited<ReturnType<AppleDriver['boot']>>>('boot', {selector, opts});
   shutdown = (udid: string) => this.call<{ms: number; gone: boolean}>('shutdown', {udid});
   open = (udid: string, target: string, opts: {relaunch?: boolean; bundleId?: string; args?: string[]} = {}) => this.call<{totalMs?: number; pid?: number}>('open', {udid, target, opts});
   stop = async (udid: string, bundleId: string) => void (await this.call('stop', {udid, bundleId}));

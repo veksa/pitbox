@@ -52,8 +52,12 @@ class FakeApple {
   /** Simulators whose boot starts them and then waits (simctl bootstatus) until they are shut down. */
   slow = new Set<string>();
   #stuck = new Map<string, (e: Error) => void>();
-  boot = async (sel: string, opts: {prefs?: unknown} = {}) => {
+  /** Simulators booted without `audio`. */
+  quiet = new Set<string>();
+  silent = async (udid: string) => this.quiet.has(udid);
+  boot = async (sel: string, opts: {prefs?: unknown; audio?: boolean} = {}) => {
     const s = this.sims.find(x => x.udid === sel || x.name === sel)!;
+    if (s.state !== 'Booted') this.quiet[opts.audio ? 'delete' : 'add'](s.udid);
     if (opts.prefs) this.prefs.set(s.udid, opts.prefs);
     const already = s.state === 'Booted';
     s.state = 'Booted';
@@ -238,6 +242,26 @@ afterEach(() => {
 });
 
 describe('simulators', () => {
+  it('boots with sound only when asked, and refuses to pass its own silent simulator off as one with sound', async () => {
+    const apple = new FakeApple([{}]);
+    const a = await session('alice', {apple});
+    await a.methods.boot({avd: 'iPhone 17'});
+    expect(await apple.silent('U1')).toBe(true);
+    await expect(a.methods.boot({avd: 'iPhone 17', audio: true})).rejects.toThrow(/iPhone 17 \(U1\) runs without audio.*\nhint: give it back/);
+    expect(await a.methods.boot({avd: 'iPhone 17'})).toMatchObject({already: true});
+    await a.methods.release({});
+    expect(await a.methods.boot({avd: 'iPhone 17', audio: true})).toMatchObject({udid: 'U1', already: false});
+    expect(await apple.silent('U1')).toBe(false);
+    // Its own simulator with sound is answered as it is, asked with or without.
+    expect(await a.methods.boot({avd: 'iPhone 17', audio: true})).toMatchObject({already: true});
+    expect(await a.methods.boot({avd: 'iPhone 17'})).toMatchObject({already: true});
+    await a.methods.release({});
+    // The config's default.
+    const b = await session('bob', {apple}, {apple: {audio: true}});
+    await b.methods.boot({avd: 'iPhone 17'});
+    expect(await apple.silent('U1')).toBe(false);
+  });
+
   it('a new simulator for the second session is a clone of the warm template; the template is never handed out', async () => {
     const apple = new FakeApple([{}, {name: 'pitbox template · iPhone 17 · iOS 27.2'}]);
     recordTemplate({udid: 'U2', name: 'pitbox template · iPhone 17 · iOS 27.2', deviceType: 'iPhone-17', runtime: 'iOS-27-2', at: 1, ready: true});
