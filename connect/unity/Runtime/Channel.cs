@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -7,6 +8,7 @@ using System.Net.Sockets;
 using System.Threading;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 
 namespace Pitbox.Connect
@@ -186,7 +188,21 @@ namespace Pitbox.Connect
             return new Answer { id = question.id, app = app, device = device, screen = seen.screen, nodes = seen.nodes, paused = true, idle = true };
         }
 
-        void LateUpdate()
+        /// <summary>
+        /// Answers once a frame has been drawn, not before: uGUI lets no touch through to what was made on this frame until it is
+        /// painted, and a button made anew (a card that hears its numbers later) would be missing from the screen it stands on.
+        /// </summary>
+        IEnumerator Start()
+        {
+            var painted = new WaitForEndOfFrame();
+            while (true)
+            {
+                yield return painted;
+                if (OnDemandRendering.willCurrentFrameRender) Hear();
+            }
+        }
+
+        void Hear()
         {
             while (asked.TryDequeue(out var one))
             {
