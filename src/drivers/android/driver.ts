@@ -735,7 +735,8 @@ export class AndroidDriver {
     const lockedNow = lockInstance(avd);
     const earlierInstances = new Set([...seen.filter(d => d.avd === avd && d.instance).map(d => d.instance!), ...this.running().filter(e => e.avd === avd).map(e => e.instance), ...(lockedNow ? [lockedNow] : [])]);
     this.#runningSeen = undefined;
-    const pid = await launchHidden(emulator, args, ADB_CWD);
+    // The emulator does not look in XDG_CONFIG_HOME, where avdmanager may have put the AVD: it is told the folder.
+    const pid = await launchHidden(emulator, args, ADB_CWD, {...process.env, ANDROID_AVD_HOME: avdHome()});
     const starts = new Map<number, number | undefined>();
     if (pid) starts.set(pid, this.#start(pid));
     const timeoutMs = opts.timeoutMs ?? 240_000;

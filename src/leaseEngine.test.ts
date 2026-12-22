@@ -1905,6 +1905,20 @@ describe('android AVD files', () => {
     expect(avdHome()).toBe(path.join(home, 'me', '.android', 'avd'));
   });
 
+  it.skipIf(process.platform === 'win32')('starts the emulator with the AVD home it found, which the emulator does not look for in XDG_CONFIG_HOME', async () => {
+    vi.spyOn(os, 'homedir').mockReturnValue(path.join(home, 'me'));
+    const avds = path.join(home, 'config', '.android', 'avd');
+    fs.mkdirSync(path.join(avds, 'Phone.avd'), {recursive: true});
+    fs.writeFileSync(path.join(avds, 'Phone.ini'), `path=${path.join(avds, 'Phone.avd')}\n`);
+    process.env.XDG_CONFIG_HOME = path.join(home, 'config');
+    process.env.ANDROID_HOME = path.join(home, 'sdk');
+    const told = path.join(home, 'told');
+    fs.mkdirSync(path.join(home, 'sdk', 'emulator'), {recursive: true});
+    fs.writeFileSync(path.join(home, 'sdk', 'emulator', 'emulator'), `#!/bin/sh\nprintf '%s' "$ANDROID_AVD_HOME" > '${told}.part' && mv '${told}.part' '${told}'\n`, {mode: 0o755});
+    await new AndroidDriver('adb', {runningDirs: []}).launch('Phone', {}, []);
+    await vi.waitFor(() => expect(fs.readFileSync(told, 'utf8')).toBe(avds), 5000);
+  });
+
   it("draws a headless emulator on the computer's GPU, but on the CPU on Linux in CI or without a render node", () => {
     expect(headlessGpu('darwin', true)).toBe('host');
     expect(headlessGpu('linux', false, () => ['card0', 'renderD128'])).toBe('host');

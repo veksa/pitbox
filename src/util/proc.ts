@@ -229,11 +229,11 @@ public static class PitboxLaunch {
  * its own, and Windows Terminal ignores a request to hide it. Created with CREATE_NO_WINDOW instead, the program
  * owns a windowless console its children inherit; CREATE_BREAKAWAY_FROM_JOB keeps it alive when the daemon
  * exits. Where the job forbids breaking away, WMI starts it (a window shows, but it survives). Elsewhere it is a
- * plain detached spawn.
+ * plain detached spawn. `env` is the program's whole environment (WMI gives its own instead); the daemon's when omitted.
  */
-export const launchHidden = async (file: string, args: string[], cwd?: string): Promise<number | undefined> => {
+export const launchHidden = async (file: string, args: string[], cwd?: string, env: NodeJS.ProcessEnv = process.env): Promise<number | undefined> => {
   if (process.platform !== 'win32') {
-    const child = spawn(file, args, {detached: true, stdio: 'ignore', cwd});
+    const child = spawn(file, args, {detached: true, stdio: 'ignore', cwd, env});
     child.unref();
     return child.pid;
   }
@@ -251,7 +251,7 @@ if ($p -le 0) {
 }
 Write-Output $p`;
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {timeoutMs: 60_000});
+  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {env, timeoutMs: 60_000});
   const out = r.stdout.trim().split(/\r?\n/).pop() ?? '';
   const pid = Number(out);
   if (!Number.isInteger(pid) || pid <= 0) throw new Error(`could not start ${path.basename(file)}: ${out || r.stderr.trim().split('\n')[0]}`);
