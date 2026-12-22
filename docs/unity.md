@@ -19,7 +19,7 @@ It is compiled only into the Editor, a Development Build, or a build whose scrip
 (`BuildPlayerOptions.extraScriptingDefines`); in the Editor it starts nothing. A build for a store is neither: check for
 the assembly `Pitbox.Connect` in your release checks all the same.
 
-What it finds by itself, on every active uGUI canvas (UI Toolkit is not read):
+What it finds by itself, on every active uGUI canvas (UI Toolkit is not read: the app adds its elements, below):
 
 | Element | Line in a snapshot |
 |---|---|
@@ -48,6 +48,9 @@ Elements.Add(() => Board.Squares.Select(s => new Element { Id = s.Name, Label = 
 Elements.Describe<MySwitch>((control, element) => element.IsOn = control.IsOn);
 // The screen counts as settled only while this is false.
 Elements.BusyWhile(() => Board.IsAnimating);
+// A field pitbox does not find itself (UI Toolkit): `fill` and `type` write into it, `key enter` and `key back` let it go.
+Elements.Add(() => new[] { new Element { Id = "email", Text = field.value, Place = place, IsFocused = hasKeyboard, Limit = field.maxLength,
+    Write = words => field.value = words, Leave = isSent => field.Blur() } });
 // Whether a touch at a point gets to an object, past everything drawn over it.
 Elements.Reaches(point, boardTouches.gameObject);
 ```

@@ -93,6 +93,28 @@ namespace Pitbox.Connect.Tests
         }
 
         [Test]
+        public void AFieldOfTheAppIsTypedInto()
+        {
+            var (words, sent) = ("12", (bool?)null);
+            var place = new Rect(10, 10, 100, 20);
+            Elements.Add(() => new[]
+            {
+                new Element { Id = "name", Text = "", Place = new Rect(10, 100, 100, 20), Write = _ => Assert.Fail("another field") },
+                new Element { Id = "code", Text = words, Place = place, Limit = 4, IsFocused = true, Write = text => words = text, Leave = isSent => sent = isSent },
+            });
+
+            var field = Screenful.Read().Single(node => node.id == "code");
+            Assert.That((field.c, field.f, field.t), Is.EqualTo(("TextField", "ceF", "12")));
+
+            var filled = Channel.Write(new Channel.Question { text = "345", bounds = field.b });
+            Assert.That((filled.set, filled.limit, words), Is.EqualTo((true, 0, "345")), "fill puts other words in");
+            var typed = Channel.Write(new Channel.Question { text = "678", append = true });
+            Assert.That((typed.set, typed.limit, words), Is.EqualTo((true, 1, "3456")), "type goes on in the field that has the keyboard, and one of three went in");
+
+            Assert.That((Channel.Done(new Channel.Question { submit = true }).set, sent), Is.EqualTo((true, (bool?)true)));
+        }
+
+        [Test]
         public void ThePortIsTheOnePitboxCounts()
         {
             // the same numbers are in src/unity.test.ts

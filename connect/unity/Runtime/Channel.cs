@@ -22,7 +22,7 @@ namespace Pitbox.Connect
         const int FirstPort = 40000, Ports = 8000, Tries = 4, LinesKept = 300;
 
         [Serializable]
-        sealed class Question
+        internal sealed class Question
         {
             public int id, quiet, timeout;
             public string cmd, text;
@@ -32,7 +32,7 @@ namespace Pitbox.Connect
         }
 
         [Serializable]
-        sealed class Line
+        internal sealed class Line
         {
             public int n;
             public string l, m, stack;
@@ -41,7 +41,7 @@ namespace Pitbox.Connect
 
         /// <summary>An answer to any of the questions; what does not belong to one stays at its default.</summary>
         [Serializable]
-        sealed class Answer
+        internal sealed class Answer
         {
             public int id;
             public bool ok = true;
@@ -266,7 +266,7 @@ namespace Pitbox.Connect
         }
 
         /// <summary>The words go in as from a keyboard: past the rules of the field, with its events, and into the keyboard on the screen.</summary>
-        static Answer Write(Question question)
+        internal static Answer Write(Question question)
         {
             var (was, limit) = ("", 0);
             switch (Screenful.Field(question.bounds))
@@ -280,7 +280,11 @@ namespace Pitbox.Connect
                     field.text = was + question.text;
                     break;
                 default:
-                    return new Answer { id = question.id };
+                    if ((Screenful.FieldOfTheApp(question.bounds) ?? Screenful.FieldOfTheApp(null)) is not { } own) return new Answer { id = question.id };
+                    (was, limit) = (question.append ? own.Text ?? "" : "", own.Limit);
+                    var words = was + question.text;
+                    own.Write(limit > 0 && words.Length > limit ? words.Substring(0, limit) : words);
+                    break;
             }
 
             var isCut = limit > 0 && was.Length + question.text.Length > limit;
@@ -291,7 +295,7 @@ namespace Pitbox.Connect
         /// The keyboard goes away as the field that has it lets go: return (`submit`) sends the field's words as the key on
         /// the keyboard does, back only closes it. The system cannot do it: it sees no field in the surface.
         /// </summary>
-        static Answer Done(Question question)
+        internal static Answer Done(Question question)
         {
             switch (Screenful.Field(null))
             {
@@ -304,7 +308,9 @@ namespace Pitbox.Connect
                     field.DeactivateInputField();
                     break;
                 default:
-                    return new Answer { id = question.id };
+                    if (Screenful.FieldOfTheApp(null) is not { Leave: { } leave }) return new Answer { id = question.id };
+                    leave(question.submit);
+                    break;
             }
 
             return new Answer { id = question.id, set = true };

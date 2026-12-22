@@ -24,6 +24,18 @@ namespace Pitbox.Connect
 
         /// <summary>On or off, for what can be either; null for anything else.</summary>
         public bool? IsOn;
+
+        /// <summary>Set for a field that is typed into (UI Toolkit has fields pitbox does not find): puts these words into it instead of its own, with its events. <see cref="Text"/> is what stands in it.</summary>
+        public Action<string> Write;
+
+        /// <summary>The keyboard goes away from the field: with true as its return key would send it, with false only closed.</summary>
+        public Action<bool> Leave;
+
+        /// <summary>How many characters the field takes; 0 for any number.</summary>
+        public int Limit;
+
+        /// <summary>The field has the keyboard.</summary>
+        public bool IsFocused;
     }
 
     /// <summary>

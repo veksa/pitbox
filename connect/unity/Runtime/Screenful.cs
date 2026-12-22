@@ -74,6 +74,18 @@ namespace Pitbox.Connect
             return focused;
         }
 
+        /// <summary>The same among what the app adds; without bounds only the one that has the keyboard.</summary>
+        internal static Element FieldOfTheApp(int[] bounds)
+        {
+            foreach (var element in Elements.OfTheApp())
+            {
+                if (element.Write == null || element.IsDisabled) continue;
+                if (bounds is not { Length: 4 } ? element.IsFocused : element.Place.Contains(new Vector2((bounds[0] + bounds[2]) / 2f, Screen.height - (bounds[1] + bounds[3]) / 2f))) return element;
+            }
+
+            return null;
+        }
+
         /// <summary>What a canvas hands down to what is in it.</summary>
         struct Branch
         {
@@ -198,7 +210,8 @@ namespace Pitbox.Connect
         {
             var seen = Meet(screen, element.Place);
             if (seen.width < 1 || seen.height < 1) return;
-            var node = NodeOf(element, element.IsPressable ? "View" : "Text", element.IsPressable ? "c" : "");
+            var node = element.Write != null ? NodeOf(element, "TextField", "c" + Typing(element.IsFocused, false))
+                : NodeOf(element, element.IsPressable ? "View" : "Text", element.IsPressable ? "c" : "");
             (node.b, node.id, node.z) = (Bounds(element.Place), element.Id, element.IsPressable ? nodes.Count + 1 : 0);
             nodes.Add(node);
         }
