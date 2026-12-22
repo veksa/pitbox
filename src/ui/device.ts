@@ -13,7 +13,7 @@ import {compareFingerprints, type Fingerprint, type Region} from './visual.ts';
 import {awaitFocus} from './focus.ts';
 import {scrolledBy, SEEN_KEPT, sideOf} from './seen.ts';
 import {FRESH_MS, STEADY_READS, STEADY_SPAN_MS, standsStill, type Look} from './steady.ts';
-import {backButton, fieldOf, shellAlert, shellAlertOver, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
+import {backButton, fieldNow, fieldOf, shellAlert, shellAlertOver, overBar, buildSnapshot, marksFor, menuOutside, controlAt, diffSnapshots, keyboardTop, logBoxToast, matches, missHint, vendorNotice, onlyClosedKeyboard, outcomeStep, passwordOffer, permissionPrompt, inSystemAlert, dialogButton, resolveTarget, selectorFor, shellAlertButtonStays, outFromUnder, swipeArea, tapPoint, iosTapArea, inSight, type TapArea, type Bounds, type Snapshot, type SnapshotDiff, type Target, type UiNode, type UiWindow} from './snapshot.ts';
 
 /** A wait whose target never came (or never went) in its time: the one failure an optional step skips on. */
 export class WaitTimeout extends Error {}
@@ -28,6 +28,8 @@ type TextAnswer = {set: boolean; retyped?: boolean; /** The field took only this
 
 /** For a check that swallows a miss (a poll, a look again): the closest-nodes hint is for an error a person reads. */
 const QUIET = {hint: false} as const;
+/** How long a fill follows a field that keeps moving after the tap that gave it the focus. */
+const MOVED_MS = 1500;
 /** How long a press that only closed the keyboard waits for a late effect before it presses again. */
 const LATE_EFFECT_MS = 600;
 /**
@@ -1206,7 +1208,14 @@ export class DeviceUi {
     let r = await this.#call<TextAnswer>('text', args);
     // The tap brought up a fullscreen keyboard, which hides the field's window: with the keyboard gone the field
     // keeps its focus and takes the text.
-    const after = r.set ? undefined : await this.snapshot();
+    let after = r.set ? undefined : await this.snapshot();
+    // The field moved or grew as it took the focus, so nothing editable is at its old bounds: typed where it is now,
+    // under the keyboard its tap brought up. Closing that keyboard would take the focus from a field that folds back.
+    if (after && editable) {
+      const moved = await this.#typeMoved(steady, snap, target.node!, focus!.node.b, text, after);
+      if (moved.r) r = moved.r;
+      after = r.set ? undefined : moved.snap;
+    }
     if (after && editable && !after.windows.some(w => w.type === 'ime')) {
       // An editable field that took no focus and no keyboard up: the tap did not reach it (the system dropped the
       // touch). Tapped once more where the field is now, then typed into.
@@ -1292,6 +1301,26 @@ export class DeviceUi {
     const via = r.pasteVia === 'menu' ? ' from the edit menu' : r.pasteVia === 'shortcut' ? ' with ⌘V' : '';
     if (r.pasted) note = [note, `the keyboard did not type it all: pasted${via}`].filter(Boolean).join('; ');
     return {action: 'fill', target: target.ref, ...settled, ms: Date.now() - t0, trace: this.#trace, phases: this.phases, ...(await this.#end(t0, note))};
+  }
+
+  /**
+   * Types into a field that is no longer at `tried`, the bounds the runner found nothing editable at: once at each
+   * place it is seen at, as it may still be on its way there. Answers no text result when the field is not on the
+   * screen (a fullscreen keyboard hides its window) or stands where it was tried, and the last screen read.
+   */
+  async #typeMoved(selector: string, before: Snapshot, field: UiNode, tried: UiNode['b'], text: string, snap: Snapshot): Promise<{r?: TextAnswer; snap: Snapshot}> {
+    const end = Date.now() + MOVED_MS;
+    for (;;) {
+      const node = fieldNow(snap, selector, before, field);
+      if (!node || node.b.every((v, i) => v === tried[i])) return {snap};
+      // Moved, but neither focused nor under a keyboard: the tap did not reach it, and it is tapped again first.
+      if (!(node.f ?? '').includes('F') && !snap.windows.some(w => w.type === 'ime')) return {snap};
+      tried = node.b;
+      const r = await this.#call<TextAnswer>('text', {text, bounds: node.b});
+      if (r.set) return {r, snap};
+      snap = await this.snapshot();
+      if (Date.now() > end) return {snap};
+    }
   }
 
   type(text: string): Promise<ActResult> {

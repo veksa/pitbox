@@ -484,6 +484,26 @@ export const fieldOf = (snap: Snapshot, target: Target): Target => {
   return {node, index: j, ...centre(node.b), ...(snap.refOf.get(j) ? {ref: snap.refOf.get(j)} : {})};
 };
 
+/**
+ * The field a fill tapped in `before`, on a screen read after the tap: it can move or grow as it takes the focus, so
+ * its old bounds do not find it. The editable node `selector` names when that one holds the focus; else the one of
+ * the same kind and id that took the focus since (the selector can now name another: its label went, or a field
+ * before it did); else what the selector names. A field alike that held the focus before the tap proves nothing.
+ */
+export const fieldNow = (now: Snapshot, selector: string, before: Snapshot, field: UiNode): UiNode | undefined => {
+  let named: UiNode | undefined;
+  try {
+    named = resolveTarget(now, selector, {hint: false}).node;
+  } catch {
+    named = undefined;
+  }
+  if (named && !has(named, 'e')) named = undefined;
+  if (named && has(named, 'F')) return named;
+  const holds = (n: UiNode) => has(n, 'e') && has(n, 'F') && n.c === field.c && n.id === field.id;
+  if (before.nodes.some(n => n !== field && holds(n))) return named;
+  return now.nodes.find(n => holds(n) && now.windows[n.w]?.type !== 'ime') ?? named;
+};
+
 const STATE_WORDS = new Set(['on', 'off', 'checked', 'selected', 'focused', 'disabled', 'enabled']);
 const RELATIONS = ['in', 'below', 'above', 'left-of', 'right-of'] as const;
 type Relation = (typeof RELATIONS)[number];

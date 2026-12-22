@@ -122,7 +122,8 @@ lone `--` (`pitbox type -- --verbose`).
   app), and one that stays on screen after the press is pressed again and said, or the press fails; on iOS a
   fill or a type after a press types only once its field holds the keyboard focus (a tap moves it a moment after it
   returns, and keys typed before go to the field focused before); a field a fill's tap left without focus is tapped
-  once more, and the fill fails naming the field that holds the focus rather than typing there; a field that
+  once more, and the fill fails naming the field that holds the focus rather than typing there; a field that moves or
+  grows as it takes the focus is typed into where it is now, its keyboard left up; a field that
   dropped typed keys is typed again key by key, both said in the note — the field is told by its id (without one,
   by its label and placeholder), not by where it is, as a form scrolls it above the keyboard while it is typed into,
   and a retype whose field lost the focus taps it where it is now before giving up, while a field one look between two

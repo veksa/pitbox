@@ -3209,6 +3209,112 @@ describe('a secure fill the keyboard did not type', () => {
   });
 });
 
+describe('a fill of a field that moves as it takes the focus', () => {
+  type Screen = {windows: UiWindow[]; nodes: UiNode[]};
+  const app: UiWindow = {type: 'app', title: '', pkg: 'com.example.app'};
+  const ime: UiWindow = {type: 'ime', title: 'Keyboard', pkg: 'com.example.ime'};
+  const field = (b: UiNode['b'], more: Partial<UiNode> = {}): UiNode => ({p: -1, w: 0, c: 'EditText', b, id: 'prompt', f: 'cfe', ...more});
+
+  /** An Android runner: `text` with bounds goes to the editable node at exactly those, and `back` closes the keyboard, which takes the focus. */
+  const run = async (selector: string, rest: Screen, tapped: (look: number) => Screen) => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    const calls: string[] = [];
+    const typed: UiNode[] = [];
+    let open = false;
+    let looks = 0;
+    const screen = () => (open ? tapped(looks) : rest);
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (['key', 'tap', 'text'].includes(cmd)) calls.push(cmd);
+        if (cmd === 'tap') open = true;
+        if (cmd === 'key') open = false;
+        if (cmd === 'tree') {
+          if (open) looks++;
+          const s = screen();
+          return {windows: s.windows, nodes: s.nodes.map(n => ({...n, ...(typed.some(t => t.id === n.id && t.d === n.d) ? {t: 'Hello'} : {})}))};
+        }
+        if (cmd === 'info') return {width: 400, height: 900};
+        if (cmd === 'text') {
+          const at = screen().nodes.find(n => n.f?.includes('e') && (args.bounds ? String(n.b) === String(args.bounds) : n.f.includes('F')));
+          if (at) typed.push(at);
+          return {set: !!at};
+        }
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).fill(selector, 'Hello');
+    return {calls, typed, open};
+  };
+
+  it('types into it where it is now and leaves the keyboard and the focus as the tap left them', async () => {
+    const r = await run('id=prompt', {windows: [app], nodes: [field([50, 800, 350, 840])]}, () => ({windows: [app, ime], nodes: [field([10, 400, 390, 480], {f: 'cfeF'})]}));
+    expect(r.calls).toEqual(['tap', 'text', 'text']);
+    expect(r.open).toBe(true);
+    expect(r.typed).toHaveLength(1);
+  });
+
+  it('follows it while it is still on its way', async () => {
+    // Read at one place and gone from it by the time the text comes: the tries before the third look miss it.
+    const {DeviceUi} = await import('./ui/device.ts');
+    const calls: string[] = [];
+    let top = 800;
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (['key', 'tap', 'text'].includes(cmd)) calls.push(cmd);
+        if (cmd === 'tap') top = 700;
+        if (cmd === 'tree') return {windows: top < 800 ? [app, ime] : [app], nodes: [field([10, top, 390, top + 40], top < 800 ? {f: 'cfeF'} : {})]};
+        if (cmd === 'info') return {width: 400, height: 900};
+        if (cmd === 'text') {
+          if (top > 500) top -= 100;
+          return {set: String(args.bounds) === String([10, top, 390, top + 40])};
+        }
+        return {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    await new DeviceUi(runner as never).fill('id=prompt', '');
+    expect(calls).not.toContain('key');
+    expect(calls.filter(c => c === 'tap')).toHaveLength(1);
+  });
+
+  it('is not tapped again when no keyboard shows', async () => {
+    const r = await run('id=prompt', {windows: [app], nodes: [field([50, 800, 350, 840])]}, () => ({windows: [app], nodes: [field([10, 700, 390, 780], {f: 'cfeF'})]}));
+    expect(r.calls).toEqual(['tap', 'text', 'text']);
+  });
+
+  it('is tapped again where it is now when it moved without taking the focus', async () => {
+    const r = await run('id=prompt', {windows: [app], nodes: [field([50, 800, 350, 840])]}, () => ({windows: [app], nodes: [field([10, 700, 390, 780])]}));
+    expect(r.calls).toEqual(['tap', 'text', 'tap', 'text']);
+  });
+
+  it('is the one that took the focus when its label went or another of its id is gone from the screen', async () => {
+    const a = field([0, 100, 400, 150], {d: 'First'});
+    const b = field([0, 800, 400, 850], {d: 'Second'});
+    const c = field([0, 860, 400, 900], {d: 'Third'});
+    const r = await run('label=Second', {windows: [app], nodes: [a, b, c]}, () => ({windows: [app, ime], nodes: [{...b, b: [0, 300, 400, 350], f: 'cfeF'}, {...c, b: [0, 360, 400, 400]}]}));
+    expect(r.typed.map(n => n.d)).toEqual(['Second']);
+    expect(r.calls).not.toContain('key');
+    const unlabelled = await run('label=Second', {windows: [app], nodes: [b]}, () => ({windows: [app, ime], nodes: [field([0, 300, 400, 350], {f: 'cfeF'})]}));
+    expect(unlabelled.calls).toEqual(['tap', 'text', 'text']);
+  });
+
+  it('is never another field alike that held the focus before the tap', async () => {
+    const {fieldNow, buildSnapshot} = await import('./ui/snapshot.ts');
+    const held = field([0, 100, 400, 150], {d: 'First', f: 'cfeF'});
+    const target = field([0, 800, 400, 850], {d: 'Second'});
+    const before = buildSnapshot([app], [held, target]);
+    const now = buildSnapshot([app], [{...held, b: [0, 50, 400, 100]}, {...target, b: [0, 700, 400, 750]}]);
+    expect(fieldNow(now, 'label=Second', before, before.nodes[1]!)?.d).toBe('Second');
+    expect(fieldNow(now, 'label=Gone', before, before.nodes[1]!)).toBeUndefined();
+  });
+
+  it('is reached under a fullscreen keyboard by closing it, as before', async () => {
+    const r = await run('id=prompt', {windows: [app], nodes: [field([50, 300, 350, 340])]}, () => ({windows: [ime], nodes: []}));
+    expect(r.calls).toEqual(['tap', 'text', 'key', 'text']);
+  });
+});
+
 describe('a fill whose tap the field did not take', () => {
   it('taps the field once more and types, said in the note, instead of failing the fill', async () => {
     const {DeviceUi} = await import('./ui/device.ts');
