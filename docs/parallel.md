@@ -466,6 +466,11 @@ same app, and two sessions on JS-only branches build the same native code twice,
   preset outside the checkout, an ignored local file — go in `files` (`['~/presets/local.json', '.env.local',
   '$APP_PRESET']`, `$NAME` a variable of `env`): their content is in the fingerprint. A missing one counts as
   absent, its own fingerprint; a `$NAME` set to a path that does not exist fails the build before it starts.
+- **Changed while building.** A build is kept only when its inputs are the same after it as before: with one edited
+  meanwhile (or rewritten by the build, as `pod install` does to `Podfile.lock`) nobody knows which of the two the
+  artifact was made from. It is still installed, the answer names the files (`not kept: … changed while it built`), and
+  the next request builds again; a build that rewrites its inputs once is kept from the second time on. One that
+  rewrites them every time is never kept: leave that file out with a `!glob`.
 - **Kept, then dropped.** After a build, old builds of the app and platform go: past the five most recently used
   of each variant, unused for 30 days, or past `keep.mb` in all, least recently used first (`keep: {count, days,
   mb}`). Reusing a build counts as a use. One used in the last 15 minutes never goes — another session may be

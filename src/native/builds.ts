@@ -2,7 +2,8 @@
 // or an .app) is kept under ~/Library/Caches/pitbox/builds, shared by every checkout and worktree of the app and
 // every session on the machine. A fingerprint built before is installed from the cache in seconds; a missing one is
 // built by one process while the others wanting it wait for it (single flight), and native builds of any kind run
-// one at a time on the machine, as several at once only make each slower.
+// one at a time on the machine, as several at once only make each slower. A build whose inputs changed while it ran
+// is handed to the caller and not kept.
 //
 // For an app with a JS dev server (React Native and the like) the JS is not a native input: the debug build loads it
 // from the dev server, so a JS-only change reuses the build. The default inputs are then the platform's folder, the
@@ -122,7 +123,8 @@ export const listFiles = (root: string): string[] => {
   }
 };
 
-export type Fingerprint = {hash: string; files: number; ms: number; variant?: string};
+/** `inputs`: what each input file held, by its name. */
+export type Fingerprint = {hash: string; files: number; ms: number; variant?: string; inputs: Map<string, string>};
 
 const GLOB_CHARS = /[*?{]/;
 const nameMatcher = (patterns: string[]) => {
@@ -260,12 +262,15 @@ export const fingerprint = (root: string, spec: NativeBuildSpec, inputs: string[
   const env = withDefaults(given, parseEnv(spec.env).defaults);
   const res = inputs.filter(g => !g.startsWith('!')).map(globRe);
   const not = inputs.filter(g => g.startsWith('!')).map(g => globRe(g.slice(1)));
+  const output = path.posix.normalize(spec.output.replace(/\\/g, '/'));
   const files = listFiles(root)
     .filter(f => res.some(r => r.test(f)) && !not.some(r => r.test(f)))
+    .filter(f => f !== output && !f.startsWith(`${output}/`)) // git may see it, but a build does not depend on what it leaves
     .sort();
   const h = crypto.createHash('sha256');
   h.update(`${spec.command}\0${spec.output}\0${toolchain}\0`);
-  let n = 0;
+  const held = new Map<string, string>();
+  const hold = (name: string, body: Buffer) => held.set(name, crypto.createHash('sha256').update(body).digest('hex'));
   for (const f of files) {
     let body: Buffer;
     try {
@@ -275,7 +280,7 @@ export const fingerprint = (root: string, spec: NativeBuildSpec, inputs: string[
     }
     h.update(`${f}\0${body.length}\0`);
     h.update(body);
-    n++;
+    hold(f, body);
   }
   let variant: string | undefined;
   if (spec.env && parseEnv(spec.env).any) {
@@ -300,11 +305,15 @@ export const fingerprint = (root: string, spec: NativeBuildSpec, inputs: string[
       const body = fs.readFileSync(rel ? path.join(file, rel) : file);
       h.update(`${rel}\0${body.length}\0`);
       h.update(body);
-      n++;
+      hold(rel ? `${entry}/${rel}` : entry, body);
     }
   }
-  return {hash: h.digest('hex').slice(0, 16), files: n, ms: Date.now() - t0, ...(variant ? {variant} : {})};
+  return {hash: h.digest('hex').slice(0, 16), files: held.size, ms: Date.now() - t0, inputs: held, ...(variant ? {variant} : {})};
 };
+
+/** The input files added, removed or written between two fingerprints of one build. */
+const changedInputs = (before: Fingerprint, after: Fingerprint): string[] =>
+  [...new Set([...before.inputs.keys(), ...after.inputs.keys()])].filter(f => before.inputs.get(f) !== after.inputs.get(f)).sort();
 
 /** Where an app's builds for a platform are kept: by the app's id, so every checkout of it shares them. */
 export const buildsDir = (app: string, platform: NativePlatform, cacheRoot = path.join(os.homedir(), 'Library', 'Caches', 'pitbox', 'builds')) =>
@@ -404,7 +413,7 @@ export type BuildResult = {
   fingerprint: string;
   /** Taken from the cache: built before, here or by another checkout or session. */
   reused: boolean;
-  /** The cached artifact, to install. */
+  /** The artifact to install: the cached one, or the build's own output when it was not kept (`changed`). */
   artifact: string;
   ms: number;
   /** For a reused build: when it was built. For a new one: how long the build took. */
@@ -415,6 +424,8 @@ export type BuildResult = {
   inputs: number;
   /** The variant, a hash of the declared variables' values, when the build declares any. */
   variant?: string;
+  /** Inputs that changed while the build ran: it is not kept, and the next request builds again. */
+  changed?: string[];
   /** Old builds dropped after this one was built. */
   dropped?: number;
 };
@@ -471,39 +482,22 @@ export const ensureBuild = async (o: {root: string; app: string; platform: Nativ
           }
           const out = path.resolve(o.root, o.spec.output);
           if (!fs.existsSync(out)) throw new BuildError(`the build left no ${o.spec.output}`);
+          const done: Done = {builtAt: Date.now(), ms: buildMs, command: o.spec.command, artifact: name, ...variant};
+          const built = {platform: o.platform, fingerprint: fp.hash, reused: false, ms: Date.now() - t0, builtAt: done.builtAt, buildMs, inputs: fp.files, ...variant, ...(waitedMs > 1000 ? {waitedMs} : {})};
+          // An input written while the build ran may have been read before or after it was written: which state of the
+          // project the artifact is of is not known, so no fingerprint may answer with it.
+          const changed = changedInputs(fp, fingerprint(o.root, o.spec, o.inputs, o.toolchain, env));
+          if (changed.length) return {...built, artifact: out, changed};
           // Filled beside the slot and renamed into it: a slot is whole or absent.
           const tmp = `${slot}.tmp-${process.pid}`;
           fs.rmSync(tmp, {recursive: true, force: true});
           fs.mkdirSync(tmp, {recursive: true});
           copy(out, path.join(tmp, name));
-          const done: Done = {builtAt: Date.now(), ms: buildMs, command: o.spec.command, artifact: name, ...variant};
           fs.writeFileSync(path.join(tmp, DONE), JSON.stringify(done));
           fs.rmSync(slot, {recursive: true, force: true});
           fs.renameSync(tmp, slot);
-          // A build that rewrites its own inputs (`pod install` updating Podfile.lock, codegen into a tracked file)
-          // is kept under the fingerprint it leaves as well: the next request asks for that one.
-          const after = fingerprint(o.root, o.spec, o.inputs, o.toolchain, env).hash;
-          if (after !== fp.hash) {
-            // That slot is another fingerprint's: written only under its lock, and a build already there is kept. Its
-            // lock held (a build of it waits for this one's turn) means it is being filled: left to that build.
-            const again = path.join(dir, after);
-            await machineLock(
-              lockOf(after),
-              async () => {
-                if (readDone(again) && fs.existsSync(path.join(again, name))) return;
-                const tmp2 = `${again}.tmp-${process.pid}`;
-                fs.rmSync(tmp2, {recursive: true, force: true});
-                fs.mkdirSync(tmp2, {recursive: true});
-                copy(path.join(slot, name), path.join(tmp2, name));
-                fs.writeFileSync(path.join(tmp2, DONE), JSON.stringify(done));
-                fs.rmSync(again, {recursive: true, force: true});
-                fs.renameSync(tmp2, again);
-              },
-              2000,
-            ).catch(() => undefined);
-          }
           const dropped = gcBuilds(dir, fp.hash, o.spec.keep).length;
-          return {platform: o.platform, fingerprint: fp.hash, reused: false, artifact: path.join(slot, name), ms: Date.now() - t0, builtAt: done.builtAt, buildMs, inputs: fp.files, ...variant, ...(waitedMs > 1000 ? {waitedMs} : {}), ...(dropped ? {dropped} : {})};
+          return {...built, artifact: path.join(slot, name), ...(dropped ? {dropped} : {})};
         },
         timeoutMs + 60 * 60_000,
       );

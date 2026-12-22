@@ -633,7 +633,10 @@ export const formatResult = (method: string, r: unknown): string => {
       const inst = x.installed as {on: string; ms: number} | undefined;
       const variant = x.variant ? ` · variant ${x.variant}` : '';
       const dropped = x.dropped ? ` · dropped ${x.dropped} old build${x.dropped === 1 ? '' : 's'}` : '';
-      return `${what} · ${x.inputs} native inputs${variant}${waited}${dropped}${inst ? `\ninstalled on ${inst.on} in ${seconds(inst.ms)}` : `\n${x.artifact}`}`;
+      const files = (x.changed as string[] | undefined) ?? [];
+      const more = files.length > 3 ? ` and ${files.length - 3} more` : '';
+      const changed = files.length ? `\nnot kept: ${files.slice(0, 3).join(', ')}${more} changed while it built, so it may be of the old project or the new; build again for the project as it is now` : '';
+      return `${what} · ${x.inputs} native inputs${variant}${waited}${dropped}${changed}${inst ? `\ninstalled on ${inst.on} in ${seconds(inst.ms)}` : `\n${x.artifact}`}`;
     }
     case 'install':
       if (x.same) return `already installed on ${x.serial ?? x.udid}: the same build (${seconds(x.ms as number)} to check)`;

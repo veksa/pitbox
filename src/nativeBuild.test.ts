@@ -101,32 +101,28 @@ describe('native build cache', () => {
     expect(runs()).toBe(2);
   });
 
-  it('a build that rewrites its own inputs is reused under the fingerprint it leaves', async () => {
-    const rewrite = {command: `printf x >> '${counter()}'; printf '\\n# pods 1.17' >> package.json; mkdir -p out; cat android/Main.kt > out/app.apk`, output: 'out/app.apk'};
-    const run = () => ensureBuild({root, app: 'com.example.app', platform: 'android', spec: rewrite, inputs: jsAppInputs('android'), cacheRoot: cache});
-    expect((await run()).reused).toBe(false);
-    // The command appends again on a rebuild only; the next request finds the build under the rewritten inputs.
-    expect((await run()).reused).toBe(true);
-    expect(runs()).toBe(1);
+  it('a build whose input was edited while it ran is said and kept for neither state of the project', async () => {
+    // The build has read its source when the edit comes, as a long one has by its last steps.
+    const edited = () => ensureBuild({root, app: 'com.example.app', platform: 'android', spec: {command: `printf x >> '${counter()}'; mkdir -p out; cat android/Main.kt > out/app.apk; [ -f '${cache}/edited' ] || { touch '${cache}/edited'; printf 'fun main() = 2' > android/Main.kt; }`, output: 'out/app.apk'}, inputs: jsAppInputs('android'), cacheRoot: cache});
+    const first = await edited();
+    expect(first).toMatchObject({reused: false, changed: ['android/Main.kt']});
+    expect(fs.readFileSync(first.artifact, 'utf8')).toBe('fun main() = 1');
+    const second = await edited();
+    expect(second.reused).toBe(false);
+    expect(second.changed).toBeUndefined();
+    expect(fs.readFileSync(second.artifact, 'utf8')).toBe('fun main() = 2');
+    write('android/Main.kt', 'fun main() = 1');
+    expect((await edited()).reused).toBe(false);
+    expect(runs()).toBe(3);
   });
 
-  it("never replaces another session's build already cached under the fingerprint a build leaves", async () => {
-    // One command for both: it adds the line once, and the artifact says which session built it.
-    const tag = path.join(cache, 'tag');
-    const spec = {command: `grep -q pods package.json || printf '\n# pods 1.17' >> package.json; mkdir -p out; cat '${tag}' > out/app.apk`, output: 'out/app.apk'};
-    const build = () => ensureBuild({root, app: 'com.example.app', platform: 'android', spec, inputs: jsAppInputs('android'), cacheRoot: cache});
-    const original = fs.readFileSync(path.join(root, 'package.json'), 'utf8');
-    // Someone built the rewritten inputs already: that slot is theirs and may be in use.
-    write('package.json', `${original}\n# pods 1.17`);
-    fs.mkdirSync(cache, {recursive: true});
-    fs.writeFileSync(tag, 'theirs');
-    const theirs = await build();
-    write('package.json', original);
-    fs.writeFileSync(tag, 'mine');
-    const mine = await build();
-    expect(mine.reused).toBe(false);
-    expect(mine.fingerprint).not.toBe(theirs.fingerprint);
-    expect(fs.readFileSync(theirs.artifact, 'utf8')).toBe('theirs');
+  it('a build that rewrites its own inputs once is kept from the second time on', async () => {
+    const rewrite = {command: `printf x >> '${counter()}'; grep -q pods package.json || printf '\\n# pods 1.17' >> package.json; mkdir -p out; cat android/Main.kt > out/app.apk`, output: 'out/app.apk'};
+    const run = () => ensureBuild({root, app: 'com.example.app', platform: 'android', spec: rewrite, inputs: jsAppInputs('android'), cacheRoot: cache});
+    expect((await run()).changed).toEqual(['package.json']);
+    expect((await run()).reused).toBe(false);
+    expect((await run()).reused).toBe(true);
+    expect(runs()).toBe(2);
   });
 
   it('another checkout of the same app reuses the build', async () => {
