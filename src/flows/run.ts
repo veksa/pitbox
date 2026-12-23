@@ -1,6 +1,8 @@
 // Executes a flow against a host (the daemon's engine). Stops at the first failing step and reports it with
 // what is on screen, so the caller can act without taking another snapshot.
 
+import {loadavg} from 'node:os';
+
 import {WaitTimeout, type DeviceUi, type Spent, type Tally} from '../ui/device.ts';
 import {closest, matches, resolveTarget, type Snapshot} from '../ui/snapshot.ts';
 import {checkBudgets, parseBudget, type PerfData} from './budget.ts';
@@ -47,6 +49,8 @@ export type FlowHost = {
   perf: (reset: boolean, trace?: boolean) => Promise<{data: PerfData; text: string}>;
   /** JS errors the app reported since `since`: a passing flow still mentions them. */
   jsErrors?: (since: number) => Promise<{summary: string; lines: string[]}[]>;
+  /** Times the app stalled since `since` and was waited for: a run that got through it still says so. */
+  stalls?: (since: number) => {at: number; ms: number}[];
   /** Where the run says what it does, step by step (the daemon's log): a run that hangs shows the step it hangs on. */
   log?: (line: string) => void;
 };
@@ -260,6 +264,9 @@ const pressNote = (s: Step, r: {diff?: {changed: boolean}; note?: string} | unde
   const note = [quiet, r?.note].filter(Boolean).join(' — ');
   if (note) notes.push(`line ${s.line} (${s.text}): ${note}`);
 };
+
+/** What the app's stalls took of the run: a slow app is not to pass for a good one because it was waited for. */
+const stallNotes = (host: FlowHost, t0: number): string[] => (host.stalls?.(t0) ?? []).map(s => `! the app stalled for ${fmtSeconds(s.ms)}, ${fmtSeconds(s.at - t0)} into the run (load ${loadavg()[0]!.toFixed(0)} now)`);
 
 const runStep = async (host: FlowHost, s: Step, notes: string[], depth: number, cold: ColdStart = {}, values: Record<string, string> = {}): Promise<FlowTiming | void> => {
   const a = s.args;
@@ -726,6 +733,7 @@ const runSteps = async (host: FlowHost, source: string, params: Record<string, s
         // The device itself may be the problem: what it shows is reported only when it answers in time.
         await withinLimit(look(), FAILURE_LOOK_MS, 'the look at the screen').catch(() => undefined);
       }
+      if (depth === 0) notes.push(...stallNotes(host, t0));
       log?.(`run failed at line ${s.line} in ${fmtSeconds(Date.now() - t0)}`);
       return {ok: false, steps: done, ms: Date.now() - t0, failed, notes, timing: clock.timing()};
     }
@@ -749,6 +757,7 @@ const runSteps = async (host: FlowHost, source: string, params: Record<string, s
   if (depth === 0 && host.jsErrors) {
     for (const e of await withinLimit(host.jsErrors(t0), FAILURE_LOOK_MS, 'the JS errors').catch(() => [])) notes.push(`! JS error: ${e.summary}`, ...e.lines.slice(0, 3).map(l => `    ${l}`));
   }
+  if (depth === 0) notes.push(...stallNotes(host, t0));
   if (depth === 0) log?.(`run ok: ${done} step${done === 1 ? '' : 's'} in ${fmtSeconds(Date.now() - t0)}`);
   return {ok: true, steps: done, ms: Date.now() - t0, notes, timing: clock.timing()};
 };

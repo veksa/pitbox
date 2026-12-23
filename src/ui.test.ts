@@ -710,6 +710,14 @@ describe('flows', () => {
     expect(r.notes.slice(1)).toEqual(['! JS error: boom (fatal)', '    onPress  src/a.ts:3:4']);
   });
 
+  it('names the times the app stalled, in a passing flow and in a failed one', async () => {
+    const {host} = fakeHost([['Home']]);
+    host.stalls = since => [{at: since + 3000, ms: 4200}];
+    const said = expect.stringMatching(/^! the app stalled for 4\.2s, 3\.0s into the run \(load \d+ now\)$/);
+    expect((await runFlow(host, 'expect text=Home')).notes).toEqual([said]);
+    expect((await runFlow(host, 'expect text=Away')).notes).toEqual([said]);
+  });
+
   it('fails a flow whose app crashed while its window stayed on screen, at the step that crashed it', async () => {
     const {host} = fakeHost([['Home', 'Crash'], ['Home', 'Crash']]);
     const ui = (await host.ui()) as unknown as {press: (s: string) => Promise<void>; crashesSince: () => Promise<unknown[]>};

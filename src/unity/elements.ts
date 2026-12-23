@@ -179,6 +179,7 @@ export class UnityElements {
   /** The size of the screen in the runner's units, for an app window with no node of its own. */
   #screen?: {width: number; height: number};
   #errors: AppEvent[] = [];
+  #stalls: {at: number; ms: number}[] = [];
   #seen = 0;
 
   constructor(app: string, route: UnityRoute) {
@@ -258,7 +259,11 @@ export class UnityElements {
     try {
       const wait = this.#shows ? STALL_MS : ANSWER_MS;
       this.#shows = false;
-      const a = await this.#ask('tree', {}, wait);
+      const asked = Date.now();
+      const a = await this.#ask('tree', {}, wait).finally(() => {
+        const ms = Date.now() - asked;
+        if (wait === STALL_MS && ms > ANSWER_MS) this.#stalls = [...this.#stalls, {at: asked, ms}].slice(-200);
+      });
       this.#shows = true;
       const put = withElements(tree, surface, a.screen, a.nodes);
       this.#place = put.place;
@@ -282,6 +287,11 @@ export class UnityElements {
     const a = await this.#ask('log', {since});
     const off = Date.now() - a.now;
     return a.lines.map(l => ({...l, at: l.at + off}));
+  }
+
+  /** Since `since` (ms): how long the app kept its elements to itself, each time it was longer than an app may. */
+  stalls(since: number): {at: number; ms: number}[] {
+    return this.#stalls.filter(s => s.at >= since);
   }
 
   /** Exceptions nobody caught since `since` (ms): Unity logs them and goes on. */

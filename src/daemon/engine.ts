@@ -747,6 +747,7 @@ export class Engine {
     return {
       nested: () => this.#flowHost(undefined, variant, {at, any}, used, offline),
       jsErrors: since => this.#jsErrors(since, [...used].filter(d => !/^(web|mac):/.test(d))),
+      stalls: since => [...used].flatMap(d => this.#unity.get(d)?.stalls(since) ?? []),
       log: line => this.#log(line),
       perf: async (reset, trace) => {
         const data = await this.methods.perf({device: await at(), reset, trace});

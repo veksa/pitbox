@@ -158,7 +158,7 @@ describe('the elements of a Unity app', () => {
     const s = await start({tree: () => (stalled ? undefined! : {screen: [400, 800], nodes: [node({id: 'home'})]})});
     const look = async () => ((await s.elements.around('tree', undefined, async () => tree(), async () => ({}))) as ReturnType<typeof tree>).nodes;
     expect(await look()).toHaveLength(3);
-    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
     try {
       stalled = true;
       const first = look();
@@ -172,6 +172,7 @@ describe('the elements of a Unity app', () => {
     } finally {
       vi.useRealTimers();
     }
+    expect(s.elements.stalls(0).map(x => x.ms)).toEqual([10_000]);
     stalled = false;
     expect(await look()).toHaveLength(3);
   });
