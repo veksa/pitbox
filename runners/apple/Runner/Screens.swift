@@ -36,5 +36,22 @@ enum Screens {
       return on != 0
     }?.frame
   }
+
+  /// Where the app stands on its screen, and what one of its points measures there. iOS keeps an app that must stay
+  /// upright (`UIRequiresFullScreen`, portrait only) at the cover's size on the open phone: scaled to fit, in the
+  /// middle, with nothing beside it. XCUITest names its frames in the app's own points all the same, while a touch
+  /// counts in the screen's. Identity when they are the same, as in
+  /// any app that fills the screen; nil on a device with one screen.
+  static func letterbox(_ root: XCUIElementSnapshot) -> CGAffineTransform? {
+    guard several, let own = root.children.first(where: { $0.elementType == .window && !$0.frame.isEmpty }),
+      let on = (own as? NSObject).flatMap({ id($0) }), on != 0, let screen = XCUIScreen.screens.first(where: { id($0) == on }) else { return nil }
+    let frame = own.frame
+    // An image is the one thing that says how large the screen is as it is held, and it is asked anew each time: from iOS 27.3
+    // the lit screen keeps its id when the phone is closed, so nothing else tells an old answer from a new one.
+    let size = screen.screenshot().image.size
+    guard size.width > 10, frame.origin == .zero, abs(size.width - frame.width) > 2 || abs(size.height - frame.height) > 2 else { return .identity }
+    let scale = min(size.width / frame.width, size.height / frame.height)
+    return CGAffineTransform(translationX: (size.width - frame.width * scale) / 2, y: (size.height - frame.height * scale) / 2).scaledBy(x: scale, y: scale)
+  }
   #endif
 }

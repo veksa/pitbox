@@ -29,7 +29,8 @@ export type UiNode = {
   cut?: true;
 };
 
-export type UiWindow = {type: string; title: string; pkg: string};
+/** `b`: where the app stands on its screen, when the runner says it: a foldable iPhone's, which has two. */
+export type UiWindow = {type: string; title: string; pkg: string; b?: [number, number, number, number]};
 
 /** Packages of the platform's own apps: the permission controller, the package installer, the launcher. */
 const SYSTEM_APP = /^com\.(google\.)?android\.(permissioncontroller|packageinstaller|launcher|apps\.nexuslauncher)/;

@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 34
+let runnerVersion = 35
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -421,6 +421,18 @@ final class Commands {
       windows.append(["type": "ime", "title": "keyboard", "pkg": "com.apple.keyboard"])
       hasher.combine(b)
     }
+    #if os(iOS)
+    // The shell's windows below are the screen's own: only what the app drew is moved.
+    if let fit = Screens.letterbox(root) {
+      for i in nodes.indices where !fit.isIdentity {
+        guard let b = nodes[i]["b"] as? [Int], b.count == 4 else { continue }
+        nodes[i]["b"] = Self.box(CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1]).applying(fit))
+      }
+      // For an app the tree has no node of (it draws all of itself): where it stands. The hinge changes it between calls.
+      windows[0]["b"] = Self.box(screen.applying(fit))
+      hasher.combine(windows[0]["b"] as? [Int])
+    }
+    #endif
     // System alerts (permissions, notifications) live in the shell, not in the app.
     if id != Self.shellId {
       let alert = systemAlert()

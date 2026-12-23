@@ -83,6 +83,13 @@ describe('the elements of a Unity app', () => {
     expect(out.nodes).toEqual([{p: -1, w: 0, c: 'View', b: [0, 0, 400, 800]}, {p: 0, w: 0, c: 'Button', b: [0, 0, 200, 200], id: 'start', f: 'c', z: 1}]);
   });
 
+  it('go where a letterboxed window stands, not over all of the screen', async () => {
+    const empty = {windows: [{type: 'app', title: 'App', pkg: APP, b: [245, 0, 705, 668] as Box}], nodes: []};
+    const s = await start({tree: () => ({screen: [1380, 2004], nodes: [node({id: 'start', b: [0, 0, 690, 1002]})]})});
+    const out = (await s.elements.around('tree', undefined, async () => empty, async () => ({width: 950, height: 668}))) as ReturnType<typeof tree>;
+    expect(out.nodes.map(n => n.b)).toEqual([[245, 0, 705, 668], [245, 0, 475, 334]]);
+  });
+
   it('leaves the tree of another app, and of a system alert alone, as it is', async () => {
     const s = await start({tree: () => ({screen: [100, 200], nodes: [node({id: 'start'})]})});
     const other = {windows: [{type: 'app', title: 'Settings', pkg: 'com.example.settings'}], nodes: tree().nodes};
