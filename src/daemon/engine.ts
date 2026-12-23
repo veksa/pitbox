@@ -3599,21 +3599,21 @@ export class Engine {
       const named = ['grant', 'revoke', 'reset'].map(k => str(p, k)).find(Boolean);
       const sdk = named ? Number((await a.shell(serial, 'getprop ro.build.version.sdk').catch(() => '34')).trim()) || 34 : 34;
       const perm = (k: string) => (str(p, k) && pkg ? {pkg, permission: androidPermissions(req(p, k), sdk)} : undefined);
-      return {
-        serial,
-        applied: await a.settings(serial, {
-          fontScale: num(p, 'fontScale'),
-          dark: bool(p, 'dark'),
-          animations: bool(p, 'animations'),
-          reduceMotion: bool(p, 'reduceMotion'),
-          size: str(p, 'size'),
-          density: str(p, 'density'),
-          locale: str(p, 'locale') && pkg ? {pkg, locales: req(p, 'locale')} : undefined,
-          grant: perm('grant'),
-          revoke: perm('revoke'),
-          reset: perm('reset'),
-        }),
-      };
+      const applied = await a.settings(serial, {
+        fontScale: num(p, 'fontScale'),
+        dark: bool(p, 'dark'),
+        animations: bool(p, 'animations'),
+        reduceMotion: bool(p, 'reduceMotion'),
+        size: str(p, 'size'),
+        density: str(p, 'density'),
+        locale: str(p, 'locale') && pkg ? {pkg, locales: req(p, 'locale')} : undefined,
+        grant: perm('grant'),
+        revoke: perm('revoke'),
+        reset: perm('reset'),
+      });
+      // Another size or density: the next action measures the screen again, not the one before the change.
+      if (p.size !== undefined || p.density !== undefined) this.#uis.get(serial)?.screenChanged();
+      return {serial, applied};
     },
 
     network: async (p: Params) => {

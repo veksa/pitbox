@@ -12,6 +12,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {bundlerProbe, Engine} from './daemon/engine.ts';
 import {AndroidDriver, avdConfigKey, avdDir, avdLocked, avdStamp, avdTaken, bootArgs, cloneAvd, createAvdLike, deleteAvd, headlessGpu, insideFolder, killTree, launchedWith, lockPid, type AndroidDevice, type Launch} from './drivers/android/driver.ts';
 import {avdHome} from './drivers/android/sdk.ts';
+import {CrashWatcher} from './drivers/android/events.ts';
+import {AndroidRunner} from './drivers/android/runner.ts';
 import type {Simulator} from './drivers/apple/driver.ts';
 import {forgetTemplate, recordTemplate, templateOf} from './drivers/apple/templates.ts';
 import {avdTemplateOf, bootMode, recordAvdTemplate} from './drivers/android/templates.ts';
@@ -1209,6 +1211,30 @@ describe('a run on a session that holds several devices', () => {
     const r = (await e.methods.run({device: 'U1', steps: 'settings network=offline\nsettings network=online dark=true'})) as Run;
     expect(r.failed?.error).toBeUndefined();
     expect(calls).toEqual(['network offline', 'network online', 'settings dark']);
+  }, 30_000);
+
+  it('measures the screen anew after a change of its size or density, and not after any other setting', async () => {
+    const android = Object.assign(new FakeAndroid(), {settings: async () => ['done']});
+    const e = await session('dave', {android});
+    await e.methods.boot({avd: 'Test_Phone_Lease'});
+    let width = 720;
+    const crashes = vi.spyOn(CrashWatcher.prototype, 'start').mockImplementation(() => undefined);
+    const call = vi.spyOn(AndroidRunner.prototype, 'call').mockImplementation(async () => ({width, height: 1600}) as never);
+    try {
+      const ui = await e.ui('emulator-5554');
+      expect((await ui.size()).width).toBe(720);
+      width = 1080;
+      await e.methods.settings({device: 'emulator-5554', dark: 'true'});
+      expect((await ui.size()).width).toBe(720);
+      await e.methods.settings({device: 'emulator-5554', size: 'reset'});
+      expect((await ui.size()).width).toBe(1080);
+      width = 1440;
+      await e.methods.settings({device: 'emulator-5554', density: 'reset'});
+      expect((await ui.size()).width).toBe(1440);
+    } finally {
+      call.mockRestore();
+      crashes.mockRestore();
+    }
   }, 30_000);
 
   it('keeps the "several devices" error for a run that names no device', async () => {
