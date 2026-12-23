@@ -30,6 +30,8 @@ const KEY_BACK = 4;
 
 /** How long the app may take to answer: it does so between two frames. */
 const ANSWER_MS = 1500;
+/** How long an app that has shown its elements may stall (it loads something, the host is busy) before they count as not seen. */
+const STALL_MS = 10_000;
 const CONNECT_MS = 1000;
 /** After an app that does not answer, how long until it is asked again by what can do without it. */
 const SILENT_MS = 1000;
@@ -169,6 +171,8 @@ export class UnityElements {
   #leave?: () => Promise<void>;
   /** Until when an app that did not answer is left alone. */
   #silentUntil = 0;
+  /** The app answered its last tree: a silence now is a stall, waited out once. */
+  #shows = false;
   /** Set by a tree with the app in front, cleared by one without it. */
   #place?: Place;
   #surface: Box = [0, 0, 0, 0];
@@ -252,7 +256,10 @@ export class UnityElements {
     if (surface === undefined) return read;
     const at = tree.nodes[surface]!;
     try {
-      const a = await this.#ask('tree');
+      const wait = this.#shows ? STALL_MS : ANSWER_MS;
+      this.#shows = false;
+      const a = await this.#ask('tree', {}, wait);
+      this.#shows = true;
       const put = withElements(tree, surface, a.screen, a.nodes);
       this.#place = put.place;
       this.#surface = at.b;

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {configSchema} from './config/schema.ts';
 import {builtinRules} from './doctor/rules.ts';
 import {DeviceUi} from './ui/device.ts';
@@ -151,6 +151,29 @@ describe('the elements of a Unity app', () => {
     expect(out.nodes[1]!.d).toContain("pitbox's Unity package");
     expect(await s.elements.quiet(100, 100)).toBeUndefined();
     expect(s.left.length).toBeGreaterThan(0);
+  });
+
+  it('are waited for while an app that has shown them stalls, and once only', async () => {
+    let stalled = false;
+    const s = await start({tree: () => (stalled ? undefined! : {screen: [400, 800], nodes: [node({id: 'home'})]})});
+    const look = async () => ((await s.elements.around('tree', undefined, async () => tree(), async () => ({}))) as ReturnType<typeof tree>).nodes;
+    expect(await look()).toHaveLength(3);
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    try {
+      stalled = true;
+      const first = look();
+      await vi.waitFor(() => expect(s.asked.filter(q => q.cmd === 'tree')).toHaveLength(2));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await first)[1]!.d).toContain('no answer to tree in 10000 ms');
+      const second = look();
+      await vi.waitFor(() => expect(s.asked.filter(q => q.cmd === 'tree')).toHaveLength(3));
+      await vi.advanceTimersByTimeAsync(1500);
+      expect((await second)[1]!.d).toContain('no answer to tree in 1500 ms');
+    } finally {
+      vi.useRealTimers();
+    }
+    stalled = false;
+    expect(await look()).toHaveLength(3);
   });
 
   it('are read again from an app that was started again', async () => {

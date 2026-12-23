@@ -106,4 +106,5 @@ The surface's line says why: `a Unity app whose elements are not seen: … (pitb
 still starting, or it is a build without the package (no define, an old build from the cache). `doctor` (`unity`) says
 when the package is missing from the manifest or from where the manifest takes it, and when the Editor of the project
 or the CLI is missing. The port is counted from the app's id (and a simulator's udid): a second app with the same id on
-one simulator is not told apart.
+one simulator is not told apart. An app that has shown its elements and then stalls (it
+loads something, the computer is busy) is waited for, up to 10 seconds, before they count as not seen.
