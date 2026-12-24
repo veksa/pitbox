@@ -51,13 +51,15 @@ type Place = {x: number; y: number; sx: number; sy: number};
 
 const area = (b: Box) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 
+type Size = {width: number; height: number};
+
 /**
  * The node of the surface Unity draws into: the largest of the app's windows, the innermost of equal ones. The app may
  * have more than one: on Android its text input is an empty dialog right above the keyboard, listed first. An app whose
  * window has no node at all (XCUITest lists nothing of a view with no accessibility) gets one where the runner says the
  * window stands (a letterboxed app), or as large as the screen.
  */
-export const surfaceOf = (tree: Tree, app: string, screen: () => Promise<{width: number; height: number}>): Promise<{tree: Tree; surface?: number}> | {tree: Tree; surface?: number} => {
+export const surfaceOf = (tree: Tree, app: string, screen: () => Promise<Size>): Promise<{tree: Tree; surface?: number}> | {tree: Tree; surface?: number} => {
   const isMine = (w: UiWindow | undefined) => w?.pkg === app && w.type === 'app';
   const window = tree.windows.findIndex(isMine);
   if (window < 0) return {tree};
@@ -178,8 +180,8 @@ export class UnityElements {
   /** Set by a tree with the app in front, cleared by one without it. */
   #place?: Place;
   #surface: Box = [0, 0, 0, 0];
-  /** The size of the screen in the runner's units, for an app window with no node of its own. */
-  #screen?: {width: number; height: number};
+  /** The size of the screen in the runner's units, for an app window with no node of its own, and the size the app had by then. */
+  #screen?: Size & {of: string};
   #errors: AppEvent[] = [];
   #stalls: {at: number; ms: number}[] = [];
   #seen = 0;
@@ -230,11 +232,11 @@ export class UnityElements {
 
   /** The runner's command `cmd` with the app's part in it (`UiHooks.around`). */
   async around(cmd: string, args: Record<string, unknown> | undefined, next: () => Promise<Record<string, unknown>>, call: (cmd: string) => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
-    if (cmd === 'tree') return this.#tree((await next()) as Tree, async () => (this.#screen ??= (await call('info')) as {width: number; height: number}));
+    if (cmd === 'tree') return this.#tree((await next()) as Tree, async () => (await call('info')) as Size);
     if (cmd === 'focus' && this.#place) {
       // The system knows no field in there, at most the keyboard's own line of text above the keys.
       const surface: Tree = {windows: [{type: 'app', title: '', pkg: this.app}], nodes: [{p: -1, w: 0, c: 'View', b: this.#surface}]};
-      const fields = (await this.#tree(surface, async () => this.#screen!)).nodes.filter(n => n.f?.includes('e'));
+      const fields = (await this.#tree(surface)).nodes.filter(n => n.f?.includes('e'));
       if (fields.length) return {input: fields.find(n => n.f!.includes('F'))};
     }
     if (cmd === 'text' && this.#place) {
@@ -253,11 +255,12 @@ export class UnityElements {
     return next();
   }
 
-  async #tree(read: Tree, screen: () => Promise<{width: number; height: number}>): Promise<Tree> {
-    const {tree, surface} = await surfaceOf(read, this.app, screen);
+  async #tree(read: Tree, measure?: () => Promise<Size>): Promise<Tree> {
+    let measured: Size | undefined;
+    const screen = async () => (measured = this.#screen ?? (await measure!()));
+    let {tree, surface} = await surfaceOf(read, this.app, screen);
     this.#place = undefined;
     if (surface === undefined) return read;
-    const at = tree.nodes[surface]!;
     try {
       const wait = this.#shows ? STALL_MS : ANSWER_MS;
       this.#shows = false;
@@ -267,9 +270,19 @@ export class UnityElements {
         if (wait === STALL_MS && ms > ANSWER_MS) this.#stalls = [...this.#stalls, {at: asked, ms}].slice(-200);
       });
       this.#shows = true;
+      if (measured) {
+        const of = a.screen.join();
+        // The app has turned or changed its size since the screen was measured.
+        if (this.#screen && this.#screen.of !== of) {
+          this.#screen = undefined;
+          ({tree, surface} = await surfaceOf(read, this.app, screen) as {tree: Tree; surface: number});
+        }
+        // In the middle of a turn the two may still disagree: such a size is not kept.
+        if (measured.width > measured.height === a.screen[0] > a.screen[1]) this.#screen = {...measured, of};
+      }
       const put = withElements(tree, surface, a.screen, a.nodes);
       this.#place = put.place;
-      this.#surface = at.b;
+      this.#surface = tree.nodes[surface]!.b;
       return put.tree;
     } catch (e) {
       const d = `a Unity app whose elements are not seen: ${(e as Error).message} (pitbox's Unity package, port ${unityPort(this.app, this.#route.udid)}): still starting, or a build without the package, see docs/unity.md`;

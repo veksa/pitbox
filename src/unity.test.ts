@@ -83,6 +83,29 @@ describe('the elements of a Unity app', () => {
     expect(out.nodes).toEqual([{p: -1, w: 0, c: 'View', b: [0, 0, 400, 800]}, {p: 0, w: 0, c: 'Button', b: [0, 0, 200, 200], id: 'start', f: 'c', z: 1}]);
   });
 
+  it('are laid over the screen as it is after the app has turned, not as it was', async () => {
+    const empty = {windows: [{type: 'app', title: 'App', pkg: APP}], nodes: []};
+    let app: [number, number] = [800, 1600];
+    let screen = {width: 400, height: 800};
+    let measured = 0;
+    const s = await start({tree: () => ({screen: app, nodes: [node({id: 'start', b: [0, 0, 400, 400]})]})});
+    const surface = async () => {
+      const out = (await s.elements.around('tree', undefined, async () => empty, async () => (measured++, screen))) as ReturnType<typeof tree>;
+      return out.nodes.map(n => n.b);
+    };
+    expect(await surface()).toEqual([[0, 0, 400, 800], [0, 0, 200, 200]]);
+    await surface();
+    expect(measured).toBe(1);
+    // The app has turned already, the system tells the old size for one read more.
+    app = [1600, 800];
+    await surface();
+    screen = {width: 800, height: 400};
+    expect(await surface()).toEqual([[0, 0, 800, 400], [0, 0, 200, 200]]);
+    const after = measured;
+    expect(await surface()).toEqual([[0, 0, 800, 400], [0, 0, 200, 200]]);
+    expect(measured).toBe(after);
+  });
+
   it('go where a letterboxed window stands, not over all of the screen', async () => {
     const empty = {windows: [{type: 'app', title: 'App', pkg: APP, b: [245, 0, 705, 668] as Box}], nodes: []};
     const s = await start({tree: () => ({screen: [1380, 2004], nodes: [node({id: 'start', b: [0, 0, 690, 1002]})]})});
