@@ -1170,7 +1170,8 @@ describe('a target under an iOS permission request', () => {
 });
 
 describe('an app that turns the interface by itself', () => {
-  it('is pressed anywhere on the screen as it now is, and in the shape it had once it turns back', async () => {
+  // An iOS runner says the shape of the app's frame; on Android its content tells.
+  it.each(['ios', 'android'])('is pressed anywhere on the screen as it now is, and in the shape it had once it turns back (%s)', async platform => {
     const {DeviceUi} = await import('./ui/device.ts');
     // An app that allows landscape only, on a phone held upright: nobody called rotate, so nothing but the tree tells.
     let wide = false;
@@ -1184,7 +1185,10 @@ describe('an app that turns the interface by itself', () => {
         }
         if (cmd === 'tap') taps.push([args.x, args.y]);
         const b: [number, number, number, number] = wide ? [700, 300, 800, 340] : [100, 700, 200, 740];
-        return cmd === 'tree' ? {windows: [{type: 'app', title: '', pkg: 'com.example.app'}], nodes: [{p: -1, w: 0, c: 'Button', b, id: 'play', t: 'Play', f: 'c'}], wide} : {idle: true};
+        const content = {p: -1, w: 0, c: 'View', b: wide ? [0, 0, 844, 390] : [0, 0, 390, 844], id: 'content'};
+        const play = {p: -1, w: 0, c: 'Button', b, id: 'play', t: 'Play', f: 'c'};
+        const tree = {windows: [{type: 'app', title: '', pkg: 'com.example.app'}], nodes: [content, play]};
+        return cmd === 'tree' ? (platform === 'ios' ? {...tree, wide} : tree) : {idle: true};
       },
       stop: async () => undefined,
     };

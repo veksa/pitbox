@@ -233,6 +233,15 @@ const ALIKE_SWIPES = 8;
 const textFills = (snap: Snapshot, [, top, , bottom]: Bounds): boolean =>
   snap.nodes.some(n => !!n.t && n.b[1] <= top + 2 && n.b[3] >= bottom - 2);
 
+/**
+ * Whether the app is wider than tall by the frame of its content (`android.R.id.content`, in every activity): the Android
+ * runner's tree does not say it by itself. Undefined when there is none to go by.
+ */
+const wideApp = ({windows, nodes}: {windows: UiWindow[]; nodes: UiNode[]}): boolean | undefined => {
+  const content = nodes.find(n => windows[n.w]?.type === 'app' && n.id !== undefined && /(^|\/)content$/.test(n.id));
+  return content && content.b[2] - content.b[0] !== content.b[3] - content.b[1] ? content.b[2] - content.b[0] > content.b[3] - content.b[1] : undefined;
+};
+
 export class DeviceUi {
   readonly #runner: UiRunner;
   last?: Snapshot;
@@ -261,7 +270,7 @@ export class DeviceUi {
   /** The last reads of the screen, oldest first, with when each was sent and answered: what `#steady` looks back on. */
   #reads: {sent: number; answered: number; snap: Snapshot}[] = [];
   #size?: {width: number; height: number};
-  /** Whether the app's frame was wider than tall in the last tree, when the runner says it (iOS). */
+  /** Whether the app's frame was wider than tall in the last tree. */
   #wide?: boolean;
   /** When the content was last scrolled (a swipe, a scroll until, a press that scrolled its target in). */
   #scrolledAt = 0;
@@ -505,11 +514,12 @@ export class DeviceUi {
       let size = known;
       // An app that turned the interface by itself (it allows landscape only) left the size of the screen as it was before:
       // every point past it would count as off the screen.
-      if (tree.wide !== undefined && tree.wide !== (this.#wide ?? size.width > size.height)) {
+      const wide = tree.wide ?? (tree.size ? undefined : wideApp(tree));
+      if (wide !== undefined && wide !== (this.#wide ?? size.width > size.height)) {
         this.#size = undefined;
         size = await this.size();
       }
-      this.#wide = tree.wide;
+      this.#wide = wide;
       // A runner whose screen changes shape between calls (a Mac app's window) says its size with the tree.
       if (tree.size) this.#size = {width: tree.size[0], height: tree.size[1]};
       return buildSnapshot(tree.windows, tree.nodes, {system: opts.system, bounds: opts.bounds, height: tree.size?.[1] ?? size.height});
