@@ -52,16 +52,18 @@ type Place = {x: number; y: number; sx: number; sy: number};
 const area = (b: Box) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 
 /**
- * The node of the surface Unity draws into: the largest of the app's window, the innermost of equal ones. An app whose
+ * The node of the surface Unity draws into: the largest of the app's windows, the innermost of equal ones. The app may
+ * have more than one: on Android its text input is an empty dialog right above the keyboard, listed first. An app whose
  * window has no node at all (XCUITest lists nothing of a view with no accessibility) gets one where the runner says the
  * window stands (a letterboxed app), or as large as the screen.
  */
 export const surfaceOf = (tree: Tree, app: string, screen: () => Promise<{width: number; height: number}>): Promise<{tree: Tree; surface?: number}> | {tree: Tree; surface?: number} => {
-  const window = tree.windows.findIndex(w => w.pkg === app && w.type === 'app');
+  const isMine = (w: UiWindow | undefined) => w?.pkg === app && w.type === 'app';
+  const window = tree.windows.findIndex(isMine);
   if (window < 0) return {tree};
   let best: number | undefined;
   tree.nodes.forEach((n, i) => {
-    if (n.w === window && area(n.b) > 0 && (best === undefined || area(n.b) >= area(tree.nodes[best]!.b))) best = i;
+    if (isMine(tree.windows[n.w]) && area(n.b) > 0 && (best === undefined || area(n.b) >= area(tree.nodes[best]!.b))) best = i;
   });
   if (best !== undefined) return {tree, surface: best};
   const at = (b: Box) => ({tree: {...tree, nodes: [...tree.nodes, {p: -1, w: window, c: 'View', b}]}, surface: tree.nodes.length});

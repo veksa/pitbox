@@ -90,6 +90,18 @@ describe('the elements of a Unity app', () => {
     expect(out.nodes.map(n => n.b)).toEqual([[245, 0, 705, 668], [245, 0, 475, 334]]);
   });
 
+  it('stay on the game while its text input has a window of its own over the keyboard', async () => {
+    // Android: Unity keeps an empty dialog, a pixel high, right above the keyboard, and it is listed before the game.
+    const typing = {
+      windows: [{type: 'ime', title: 'Keyboard', pkg: 'com.example.keyboard'}, {type: 'app', title: 'App', pkg: APP}, {type: 'app', title: 'App', pkg: APP}],
+      nodes: [{p: -1, w: 0, c: 'View', b: [140, 0, 2400, 1000] as Box}, {p: -1, w: 1, c: 'View', b: [140, 390, 2400, 391] as Box}, {p: -1, w: 2, c: 'View', b: [0, 0, 2400, 1000] as Box}],
+    };
+    const {surface} = await surfaceOf(typing, APP, async () => ({width: 0, height: 0}));
+    expect(surface).toBe(2);
+    const {tree: out} = withElements(typing, surface!, [2400, 1000], [node({id: 'send', b: [900, 200, 1500, 300]})]);
+    expect(out.nodes[3]).toMatchObject({w: 2, b: [900, 200, 1500, 300], id: 'send'});
+  });
+
   it('leaves the tree of another app, and of a system alert alone, as it is', async () => {
     const s = await start({tree: () => ({screen: [100, 200], nodes: [node({id: 'start'})]})});
     const other = {windows: [{type: 'app', title: 'Settings', pkg: 'com.example.settings'}], nodes: tree().nodes};
