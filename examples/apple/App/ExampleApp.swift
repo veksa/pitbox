@@ -19,6 +19,10 @@ import UserNotifications
 @main
 struct ExampleApp: App {
   @State private var detail: String?
+  #if os(iOS)
+  @UIApplicationDelegateAdaptor(Held.self) private var held
+  @State private var side: String?
+  #endif
 
   init() {
     // Kept in UserDefaults: `clear-app` and `state restore` are seen in it on the next launch.
@@ -43,7 +47,7 @@ struct ExampleApp: App {
         } else {
           #if os(iOS)
           // A navigation stack, so `key back` has a screen to go back from.
-          NavigationStack { MainView() }
+          if let side { HeldView(side: side) } else { NavigationStack { MainView() } }
           #else
           MainView()
           #endif
@@ -52,6 +56,14 @@ struct ExampleApp: App {
       // pitboxexample://detail/<id> — the deep link target for `goto`.
       .onOpenURL { url in
         if url.host == "detail" { detail = url.lastPathComponent }
+        #if os(iOS)
+        // pitboxexample://hold/left|right|any — the interface held on that side whatever the phone does, as in a
+        // landscape-only app.
+        if url.host == "hold" {
+          side = url.lastPathComponent == "any" ? nil : url.lastPathComponent
+          Held.hold(side)
+        }
+        #endif
       }
     }
     #if os(visionOS)
@@ -77,6 +89,58 @@ struct ExampleApp: App {
 }
 
 #if os(iOS)
+/// The orientations the app allows: all, or the one side it is held on.
+final class Held: NSObject, UIApplicationDelegate {
+  private static var mask: UIInterfaceOrientationMask = .all
+
+  func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { Self.mask }
+
+  /// `left` and `right` are the interface's sides (`UIInterfaceOrientation`), each the opposite of the device's.
+  static func hold(_ side: String?) {
+    mask = side == "left" ? .landscapeLeft : side == "right" ? .landscapeRight : .all
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+      scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+      scene.requestGeometryUpdate(.iOS(interfaceOrientations: side == nil ? .portrait : mask))
+    }
+  }
+}
+
+/// A landscape screen with a button in each corner, none of which stands where a touch turned to a wrong side, or not
+/// turned at all, lands; rows to swipe, and a field.
+struct HeldView: View {
+  let side: String
+  @State private var pressed = "nothing pressed"
+  @State private var name = ""
+
+  private func corner(_ title: String) -> some View {
+    Button(title) { pressed = "\(title) pressed" }.accessibilityIdentifier("corner_\(title.split(separator: " ").joined(separator: "_"))")
+  }
+
+  var body: some View {
+    VStack {
+      HStack {
+        corner("top left")
+        Spacer()
+        Text("held \(side)").accessibilityIdentifier("held")
+        Text(pressed).accessibilityIdentifier("pressed")
+        TextField("Your name", text: $name).accessibilityIdentifier("held_name").frame(width: 120)
+        Spacer()
+        corner("top right")
+      }
+      ScrollView {
+        ForEach(1...40, id: \.self) { i in
+          Text("Row \(i)").frame(maxWidth: .infinity).accessibilityIdentifier("held_row_\(i)")
+        }
+      }.accessibilityIdentifier("held_list")
+      HStack {
+        corner("bottom left")
+        Spacer()
+        corner("bottom right")
+      }
+    }.padding()
+  }
+}
+
 /// The app's notification delegate: shows banners in front and keeps the last response it got.
 final class NotificationResponses: NSObject, UNUserNotificationCenterDelegate, ObservableObject {
   static let shared = NotificationResponses()

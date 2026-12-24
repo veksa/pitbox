@@ -43,20 +43,45 @@ enum Events {
   /// record is always made upright, its points turned by `upright`.
   private static let portrait = 1
 
-  /// A point of the app's screen, as the tree gives it on a turned device, where it lies on the upright screen. A turned
-  /// simulator's app reports its interface orientation as portrait, so a record made with it put such a point where
-  /// it would be upright and the touch missed: the point is turned here from the device's orientation instead, when
-  /// the app's frame turned with the device (an app that stays portrait keeps upright points).
-  private static func upright(_ p: CGPoint, in app: XCUIApplication, frame: CGRect?) -> CGPoint {
+  #if os(iOS)
+  /// Which way the interface lies on the screen (`UIInterfaceOrientation`'s numbers), for an app whose frame is `wide` or
+  /// not. The device's own orientation does not tell: an app that allows landscape only is drawn on its side on a phone
+  /// held upright, on whichever side it allows or was last on, and an app that does not turn stays as it was on a turned
+  /// one. The app's `interfaceOrientation` (XCUITest's own, not public API) tells at no cost, but a runner that has just
+  /// started can read portrait there until XCUITest has heard from the device: when it does not fit the frame, the
+  /// screen's image, which says how it is turned, decides (about 70 ms).
+  private static func side(of app: XCUIApplication, wide: Bool, on screen: XCUIScreen) -> Int {
+    let told = app.responds(to: NSSelectorFromString("interfaceOrientation")) ? (app.value(forKey: "interfaceOrientation") as? NSNumber)?.intValue ?? 0 : 0
+    let device = XCUIDevice.shared.orientation
+    let fits = wide ? told == landscapeRight || told == landscapeLeft : told == upsideDown || device != .portraitUpsideDown
+    if fits { return told }
+    let image = screen.screenshot().image
+    switch image.imageOrientation {
+    case .left: return landscapeRight
+    case .right: return landscapeLeft
+    case .down: return upsideDown
+    // An upright image of a tall screen: a wide window on it (an iPad's) is not turned.
+    case _ where !wide || image.size.width <= image.size.height: return portrait
+    // A wide image that names no turn: the device's own, or the side iOS puts such an app on by default.
+    default: return device == .landscapeRight ? landscapeLeft : landscapeRight
+    }
+  }
+
+  private static let (upsideDown, landscapeRight, landscapeLeft) = (2, 3, 4)
+  #endif
+
+  /// A point of the app's screen, as the tree gives it, where it lies on the upright screen: turned as the interface is
+  /// (`side`), when the app's frame is turned with it.
+  private static func upright(_ p: CGPoint, in app: XCUIApplication, frame: CGRect?, on screen: XCUIScreen) -> CGPoint {
     #if os(iOS)
     // The app's frame from its last tree when there is one: asking the app snapshots all of it, which fails on a
     // tree too deep for one snapshot.
     let f = frame ?? app.frame
     let wide = f.width > f.height
-    switch XCUIDevice.shared.orientation {
-    case .landscapeLeft where wide: return CGPoint(x: f.height - p.y, y: p.x)
-    case .landscapeRight where wide: return CGPoint(x: p.y, y: f.width - p.x)
-    case .portraitUpsideDown where !wide: return CGPoint(x: f.width - p.x, y: f.height - p.y)
+    switch side(of: app, wide: wide, on: screen) {
+    case landscapeRight where wide: return CGPoint(x: f.height - p.y, y: p.x)
+    case landscapeLeft where wide: return CGPoint(x: p.y, y: f.width - p.x)
+    case upsideDown where !wide: return CGPoint(x: f.width - p.x, y: f.height - p.y)
     default: return p
     }
     #else
@@ -65,32 +90,23 @@ enum Events {
   }
 
   /// `count` taps at a point of the app's screen (two: a double tap), each held `hold` seconds (a long press). False
-  /// when this XCUITest cannot synthesize them: the caller taps through `XCUICoordinate`. `display` names the screen of a
-  /// device with several; without it the touch goes to the main one.
-  static func tap(_ point: CGPoint, count: Int = 1, hold: TimeInterval = 0, in app: XCUIApplication, frame: CGRect? = nil, display: Int? = nil) -> Bool {
-    guard available, display == nil || alloc(recordClass!).responds(to: NSSelectorFromString("initWithName:displayID:interfaceOrientation:")) else { return false }
+  /// when this XCUITest cannot synthesize them: the caller taps through `XCUICoordinate`. `lit` names the screen of a
+  /// device with several; without it the touch goes to the main one. `turned` says the point is the upright screen's already.
+  static func tap(_ point: CGPoint, count: Int = 1, hold: TimeInterval = 0, in app: XCUIApplication, frame: CGRect? = nil, lit: (screen: XCUIScreen, display: Int)? = nil, turned: Bool = false) -> Bool {
+    guard available, lit == nil || alloc(recordClass!).responds(to: NSSelectorFromString("initWithName:displayID:interfaceOrientation:")) else { return false }
     typealias MakeOn = @convention(c) (NSObject, Selector, NSString, Int64, Int) -> NSObject
     typealias Make = @convention(c) (NSObject, Selector, NSString, Int) -> NSObject
     typealias Add = @convention(c) (NSObject, Selector, NSObject) -> Void
     typealias Synthesize = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
     // Synthesis costs about 200 ms plus the touch's length: a tap is down for one frame.
     let down = max(hold, 0.02)
-    var point = upright(point, in: app, frame: frame)
-    #if os(iOS)
-    // The inner screen of a foldable counts from its own upright, a quarter turn from the app on it. A device turned
-    // besides is left to `XCUICoordinate`.
-    if display != nil {
-      let turned = XCUIDevice.shared.orientation
-      guard !turned.isLandscape, turned != .portraitUpsideDown else { return false }
-      if let f = frame, f.width > f.height { point = CGPoint(x: point.y, y: f.width - point.x) }
-    }
-    #endif
+    let point = turned ? point : upright(point, in: app, frame: frame, on: lit?.screen ?? XCUIScreen.main)
     // A record each: of two touches in one record the app gets the first only, however far apart (as of XCUITest's own
     // `doubleTap`). The second comes about 260 ms after the first, inside UIKit's double-tap interval.
     for _ in 0..<count {
       let blank = alloc(recordClass!)
       let record: NSObject
-      if let display {
+      if let display = lit?.display {
         let (make, makeSel) = method(blank, "initWithName:displayID:interfaceOrientation:", as: MakeOn.self)
         record = make(blank, makeSel, "pitbox" as NSString, Int64(display), portrait)
       } else {

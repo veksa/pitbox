@@ -1,0 +1,36 @@
+# An app that allows one landscape side only, on a phone held upright, then turned every way: each touch lands where it
+# is drawn. A corner's button is far from where a point turned to a wrong side, or not turned, falls.
+open!
+wait id=title 30
+rotate 0
+goto hold side=right
+wait text="held right" 10
+press id=corner_top_left
+expect text="top left pressed"
+press id=corner_bottom_right
+expect text="bottom right pressed"
+longpress id=corner_top_right
+expect text="top right pressed"
+doubletap id=corner_bottom_left
+expect text="bottom left pressed"
+fill id=held_name "Ada"
+expect text="Ada"
+key enter
+scroll down until text="Row 30"
+expect id=held_row_30
+goto hold side=left
+wait text="held left" 10
+press id=corner_top_left
+expect text="top left pressed"
+press id=corner_bottom_right
+expect text="bottom right pressed"
+rotate 90
+press id=corner_top_right
+expect text="top right pressed"
+rotate 270
+press id=corner_bottom_left
+expect text="bottom left pressed"
+goto hold side=any
+rotate 0
+wait id=title 10
+expect text="portrait"

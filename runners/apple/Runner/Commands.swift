@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 36
+let runnerVersion = 37
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -184,7 +184,7 @@ final class Commands {
       let lit = Screens.window(of: target)
       // On a device with two screens a touch goes through the window, all but a double tap: of XCUITest's own the app
       // gets the first touch only, so its two touches are synthesized here, for the screen the app is on.
-      if let lit, cmd == "doubletap", Events.tap(point, count: 2, in: target, frame: lit.element.frame, display: lit.display) { return [:] }
+      if let lit, cmd == "doubletap", Events.tap(point, count: 2, in: target, frame: lit.element.frame, lit: (lit.screen, lit.display)) { return [:] }
       if lit == nil, Events.tap(point, count: cmd == "doubletap" ? 2 : 1, hold: hold, in: target, frame: lastFrame?.app == frontId ? lastFrame?.frame : nil) { return [:] }
       // XCUITest takes the app's own alert for an interruption of a touch aimed at the window: it presses Cancel first,
       // whatever the touch was for. Aimed at the alert, the touch arrives.
@@ -240,7 +240,7 @@ final class Commands {
       let shell = app(Self.shellId)
       // On a foldable a point resolved against the shell misses on the inner screen: the touch names the lit one. The
       // shell gives a banner there in the screen's own upright, standing on its side: such a point is not turned again.
-      if let lit = Screens.window(of: shell), Events.tap(CGPoint(x: hit.frame.midX, y: hit.frame.midY), in: shell, frame: hit.frame.height > hit.frame.width ? nil : lit.element.frame, display: lit.display) {
+      if let lit = Screens.window(of: shell), Events.tap(CGPoint(x: hit.frame.midX, y: hit.frame.midY), in: shell, frame: lit.element.frame, lit: (lit.screen, lit.display), turned: hit.frame.height > hit.frame.width) {
         return ["tapped": true, "label": hit.label]
       }
       shell.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: hit.frame.midX, dy: hit.frame.midY)).tap()

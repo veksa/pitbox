@@ -11,7 +11,7 @@ export default defineConfig({
     reset: {description: 'Zero the stand counter', run: `node -e "fetch('http://127.0.0.1:4100/reset').then(r => r.text()).then(console.log)"`},
     hits: {description: 'How many times the stand answered /hello', run: `node -e "fetch('http://127.0.0.1:4100/hits').then(r => r.text()).then(console.log)"`},
   },
-  routes: {detail: 'pitboxexample://detail/{id}'},
+  routes: {detail: 'pitboxexample://detail/{id}', hold: 'pitboxexample://hold/{side}'},
   // The rest of what a project can declare, so the end-to-end run checks it too.
   actors: {peer: {start: 'node ../stand/peer.mjs {name} {port}', health: 'http://127.0.0.1:{port}/health'}},
   mocks: {llm: {port: 4010, fixtures: '../stand/llm.json'}},

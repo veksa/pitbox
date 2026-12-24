@@ -496,6 +496,22 @@ describe('the apple runner before a touch', () => {
   });
 });
 
+describe('the apple runner on a turned interface', () => {
+  it('turns a touch by the side the interface is on, never by how the phone is held', () => {
+    // An app that allows landscape only is drawn on its side on a phone held upright, on either side: a point turned
+    // by the device's orientation landed on another control. A runner just started reads portrait from the app for a
+    // moment, so an answer that does not fit the frame is settled by the screen's image.
+    const swift = fs.readFileSync('runners/apple/Runner/Events.swift', 'utf8');
+    const side = swift.slice(swift.indexOf('private static func side('), swift.indexOf('private static func upright('));
+    const upright = swift.slice(swift.indexOf('private static func upright('), swift.indexOf('static func tap('));
+    expect(side.indexOf('"interfaceOrientation"')).toBeGreaterThan(0);
+    expect(side.indexOf('screenshot().image')).toBeGreaterThan(side.indexOf('"interfaceOrientation"'));
+    expect(side).toMatch(/case \.left: return landscapeRight\s+case \.right: return landscapeLeft\s+case \.down: return upsideDown/);
+    expect(upright).toMatch(/switch side\(of: app, wide: wide, on: screen\)/);
+    expect(upright).not.toMatch(/XCUIDevice/);
+  });
+});
+
 describe('the apple runner typing', () => {
   it('appends to what a field holds, not to its placeholder', () => {
     // An empty field reports its placeholder as its value: read raw, `type` into an empty field checked for
