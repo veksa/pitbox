@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 35
+let runnerVersion = 36
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -465,7 +465,12 @@ final class Commands {
       }
     }
     #endif
-    let value: [String: Any] = ["windows": windows, "nodes": nodes]
+    var value: [String: Any] = ["windows": windows, "nodes": nodes]
+    #if os(iOS)
+    // An app that turns the interface by itself (it allows landscape only) changes the screen's shape with no call of
+    // the host's: said with every tree, so the host measures the screen anew.
+    if !root.frame.isEmpty { value["wide"] = root.frame.width > root.frame.height }
+    #endif
     let signature = hasher.finalize()
     lastTree = (Date(), id, value, signature)
     return (value, signature)

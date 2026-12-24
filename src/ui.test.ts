@@ -1169,6 +1169,37 @@ describe('a target under an iOS permission request', () => {
   });
 });
 
+describe('an app that turns the interface by itself', () => {
+  it('is pressed anywhere on the screen as it now is, and in the shape it had once it turns back', async () => {
+    const {DeviceUi} = await import('./ui/device.ts');
+    // An app that allows landscape only, on a phone held upright: nobody called rotate, so nothing but the tree tells.
+    let wide = false;
+    let measured = 0;
+    const taps: unknown[] = [];
+    const runner = {
+      call: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === 'info') {
+          measured++;
+          return wide ? {width: 844, height: 390} : {width: 390, height: 844};
+        }
+        if (cmd === 'tap') taps.push([args.x, args.y]);
+        const b: [number, number, number, number] = wide ? [700, 300, 800, 340] : [100, 700, 200, 740];
+        return cmd === 'tree' ? {windows: [{type: 'app', title: '', pkg: 'com.example.app'}], nodes: [{p: -1, w: 0, c: 'Button', b, id: 'play', t: 'Play', f: 'c'}], wide} : {idle: true};
+      },
+      stop: async () => undefined,
+    };
+    const ui = new DeviceUi(runner as never);
+    await ui.press('id=play');
+    expect(measured).toBe(1);
+    wide = true;
+    await ui.press('id=play');
+    wide = false;
+    await ui.press('id=play');
+    expect(taps).toEqual([[150, 720], [750, 320], [150, 720]]);
+    expect(measured).toBe(3);
+  });
+});
+
 describe('a target in an app that never stops animating', () => {
   it('is told standing still by its own frame, not waited on for the whole time a moving one gets', async () => {
     const {DeviceUi} = await import('./ui/device.ts');

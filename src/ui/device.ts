@@ -261,6 +261,8 @@ export class DeviceUi {
   /** The last reads of the screen, oldest first, with when each was sent and answered: what `#steady` looks back on. */
   #reads: {sent: number; answered: number; snap: Snapshot}[] = [];
   #size?: {width: number; height: number};
+  /** Whether the app's frame was wider than tall in the last tree, when the runner says it (iOS). */
+  #wide?: boolean;
   /** When the content was last scrolled (a swipe, a scroll until, a press that scrolled its target in). */
   #scrolledAt = 0;
   /** The runner's platform (`ios`, `tvos`…), from its info; empty when it names none. */
@@ -499,7 +501,15 @@ export class DeviceUi {
     let sent = 0;
     const read = async () => {
       sent = Date.now();
-      const [tree, size] = await Promise.all([this.#call<{windows: UiWindow[]; nodes: UiNode[]; size?: [number, number]}>('tree'), this.size()]);
+      const [tree, known] = await Promise.all([this.#call<{windows: UiWindow[]; nodes: UiNode[]; size?: [number, number]; wide?: boolean}>('tree'), this.size()]);
+      let size = known;
+      // An app that turned the interface by itself (it allows landscape only) left the size of the screen as it was before:
+      // every point past it would count as off the screen.
+      if (tree.wide !== undefined && tree.wide !== (this.#wide ?? size.width > size.height)) {
+        this.#size = undefined;
+        size = await this.size();
+      }
+      this.#wide = tree.wide;
       // A runner whose screen changes shape between calls (a Mac app's window) says its size with the tree.
       if (tree.size) this.#size = {width: tree.size[0], height: tree.size[1]};
       return buildSnapshot(tree.windows, tree.nodes, {system: opts.system, bounds: opts.bounds, height: tree.size?.[1] ?? size.height});
