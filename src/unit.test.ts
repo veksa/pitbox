@@ -510,6 +510,13 @@ describe('the apple runner on a turned interface', () => {
     expect(upright).toMatch(/switch side\(of: app, wide: wide, on: screen\)/);
     expect(upright).not.toMatch(/XCUIDevice/);
   });
+
+  it('presses a banner where the shell names it, never turned once more', () => {
+    // The shell names a banner over a landscape app in the screen's own upright: its coordinate turned the point again,
+    // and the press was reported while the banner never got it.
+    const swift = fs.readFileSync('runners/apple/Runner/Commands.swift', 'utf8');
+    expect(swift).toMatch(/let turned = lit == nil \|\| hit\.frame\.height > hit\.frame\.width\s+if Events\.tap\([^\n]*turned: turned\)/);
+  });
 });
 
 describe('the apple runner typing', () => {

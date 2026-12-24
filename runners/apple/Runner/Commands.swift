@@ -4,7 +4,7 @@
 import XCTest
 
 /// Must match RUNNER_VERSION in src/drivers/apple/runner.ts.
-let runnerVersion = 37
+let runnerVersion = 38
 
 final class Commands {
   private var apps: [String: XCUIApplication] = [:]
@@ -238,9 +238,12 @@ final class Commands {
       let text = req["text"] as? String ?? ""
       guard let hit = banners.first(where: { text.isEmpty || $0.label.contains(text) }) else { return ["tapped": false] }
       let shell = app(Self.shellId)
-      // On a foldable a point resolved against the shell misses on the inner screen: the touch names the lit one. The
-      // shell gives a banner there in the screen's own upright, standing on its side: such a point is not turned again.
-      if let lit = Screens.window(of: shell), Events.tap(CGPoint(x: hit.frame.midX, y: hit.frame.midY), in: shell, frame: lit.element.frame, lit: (lit.screen, lit.display), turned: hit.frame.height > hit.frame.width) {
+      // The shell gives a banner in the screen's own upright however the interface lies (standing on end over a landscape
+      // app), and its coordinate would turn that point once more: it is touched as it is. On a foldable the touch names
+      // the lit screen, and a banner that lies wide there is in the interface's own points.
+      let lit = Screens.window(of: shell)
+      let turned = lit == nil || hit.frame.height > hit.frame.width
+      if Events.tap(CGPoint(x: hit.frame.midX, y: hit.frame.midY), in: shell, frame: lit?.element.frame, lit: lit.map { ($0.screen, $0.display) }, turned: turned) {
         return ["tapped": true, "label": hit.label]
       }
       shell.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: hit.frame.midX, dy: hit.frame.midY)).tap()
