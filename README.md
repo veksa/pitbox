@@ -7,6 +7,11 @@
 
 Run, drive and debug apps on emulators, simulators and devices from one MCP server — fast and token-lean.
 
+![A terminal beside an iPhone simulator: pitbox reads the screen as short lines, presses a button, fills a field, then runs a six-step flow and answers with one verdict](.github/demo.gif)
+
+<sub>The Apple example on a simulator: real commands and their answers, played at 1.5×. An agent makes the same calls through
+MCP.</sub>
+
 pitbox gives a coding agent (and you) one tool for the whole local loop: the stand your app talks to, the
 devices it runs on, and the checks that tell you what is broken. It works with any framework; React Native gets
 extra reach inside the app.
@@ -156,7 +161,7 @@ export default defineConfig({
 | [Using pitbox from an agent](docs/agents.md) | how an agent gets the most out of the tools |
 | [Working in parallel](docs/parallel.md) | device leases: several sessions on one machine, each on its own device |
 | [Benchmarks](bench/README.md) | what pitbox measures and how |
-| [Examples](examples) | sample Android, Apple and React Native apps with their flows |
+| [Examples](examples) | sample Android, Apple, Mac and React Native apps with their flows |
 
 ## Contributing
 
