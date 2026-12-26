@@ -27,6 +27,8 @@ says what it heard, plays a tone, holds audio focus, shows the microphone and ca
 | `fold` | foldable | the app follows the hinge from the outer screen to the inner one |
 | `mouse` | foldable, tablet, desktop, XR | hover, a context menu on a right click, the wheel |
 | `window` | foldable, tablet, desktop | a freeform window, resized, fullscreen again |
+| `errors` | phone | a field's error and a toast, which the accessibility tree does not list as nodes |
+| `webview` | phone | a page in a WebView pressed and filled by its test ids |
 | `media` | phone (booted with `--audio`) | a tone into the microphone once the app records, the app's sound captured and checked, a phone call taking audio focus and giving it back |
 | `crash` | phone | fails on purpose: the crash comes back with the step and the stack |
 | `sign-in` | phone | what `as <user>` runs: the user's name typed and greeted |

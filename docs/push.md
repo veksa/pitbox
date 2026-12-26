@@ -158,13 +158,16 @@ pitbox push file=pushes/shipped.json                      # both platforms: conv
 
 ### In a flow
 
-A flow has no `push` step; a tool runs the command, or the gateway takes a push from the backend the flow
-drives:
+The `push` step sends, opens and clears notifications (`push send|tap|clear|grant`, [flows](flows.md#app-and-navigation)):
 
 ```text
-tool notify title=Hi body=There link=myapp://item/1
-wait text=Hi
+key home
+push send title="New message" body="Hi" data='{"chat":"c1"}'
+push tap "New message"
+wait id=chat
 ```
+
+A push the backend sends goes through the gateway: a project tool, or the app itself, makes the server send it.
 
 ## The push gateway
 

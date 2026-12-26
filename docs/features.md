@@ -61,7 +61,8 @@ lone `--` (`pitbox type -- --verbose`).
 - **What only some devices have** — fold and unfold a foldable (`posture`), rotate, run the app in a freeform
   window and resize it, a mouse (right click, hover, wheel) and keyboard shortcuts for tablets and desktops; a
   watch's crown, buttons, tiles, watch face and ambient state; an XR headset's view (turn, move, recenter) and
-  panel controls; speech into an emulator's microphone from a WAV (`mic`, on an emulator booted with `--audio`; emulators and simulators are silent without it);
+  panel controls; speech into a microphone from a WAV (`mic`: an emulator booted with `--audio`, or an iOS simulator through a
+  loopback driver on the Mac; emulators and simulators are silent without `--audio`);
   the temple touchpad of AI glasses; a simulated GPS position or a route travelled at a speed (`location`, on emulators,
   Android phones, simulators and web apps); a car's day-night mode, driving restrictions and rotary
   controller; TV remote and media keys; the app's home-screen widgets added, removed and listed on phones and
@@ -87,7 +88,7 @@ lone `--` (`pitbox type -- --verbose`).
   buttons, texts, fields, lists and the named places of a 3D scene (`press id=e4`) as lines like any other app's, says
   when the screen stands still, and serves the player's log; `pitbox build` runs the Editor's command line and caches
   the app by fingerprint ([Unity apps](unity.md)).
-- **Screenshots with the refs drawn on** (`shot --marks`, MCP `check screenshot marks=true`): each node of the
+- **Screenshots with the refs drawn on** (`shot --marks`, MCP `inspect what=screenshot marks=true`): each node of the
   snapshot framed and labelled `e3` for `@e3`, drawn on the device by every runner, for matching what is seen to
   what can be pressed.
 - **Actions that wait for the UI to settle** and answer with what changed: quiet for 120 ms, then followed until
@@ -164,8 +165,8 @@ lone `--` (`pitbox type -- --verbose`).
 
 ## Media
 
-- **Sound in and out** — files, tones, noise and silence played into an Android emulator's microphone once the app
-  records (noise mixed in at an SNR, stopped mid-sound, in the background); what the app plays captured to a WAV
+- **Sound in and out** — files, tones, noise and silence played into the microphone of an Android emulator or an iOS simulator
+  (there through a loopback driver on the Mac) once the app records (noise mixed in at an SNR, stopped mid-sound, in the background); what the app plays on an emulator captured to a WAV
   and checked: is there sound, how long, how loud, which frequency, and what it says through your own transcriber.
 - **Screen recordings around a flow** — `capture start` / `capture stop` on emulators, simulators, phones and iPhones (as screenshots), with
   the emulator's sound, fps and size; frames taken out to look at.

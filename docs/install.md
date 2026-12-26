@@ -33,7 +33,7 @@ pitbox versions — or when it is newer, it is kept as it is and the agent hears
 [agents.md](agents.md).
 
 `["pitbox", "mcp", "--slim"]` lists each tool with one line of what it does and its parameters by name and type
-only: about 15 KB of schema in every session instead of 26 KB. The agent reads a tool's full text, with what each
+only: about 15 KB of schema in every session instead of 27 KB. The agent reads a tool's full text, with what each
 parameter takes, when it needs it: `docs tool=<name>`.
 
 The daemon runs until the stand goes down. `pitbox down` (`stand action=down`) with no services named stops the
@@ -75,10 +75,13 @@ Debug configuration only:
 pod 'PitboxConnect', :path => '../node_modules/@veksa/pitbox', :configurations => ['Debug']
 ```
 
+In the two snippets below `<version>` is the version of `@veksa/pitbox` in the project's `package.json`: the connect
+libraries are released from the same tag.
+
 **Swift** (SwiftPM, product `PitboxConnect`):
 
 ```swift
-.package(url: "https://github.com/veksa/pitbox.git", from: "0.1.0")
+.package(url: "https://github.com/veksa/pitbox.git", from: "<version>")
 ```
 
 ```swift
@@ -90,5 +93,5 @@ PitboxConnect.handle(url)         // in the app's URL handler, for the connect l
 
 ```kotlin
 repositories { maven("https://jitpack.io") }
-dependencies { debugImplementation("com.github.veksa:pitbox:0.1.0") }
+dependencies { debugImplementation("com.github.veksa:pitbox:<version>") }
 ```

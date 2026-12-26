@@ -257,8 +257,8 @@ median of three boots after the first (stock and slim from the same freshly wipe
 | Boot to `sys.boot_completed` | 15.0 s | 12.9 s |
 | Settings cold start (`am start -W`, median of 5) | 207 ms | 117 ms |
 | App processes running | 46 | 28 |
-| Guest swap in use | 583 MB | 227 MB |
-| Emulator CPU while idle | 0.15 cores | 0.11 cores |
+| Guest swap in use | 583 MB | 200 MB |
+| Emulator CPU while idle | 0.15 cores | 0.08 cores |
 | Emulator footprint on the Mac | 2.7 GB | 2.9 GB |
 
 The footprint does not drop: what the apps no longer take, the GPU's buffers take. The gain is speed (boot,
@@ -283,7 +283,7 @@ Each slim boot also turns off work that starts on its own in the middle of a run
 Wi-Fi and Bluetooth scanning are already off in the emulator images. A cold boot (the default) runs `-no-snapshot`:
 `-no-snapshot-load` only skipped loading the quickboot snapshot, and the emulator still wrote the guest's RAM to
 disk on every exit (2.6 GB for a 2 GB guest) — no snapshot is written now, and a release takes 2.1 s instead of
-3.1–3.8 s. `coldBoot: false` keeps the quickboot snapshot, loaded and saved.
+3.1–3.8 s.
 
 **iOS simulators** (`apple.slim`; iPhone and iPad on iOS 18.5 and later). launchd_sim reads its disable
 overrides from a file on the Mac when the simulator starts
@@ -301,8 +301,6 @@ pitbox reads the state back from launchd (`launchctl print-disabled system`) and
 Measured on the same Mac, an iPhone 17 simulator on iOS 27.2, headless; the median of three boots after the first,
 60 s after the boot, summed over every process under the simulator's `launchd_sim`:
 
-| | Stock | Slim |
-|---|---|---|
 | | Stock | Slim | Slim, `disable: ['widgets']` |
 |---|---|---|---|
 | Processes | 207 | 122 | 111 |

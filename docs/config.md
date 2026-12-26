@@ -70,6 +70,7 @@ services: {
 | `dependsOn` | services that start first (and stop after). When a service fails, `up` skips only the services that depend on it; the rest still start |
 | `startTimeout` | seconds to wait for the probe (default 120) |
 | `autostart` | started by a bare `up` (default true) |
+| `description` | a note for people who read the config; pitbox does not show it |
 
 Logs go to `.pitbox/logs/<name>.log` (`pitbox logs <name> -n 40 --grep error`).
 
@@ -304,6 +305,7 @@ actors: {
 | `cwd`, `env` | as for services |
 | `health` | probe with `{port}`; default `tcp:{port}` |
 | `call` | where `actor call` sends its JSON body: `{method, path}`, default `POST /` |
+| `description` | a note for people who read the config; pitbox does not show it |
 
 ## tools
 
@@ -353,6 +355,7 @@ by `booted`, an `adb` without `-s` or a Gradle install task without `ANDROID_SER
 | Field | Meaning |
 |---|---|
 | `transcribe` | a command that prints what a WAV says, `{file}` replaced by its path (16 kHz mono): `capture stop transcribe` and `expect said "…"` use it. pitbox brings no speech recognizer ([media.md](media.md)) |
+| `loopback` | the Mac's loopback audio device that carries `mic` sounds into an iOS simulator, default `BlackHole 2ch` ([media.md](media.md#ios-microphone)) |
 
 ## mocks
 
@@ -417,7 +420,8 @@ matrix: {devices: ['Pixel_8', 'Pixel_Fold'], fontScale: [1, 1.3], dark: [false, 
 
 Variants for `pitbox matrix <flow>` (MCP: `run` with `matrix: true`): every combination runs the flow once.
 Screenshots go to `.pitbox/shots/<variant>/`, visual baselines are kept per variant, and the settings are put
-back afterwards. `locale` is the app's own locale (Android 13+ per-app locales).
+back afterwards. `locale` is the app's own locale on Android (13+, per-app locales) and the system language on a
+simulator, which keeps the last variant's.
 
 ## Paths and lookups
 

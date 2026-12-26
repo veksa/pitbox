@@ -14,6 +14,7 @@ that names itself for accessibility.
 | `rotate` | iPhone, iPad | the layout follows a turn |
 | `landscape` | iPhone | an app held on one landscape side is touched where it is drawn, however the phone is held |
 | `modal` | iPhone, iPad | an alert's button over the same text behind it, `key back` on a pushed screen |
+| `hosted` | iPhone | views nested deeper than one snapshot reads, an in-app browser drawn by another process |
 | `permission` | iPhone | the system's camera request over the app, answered by its button's id |
 | `fold` | foldable | the hinge's poses, turns and the lit screen |
 | `pointer` | iPad | the pointer's hover, a context menu, the wheel, ⌘ shortcuts |

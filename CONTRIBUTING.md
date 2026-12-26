@@ -21,6 +21,7 @@ library, Swift for the Apple runner and connect library.
 | `runners/apple/` | the XCUITest runner, built on the Mac on first use |
 | `android/` | the Android connect library, autolinked into React Native apps |
 | `connect/apple/` | the Swift connect library (`Package.swift` at the root) |
+| `connect/unity/` | the Unity package for development builds |
 | `examples/` | sample apps used to test pitbox itself |
 | `bench/` | measurement scripts, see [bench/README.md](bench/README.md) |
 
@@ -37,6 +38,8 @@ library, Swift for the Apple runner and connect library.
   Watch, Vision Pro).
 - `yarn e2e:mac` — the native Mac example (`examples/mac`: AppKit controls, a web view, a menu bar item, two
   windows) as the device `mac`. Needs Accessibility (and Screen Recording) for the app that runs it.
+- `yarn e2e:wear-pair` — a phone and a Wear OS emulator paired through pitbox's Data Layer stand-in
+  (`examples/android/relay`).
 
 CI runs the unit tests on Linux, macOS and Windows and builds the runners and connect libraries; device runs
 need emulators and simulators and are run locally.
